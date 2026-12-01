@@ -4,12 +4,32 @@ version = "0.1.0"
 edition = "2021"
 build = "build.rs"
 publish = false
-description = "Minimal test bench for native Slint Markdown (WYSIWYG) development"
+description = "Test bench for a native Markdown (WYSIWYG) editor widget for Slint — no WebView"
+
+# The repo is a workspace: the root package is the bench app, `core/` is the
+# Slint-free editor core (document, parser, editing ops, undo, layout mapping)
+# that the widget in `ui/` is a thin projection of. See docs/plan.md.
+[workspace]
+members = ["core"]
 
 [dependencies]
 # Slint ships as Rust crates: `slint` (runtime + UI compiler via slint-build).
 # Default features = winit windowing backend + FemtoVG (OpenGL) renderer on desktop.
-slint = "1"
+# `renderer-software` additionally enables the software renderer, used by the
+# headless screenshot/interaction harness (src/bin/) — no windowing system needed.
+slint = { version = "1", features = ["renderer-software"] }
+
+# The editor core: pure Rust, no Slint types, unit-tested headless.
+slint-markdown-core = { path = "core" }
+
+# Same parley version Slint 1.19 uses internally, so our inline layout metrics
+# match what Slint paints (docs/plan.md §4).
+parley = "0.12"
+
+unicode-segmentation = "1"
+
+# PNG output for the headless golden-screenshot harness only.
+png = "0.18"
 
 [build-dependencies]
 slint-build = "1"

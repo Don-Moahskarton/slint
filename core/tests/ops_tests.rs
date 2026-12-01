@@ -1,0 +1,505 @@
+//! Editing-op tests: every op is exercised against expected source + selection.
+
+use slint_markdown_core::Editor;
+use slint_markdown_core::doc::Selection;
+
+/// Run a closure on an editor with a given caret, return (source, selection).
+fn run(src: &str, caret: usize, f: impl FnOnce(&mut Editor)) -> (String, Selection) {
+    let mut ed = Editor::new(src);
+    ed.sel = Selection::caret(caret);
+    f(&mut ed);
+    (ed.source(), ed.sel)
+}
+
+fn run_sel(src: &str, anchor: usize, head: usize, f: impl FnOnce(&mut Editor)) -> (String, Selection) {
+    let mut ed = Editor::new(src);
+    ed.sel = Selection::range(anchor, head);
+    f(&mut ed);
+    (ed.source(), ed.sel)
+}
+
+// ---- basic insert / delete ----
+
+#[test]
+fn insert_plain() {
+    let (s, sel) = run("hello world", 5, |e| e.insert_text(" brave"));
+    assert_eq!(s, "hello brave world");
+    assert_eq!(sel, Selection::caret(11));
+}
+
+#[test]
+fn insert_replaces_selection() {
+    let (s, sel) = run_sel("hello world", 0, 5, |e| e.insert_text("bye"));
+    assert_eq!(s, "bye world");
+    assert_eq!(sel, Selection::caret(3));
+}
+
+#[test]
+fn backspace_char() {
+    let (s, sel) = run("hello", 5, |e| e.backspace());
+    assert_eq!(s, "hell");
+    assert_eq!(sel, Selection::caret(4));
+}
+
+#[test]
+fn backspace_grapheme_cluster() {
+    // family emoji is one grapheme, many bytes
+    let src = "a👨‍👩‍👧b";
+    let caret = src.len() - 1; // before 'b'
+    let (s, sel) = run(src, caret, |e| e.backspace());
+    assert_eq!(s, "ab");
+    assert_eq!(sel, Selection::caret(1));
+}
+
+#[test]
+fn backspace_selection() {
+    let (s, sel) = run_sel("hello world", 0, 5, |e| e.backspace());
+    assert_eq!(s, " world");
+    assert_eq!(sel, Selection::caret(0));
+}
+
+#[test]
+fn delete_forward() {
+    let (s, sel) = run("hello", 0, |e| e.delete_forward());
+    assert_eq!(s, "ello");
+    assert_eq!(sel, Selection::caret(0));
+}
+
+#[test]
+fn backspace_merges_lines() {
+    let (s, sel) = run("ab\ncd", 3, |e| e.backspace());
+    assert_eq!(s, "abcd");
+    assert_eq!(sel, Selection::caret(2));
+}
+
+#[test]
+fn delete_forward_merges_lines() {
+    let (s, sel) = run("ab\ncd", 2, |e| e.delete_forward());
+    assert_eq!(s, "abcd");
+    assert_eq!(sel, Selection::caret(2));
+}
+
+// ---- newline ----
+
+#[test]
+fn newline_in_paragraph() {
+    let (s, sel) = run("hello world", 5, |e| e.newline());
+    assert_eq!(s, "hello\n world");
+    assert_eq!(sel, Selection::caret(6));
+}
+
+#[test]
+fn newline_in_heading_makes_paragraph() {
+    let (s, sel) = run("# title", 7, |e| e.newline());
+    assert_eq!(s, "# title\n");
+    assert_eq!(sel, Selection::caret(8));
+    // and splitting mid-heading: second part has no marker
+    let (s2, _) = run("# title", 3, |e| e.newline());
+    assert_eq!(s2, "# t\nitle");
+}
+
+#[test]
+fn newline_in_bullet_list_continues() {
+    let (s, sel) = run("- item", 6, |e| e.newline());
+    assert_eq!(s, "- item\n- ");
+    assert_eq!(sel, Selection::caret(9));
+}
+
+#[test]
+fn newline_in_ordered_list_increments() {
+    let (s, _) = run("3. item\n4. next", 7, |e| e.newline());
+    // new item gets index+1, then the list is renumbered from the first marker
+    assert_eq!(s, "3. item\n4. \n5. next");
+}
+
+#[test]
+fn newline_in_empty_list_item_exits() {
+    let (s, sel) = run("- ", 2, |e| e.newline());
+    assert_eq!(s, "");
+    assert_eq!(sel, Selection::caret(0));
+}
+
+#[test]
+fn newline_in_quote_continues() {
+    let (s, sel) = run("> quoted", 8, |e| e.newline());
+    assert_eq!(s, "> quoted\n> ");
+    assert_eq!(sel, Selection::caret(11));
+}
+
+#[test]
+fn newline_in_empty_quote_line_exits() {
+    let (s, _) = run("> ", 2, |e| e.newline());
+    assert_eq!(s, "");
+}
+
+#[test]
+fn newline_in_code_block_is_plain() {
+    let (s, sel) = run("```\nab\n```", 5, |e| e.newline());
+    assert_eq!(s, "```\na\nb\n```");
+    assert_eq!(sel, Selection::caret(6));
+}
+
+// ---- backspace structure-aware ----
+
+#[test]
+fn backspace_at_list_item_start_removes_marker() {
+    let (s, _) = run("- item", 2, |e| e.backspace());
+    assert_eq!(s, "item");
+}
+
+#[test]
+fn backspace_at_list_item_start_outdents_when_indented() {
+    let (s, _) = run("  - item", 4, |e| e.backspace());
+    assert_eq!(s, "- item");
+}
+
+#[test]
+fn backspace_at_quote_start_removes_quote() {
+    let (s, _) = run("> q", 2, |e| e.backspace());
+    assert_eq!(s, "q");
+}
+
+#[test]
+fn backspace_at_heading_start_clears_heading() {
+    let (s, _) = run("## t", 3, |e| e.backspace());
+    assert_eq!(s, "t");
+}
+
+#[test]
+fn backspace_at_block_start_merges() {
+    // "para\n\n- item": caret 6 = start of the "- item" line -> delete the \n before it
+    let (s, sel) = run("para\n\n- item", 6, |e| e.backspace());
+    assert_eq!(s, "para\n- item");
+    assert_eq!(sel, Selection::caret(5));
+    // caret at content start of the item (after "- "): marker is removed first
+    let (s, _) = run("para\n\n- item", 8, |e| e.backspace());
+    assert_eq!(s, "para\n\nitem");
+}
+
+// ---- inline toggles ----
+
+#[test]
+fn toggle_strong_wraps_selection() {
+    let (s, sel) = run_sel("hello world", 0, 5, |e| e.toggle_strong());
+    assert_eq!(s, "**hello** world");
+    assert_eq!(sel, Selection::range(2, 7));
+}
+
+#[test]
+fn toggle_strong_unwraps() {
+    let (s, sel) = run_sel("**hello** world", 2, 7, |e| e.toggle_strong());
+    assert_eq!(s, "hello world");
+    assert_eq!(sel, Selection::range(0, 5));
+}
+
+#[test]
+fn toggle_strong_empty_selection_inserts_pair_on_space() {
+    let (s, sel) = run("a b", 1, |e| e.toggle_strong());
+    assert_eq!(s, "a**** b");
+    assert_eq!(sel, Selection::caret(3));
+}
+
+#[test]
+fn toggle_strong_empty_selection_wraps_word() {
+    let (s, sel) = run("hello world", 2, |e| e.toggle_strong());
+    assert_eq!(s, "**hello** world");
+    assert_eq!(sel, Selection::range(2, 7));
+    // caret inside a word wraps the whole word
+    let (s, sel) = run("ab", 1, |e| e.toggle_strong());
+    assert_eq!(s, "**ab**");
+    assert_eq!(sel, Selection::range(2, 4));
+}
+
+#[test]
+fn toggle_strong_caret_inside_unwraps() {
+    let (s, _) = run("**bold**", 4, |e| e.toggle_strong());
+    assert_eq!(s, "bold");
+}
+
+#[test]
+fn toggle_emphasis_and_strike_and_code() {
+    let (s, _) = run_sel("x", 0, 1, |e| e.toggle_emphasis());
+    assert_eq!(s, "*x*");
+    let (s, _) = run_sel("x", 0, 1, |e| e.toggle_strikethrough());
+    assert_eq!(s, "~~x~~");
+    let (s, _) = run_sel("x", 0, 1, |e| e.toggle_inline_code());
+    assert_eq!(s, "`x`");
+}
+
+#[test]
+fn toggle_inline_code_double_backtick_when_content_has_backtick() {
+    let (s, _) = run_sel("a`b", 0, 3, |e| e.toggle_inline_code());
+    assert_eq!(s, "``a`b``");
+}
+
+#[test]
+fn toggle_link_wraps() {
+    let (s, sel) = run_sel("site", 0, 4, |e| e.toggle_link("https://x"));
+    assert_eq!(s, "[site](https://x)");
+    assert_eq!(sel, Selection::range(1, 5));
+}
+
+#[test]
+fn toggle_link_unwraps() {
+    let (s, _) = run_sel("[site](https://x)", 1, 5, |e| e.toggle_link("https://y"));
+    assert_eq!(s, "site");
+}
+
+#[test]
+fn toggle_link_empty_inserts_skeleton() {
+    let (s, sel) = run("ab", 1, |e| e.toggle_link("https://x"));
+    assert_eq!(s, "a[](https://x)b");
+    assert_eq!(sel, Selection::caret(2));
+}
+
+// ---- line prefix toggles ----
+
+#[test]
+fn set_heading_levels() {
+    let (s, _) = run("text", 2, |e| e.set_heading(1));
+    assert_eq!(s, "# text");
+    let (s, _) = run("text", 2, |e| e.set_heading(3));
+    assert_eq!(s, "### text");
+    let (s, _) = run("### text", 5, |e| e.set_heading(0));
+    assert_eq!(s, "text");
+    // change level
+    let (s, _) = run("# text", 4, |e| e.set_heading(2));
+    assert_eq!(s, "## text");
+}
+
+#[test]
+fn set_heading_preserves_quote() {
+    let (s, _) = run("> text", 4, |e| e.set_heading(2));
+    assert_eq!(s, "> ## text");
+}
+
+#[test]
+fn toggle_bullet_list() {
+    let (s, _) = run("text", 2, |e| e.toggle_bullet_list());
+    assert_eq!(s, "- text");
+    let (s, _) = run("- text", 4, |e| e.toggle_bullet_list());
+    assert_eq!(s, "text");
+}
+
+#[test]
+fn toggle_ordered_list_numbers_sequentially() {
+    let (s, _) = run("a\nb", 1, |e| e.toggle_ordered_list());
+    assert_eq!(s, "1. a\nb");
+    // select both lines
+    let (s, _) = run_sel("a\nb", 0, 3, |e| e.toggle_ordered_list());
+    assert_eq!(s, "1. a\n2. b");
+}
+
+#[test]
+fn toggle_task_list() {
+    let (s, _) = run("text", 0, |e| e.toggle_task_list());
+    assert_eq!(s, "- [ ] text");
+}
+
+#[test]
+fn toggle_quote() {
+    let (s, _) = run("text", 2, |e| e.toggle_quote());
+    assert_eq!(s, "> text");
+    let (s, _) = run("> text", 4, |e| e.toggle_quote());
+    assert_eq!(s, "text");
+}
+
+#[test]
+fn indent_outdent() {
+    let (s, _) = run("text", 0, |e| e.indent(false));
+    assert_eq!(s, "  text");
+    let (s, _) = run("  text", 2, |e| e.indent(true));
+    assert_eq!(s, "text");
+}
+
+#[test]
+fn insert_rule() {
+    let (s, sel) = run("para", 4, |e| e.insert_rule());
+    assert_eq!(s, "para\n---\n");
+    assert_eq!(sel, Selection::caret(9));
+}
+
+#[test]
+fn insert_code_fence_wraps_block() {
+    let (s, _) = run("code here", 0, |e| e.insert_code_fence("rust"));
+    assert_eq!(s, "```rust\ncode here\n```\n");
+}
+
+// ---- movement ----
+
+#[test]
+fn moves() {
+    let (s, sel) = run("hello", 0, |e| {
+        e.move_right(false);
+        e.move_right(false);
+    });
+    assert_eq!(sel, Selection::caret(2));
+    let (_, sel) = run("hello", 4, |e| {
+        e.move_left(false);
+        e.move_left(true); // select
+    });
+    assert_eq!(sel, Selection::range(3, 2));
+    let (_, sel) = run("ab cd", 0, |e| e.move_word_right(false));
+    assert_eq!(sel, Selection::caret(3));
+    let (_, sel) = run("ab cd", 5, |e| e.move_word_left(false));
+    assert_eq!(sel, Selection::caret(3));
+    let (_, sel) = run("ab\ncd", 0, |e| e.move_line_end(false));
+    assert_eq!(sel, Selection::caret(2));
+    let (_, sel) = run("ab\ncd", 0, |e| e.move_doc_end());
+    assert_eq!(sel, Selection::caret(5));
+}
+
+#[test]
+fn collapse_selection_on_move() {
+    let (_, sel) = run_sel("hello", 0, 5, |e| e.move_right(false));
+    assert_eq!(sel, Selection::caret(5));
+    let (_, sel) = run_sel("hello", 0, 5, |e| e.move_left(false));
+    assert_eq!(sel, Selection::caret(0));
+}
+
+#[test]
+fn select_all_and_word() {
+    let (_, sel) = run("hello world", 2, |e| e.select_all());
+    assert_eq!(sel, Selection::range(0, 11));
+    let (_, sel) = run("hello world", 2, |e| e.select_word());
+    assert_eq!(sel, Selection::range(0, 5));
+}
+
+// ---- undo/redo ----
+
+#[test]
+fn undo_restores_text_and_selection() {
+    let mut ed = Editor::new("hello");
+    ed.sel = Selection::caret(5);
+    ed.insert_text(" world");
+    assert_eq!(ed.source(), "hello world");
+    assert!(ed.undo());
+    assert_eq!(ed.source(), "hello");
+    assert_eq!(ed.sel, Selection::caret(5));
+    assert!(ed.redo());
+    assert_eq!(ed.source(), "hello world");
+    assert_eq!(ed.sel, Selection::caret(11));
+}
+
+#[test]
+fn undo_coalesces_typing() {
+    let mut ed = Editor::new("");
+    ed.insert_text("a");
+    ed.insert_text("b");
+    ed.insert_text("c");
+    assert_eq!(ed.source(), "abc");
+    assert_eq!(ed.undo_stack.undo_depth(), 1, "typing coalesces into one transaction");
+    ed.undo();
+    assert_eq!(ed.source(), "");
+}
+
+#[test]
+fn undo_of_structural_op() {
+    let mut ed = Editor::new("- item");
+    ed.sel = Selection::caret(6);
+    ed.newline();
+    assert_eq!(ed.source(), "- item\n- ");
+    ed.undo();
+    assert_eq!(ed.source(), "- item");
+    assert_eq!(ed.sel, Selection::caret(6));
+}
+
+#[test]
+fn undo_toggle() {
+    let mut ed = Editor::new("hello");
+    ed.sel = Selection::range(0, 5);
+    ed.toggle_strong();
+    assert_eq!(ed.source(), "**hello**");
+    ed.undo();
+    assert_eq!(ed.source(), "hello");
+    assert_eq!(ed.sel, Selection::range(0, 5));
+}
+
+// ---- tables ----
+
+#[test]
+fn table_enter_moves_down() {
+    let src = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+    let cell_a = src.find("a").unwrap();
+    let (s, sel) = run(src, cell_a, |e| e.table_enter());
+    assert_eq!(s, src);
+    assert_eq!(sel.head, src.find("1").unwrap());
+}
+
+#[test]
+fn table_enter_on_last_row_appends_row() {
+    let src = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+    let cell_1 = src.find("1").unwrap();
+    let (s, sel) = run(src, cell_1, |e| e.table_enter());
+    let lines: Vec<&str> = s.lines().collect();
+    assert_eq!(lines.len(), 4);
+    assert!(sel.head > s.find("1").unwrap());
+}
+
+#[test]
+fn table_tab_navigates_cells() {
+    let src = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+    let cell_a = src.find("a").unwrap();
+    let (s, sel) = run(src, cell_a, |e| e.table_tab(false));
+    assert_eq!(s, src, "tab within table must not rewrite source");
+    assert_eq!(sel.head, src.find("b").unwrap());
+    // tab from b -> next row first cell
+    let (s3, sel3) = run(src, src.find("b").unwrap(), |e| e.table_tab(false));
+    assert_eq!(s3, src);
+    assert_eq!(sel3.head, src.find("1").unwrap());
+    // shift-tab from a -> nothing (first cell)
+    let (_, sel4) = run(src, cell_a, |e| e.table_tab(true));
+    assert_eq!(sel4.head, cell_a);
+    // tab past last cell appends a row
+    let (s5, _) = run(src, src.find("2").unwrap(), |e| e.table_tab(false));
+    assert_eq!(s5.lines().count(), 4);
+}
+
+#[test]
+fn table_add_remove_row_col() {
+    let src = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+    let cell = src.find("1").unwrap();
+    let (s, _) = run(src, cell, |e| e.table_add_row());
+    assert_eq!(s.lines().count(), 4);
+    assert!(s.lines().nth(3).unwrap().contains('|'));
+    let (s2, _) = run(&s, s.find("1").unwrap(), |e| e.table_remove_row());
+    assert_eq!(s2.lines().count(), 3);
+    assert!(s2.contains('a') && !s2.contains('1') && !s2.contains('2')); // the "1" row was removed
+    let (s3, _) = run(src, cell, |e| e.table_add_column());
+    assert_eq!(s3.lines().next().unwrap().matches('|').count(), 4); // 3 cols = 4 pipes
+    let (s4, _) = run(&s3, s3.find("1").unwrap(), |e| e.table_remove_column());
+    assert_eq!(s4.lines().next().unwrap().matches('|').count(), 3); // back to 2 cols
+    assert!(s4.contains('b') && s4.contains('2') && !s4.contains('1')); // col of "1" removed
+}
+
+#[test]
+fn insert_table() {
+    let (s, sel) = run("text", 4, |e| e.insert_table(2, 3));
+    let lines: Vec<&str> = s.lines().collect();
+    assert_eq!(lines.len(), 1 + 1 + 1 + 2); // text line + header + delimiter + 2 rows
+    assert!(lines[1].starts_with("|"));
+    assert_eq!(lines[1].matches('|').count(), 4); // 3 cols = 4 pipes
+    assert!(sel.head > s.find("|").unwrap());
+}
+
+// ---- multi-line prefix ops ----
+
+#[test]
+fn heading_applies_to_all_selected_lines() {
+    let (s, _) = run_sel("a\nb\nc", 0, 5, |e| e.set_heading(2));
+    assert_eq!(s, "## a\n## b\n## c");
+}
+
+#[test]
+fn quote_applies_to_all_selected_lines() {
+    let (s, _) = run_sel("a\nb", 0, 3, |e| e.toggle_quote());
+    assert_eq!(s, "> a\n> b");
+}
+
+// ---- paste with newlines ----
+
+#[test]
+fn paste_multiline_in_list_continues_items() {
+    let (s, _) = run("- one", 5, |e| e.paste("x\ny"));
+    assert_eq!(s, "- onex\n- y");
+}

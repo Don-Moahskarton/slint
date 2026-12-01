@@ -1,0 +1,567 @@
+//! The parsed document model: blocks with source ranges, inline spans with
+//! styles and marker ranges, and the per-line prefix scanner (quotes, list
+//! markers, heading hashes, fences) that both conceal/reveal and the
+//! structure-aware editing ops are built on.
+//!
+//! All ranges are **byte ranges into the source string**.
+
+use std::ops::Range;
+
+pub type ByteRange = Range<usize>;
+
+/// What kind of list marker a line carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListKind {
+    Bullet,
+    Ordered { start: u32, delimiter: char }, // delimiter is '.' or ')'
+    Task { checked: bool },
+}
+
+impl ListKind {
+    pub fn is_ordered(&self) -> bool {
+        matches!(self, ListKind::Ordered { .. })
+    }
+    pub fn is_task(&self) -> bool {
+        matches!(self, ListKind::Task { .. })
+    }
+}
+
+/// One token in a line's prefix, e.g. `> `, `- `, `3. `, `## `, ` ``` `.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PrefixToken {
+    /// Leading spaces/tabs (nesting indent). Range covers the whitespace.
+    Indent(ByteRange),
+    /// `>` plus optional following space.
+    Quote(ByteRange),
+    /// A list marker: `- `, `1. `, `- [ ] ` ...
+    ListMarker { range: ByteRange, kind: ListKind, task_range: Option<ByteRange> },
+    /// `#`..`######` plus following space.
+    Heading { range: ByteRange, level: u8 },
+    /// A fence opener/closer: ` ```lang ` or `~~~`.
+    Fence { range: ByteRange, lang: String },
+}
+
+impl PrefixToken {
+    pub fn range(&self) -> ByteRange {
+        match self {
+            PrefixToken::Indent(r) => r.clone(),
+            PrefixToken::Quote(r) => r.clone(),
+            PrefixToken::ListMarker { range, .. } => range.clone(),
+            PrefixToken::Heading { range, .. } => range.clone(),
+            PrefixToken::Fence { range, .. } => range.clone(),
+        }
+    }
+}
+
+/// The scanned prefix of a source line: the ordered tokens plus the range of
+/// the whole prefix (everything before the content).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LinePrefix {
+    pub tokens: Vec<PrefixToken>,
+    /// Byte range of the entire prefix (start of line .. content start).
+    pub range: ByteRange,
+}
+
+impl LinePrefix {
+    pub fn is_empty(&self) -> bool {
+        self.tokens.is_empty()
+    }
+    /// Content start = end of prefix range.
+    pub fn content_start(&self) -> usize {
+        self.range.end
+    }
+    pub fn quotes(&self) -> impl Iterator<Item = &ByteRange> + '_ {
+        self.tokens.iter().filter_map(|t| match t {
+            PrefixToken::Quote(r) => Some(r),
+            _ => None,
+        })
+    }
+    pub fn list_marker(&self) -> Option<(&ByteRange, &ListKind, Option<&ByteRange>)> {
+        self.tokens.iter().find_map(|t| match t {
+            PrefixToken::ListMarker { range, kind, task_range } => {
+                Some((range, kind, task_range.as_ref()))
+            }
+            _ => None,
+        })
+    }
+    pub fn heading(&self) -> Option<(&ByteRange, u8)> {
+        self.tokens.iter().find_map(|t| match t {
+            PrefixToken::Heading { range, level } => Some((range, *level)),
+            _ => None,
+        })
+    }
+    pub fn indent_width(&self) -> usize {
+        // rendered width of the indent (tab = 4)
+        self.tokens.iter().map(|t| match t {
+            PrefixToken::Indent(r) => r.len(), // approximation; tabs expanded by caller if needed
+            _ => 0,
+        }).sum()
+    }
+}
+
+/// Scan the prefix of the source line `[line_start, line_end)`
+/// (`line_end` may include the trailing `\n`; it is not consumed).
+pub fn scan_line_prefix(src: &str, line_start: usize, line_end: usize) -> LinePrefix {
+    let bytes = src.as_bytes();
+    let end = line_end.min(src.len());
+    let mut pos = line_start.min(end);
+    let mut tokens: Vec<PrefixToken> = Vec::new();
+
+    // A line's prefix is a sequence of: indent, then any number of
+    // quote/list/heading tokens, each possibly preceded by more indent.
+    // We stop at the first thing that is content.
+    for _ in 0..16 {
+        // consume indent (spaces; tab counts as one char here)
+        let indent_start = pos;
+        while pos < end && (bytes[pos] == b' ' || bytes[pos] == b'\t') && bytes[pos] != b'\n' {
+            pos += 1;
+        }
+        if pos > indent_start {
+            tokens.push(PrefixToken::Indent(indent_start..pos));
+        }
+        if pos >= end || bytes[pos] == b'\n' {
+            break;
+        }
+        // quote marker
+        if bytes[pos] == b'>' {
+            let start = pos;
+            pos += 1;
+            if pos < end && bytes[pos] == b' ' {
+                pos += 1;
+            } else if pos < end && bytes[pos] == b'\t' {
+                pos += 1;
+            }
+            tokens.push(PrefixToken::Quote(start..pos));
+            continue;
+        }
+        // fence
+        if bytes[pos] == b'`' || bytes[pos] == b'~' {
+            let fence_char = bytes[pos];
+            let run_start = pos;
+            let mut run = 0;
+            while pos < end && bytes[pos] == fence_char {
+                run += 1;
+                pos += 1;
+            }
+            if run >= 3 {
+                // info string = rest of line (trimmed)
+                let info_start = pos;
+                let mut info_end = end;
+                while info_end > info_start && (bytes[info_end - 1] == b'\n' || bytes[info_end - 1] == b'\r' || bytes[info_end - 1] == b' ') {
+                    info_end -= 1;
+                }
+                let lang = src[info_start..info_end].trim().to_string();
+                tokens.push(PrefixToken::Fence { range: run_start..info_end, lang });
+                break;
+            }
+            pos = run_start; // not a fence; treat backtick as content
+            break;
+        }
+        // heading: 0-3 spaces already consumed; 1-6 '#' then space or EOL
+        if bytes[pos] == b'#' {
+            let start = pos;
+            let mut level = 0;
+            while pos < end && bytes[pos] == b'#' && level < 7 {
+                level += 1;
+                pos += 1;
+            }
+            if level >= 1 && level <= 6 && (pos >= end || bytes[pos] == b' ' || bytes[pos] == b'\t' || bytes[pos] == b'\n') {
+                if pos < end && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
+                    pos += 1;
+                }
+                tokens.push(PrefixToken::Heading { range: start..pos, level });
+                break;
+            }
+            pos = start;
+            break;
+        }
+        // list marker: bullet or ordered
+        let marker = scan_list_marker(src, pos, end);
+        if let Some((range, kind, task_range)) = marker {
+            pos = range.end; // advance past the marker
+            tokens.push(PrefixToken::ListMarker { range: range.clone(), kind, task_range });
+            // after a list marker, only trailing spaces belong to the prefix
+            while pos < end && bytes[pos] == b' ' {
+                pos += 1;
+            }
+            // absorb those spaces into the marker range for editing
+            if let Some(PrefixToken::ListMarker { range: r, .. }) = tokens.last_mut() {
+                r.end = pos;
+            }
+            break;
+        }
+        // thematic break as a line: --- *** ___ (only when nothing else consumed yet)
+        if tokens.iter().all(|t| matches!(t, PrefixToken::Indent(_))) {
+            if let Some(r) = scan_thematic_break(src, pos, end) {
+                tokens.push(PrefixToken::Indent(r)); // reuse Indent slot as "whole line is a rule"
+                pos = end;
+                break;
+            }
+        }
+        break;
+    }
+
+    let prefix_end = tokens.last().map(|t| t.range().end).unwrap_or(line_start);
+    LinePrefix { tokens, range: line_start..prefix_end.max(line_start) }
+}
+
+/// Try to scan a list marker at `pos`: bullet (`-`/`+`/`*` + space) or
+/// ordered (`123.`/`123)` + space), optionally followed by a task marker
+/// `[ ]`/`[x]` + space.
+fn scan_list_marker(src: &str, mut pos: usize, end: usize) -> Option<(ByteRange, ListKind, Option<ByteRange>)> {
+    let bytes = src.as_bytes();
+    if pos >= end || bytes[pos] == b'\n' {
+        return None;
+    }
+    let start = pos;
+    let kind;
+    if (bytes[pos] == b'-' || bytes[pos] == b'+' || bytes[pos] == b'*')
+        && pos + 1 < end
+        && (bytes[pos + 1] == b' ' || bytes[pos + 1] == b'\t')
+    {
+        pos += 1;
+        kind = ListKind::Bullet;
+    } else {
+        // ordered: digits then '.' or ')'
+        let mut p = pos;
+        let digit_start = p;
+        while p < end && bytes[p].is_ascii_digit() {
+            p += 1;
+        }
+        if p == digit_start || p - digit_start > 9 {
+            return None;
+        }
+        if p >= end || (bytes[p] != b'.' && bytes[p] != b')') {
+            return None;
+        }
+        if p + 1 >= end || (bytes[p + 1] != b' ' && bytes[p + 1] != b'\t' && bytes[p + 1] != b'\n') {
+            return None;
+        }
+        let n: u32 = src[digit_start..p].parse().ok()?;
+        kind = ListKind::Ordered { start: n, delimiter: bytes[p] as char };
+        pos = p + 1;
+    }
+    // one space after marker
+    if pos < end && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
+        pos += 1;
+    }
+    // task list marker: `[ ]` / `[x]` / `[X]` (3 chars) + one space
+    let mut task_range = None;
+    if pos + 3 <= end && bytes[pos] == b'[' && bytes[pos + 2] == b']' {
+        let c = bytes[pos + 1];
+        if (c == b' ' || c == b'x' || c == b'X') && pos + 3 < end && (bytes[pos + 3] == b' ' || bytes[pos + 3] == b'\t') {
+            task_range = Some(pos..pos + 3);
+            pos += 3;
+            if pos < end && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
+                pos += 1;
+            }
+        }
+    }
+    let kind = if let Some(tr) = &task_range {
+        let checked = bytes[tr.start + 1] != b' ';
+        ListKind::Task { checked }
+    } else {
+        kind
+    };
+    Some((start..pos, kind, task_range))
+}
+
+/// If the line from `pos` to `end` is a thematic break (`---`, `***`, `___`
+/// with optional spaces), return its range.
+pub fn scan_thematic_break(src: &str, pos: usize, end: usize) -> Option<ByteRange> {
+    let bytes = src.as_bytes();
+    let mut p = pos;
+    while p < end && bytes[p] == b' ' {
+        p += 1;
+    }
+    if p >= end {
+        return None;
+    }
+    let c = bytes[p];
+    if c != b'-' && c != b'*' && c != b'_' {
+        return None;
+    }
+    let mut count = 0;
+    while p < end && bytes[p] == c {
+        count += 1;
+        p += 1;
+    }
+    if count < 3 {
+        return None;
+    }
+    while p < end && (bytes[p] == b' ' || bytes[p] == b'\t') {
+        p += 1;
+    }
+    if p < end && bytes[p] != b'\n' && bytes[p] != b'\r' {
+        return None;
+    }
+    Some(pos..p)
+}
+
+// ---------------------------------------------------------------------------
+// Blocks
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BlockKind {
+    /// A blank line (paragraph separator) — rendered as vertical space.
+    Blank,
+    Paragraph,
+    Heading { level: u8 },
+    /// One list item. `marker` is the item's marker range on its first line.
+    ListItem {
+        kind: ListKind,
+        /// Range of the whole marker incl. task box (`- [ ] `).
+        marker: ByteRange,
+        /// 1-based index of this item within its list (for numbering).
+        index: u32,
+    },
+    CodeBlock {
+        fenced: bool,
+        lang: String,
+        /// The opening fence line's marker range.
+        open_fence: ByteRange,
+        /// The closing fence's marker range, if present.
+        close_fence: Option<ByteRange>,
+        /// The code content range (between the fences).
+        content: ByteRange,
+    },
+    Table {
+        alignments: Vec<ColumnAlign>,
+        /// The delimiter row (`|---|---|`) range.
+        delimiter: ByteRange,
+        /// The header row range.
+        header: ByteRange,
+        /// Body row ranges.
+        rows: Vec<ByteRange>,
+    },
+    /// A thematic break (`---`). Range covers the marker.
+    Rule { marker: ByteRange },
+    /// Raw HTML block — dropped by the sanitizing renderer.
+    Html,
+}
+
+impl BlockKind {
+    pub fn is_list_item(&self) -> bool {
+        matches!(self, BlockKind::ListItem { .. })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColumnAlign {
+    Left,
+    Center,
+    Right,
+    None,
+}
+
+/// Nesting containers a block sits inside (outermost first), derived from
+/// the line prefixes: each `Quote` is one `>`, each `List` one list level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Container {
+    Quote,
+    List,
+}
+
+/// One leaf block of the document. `range` always starts at a line boundary
+/// and includes the trailing newline when present, so blocks partition the
+/// source exactly.
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub range: ByteRange,
+    pub kind: BlockKind,
+    pub containers: Vec<Container>,
+    /// Line ranges within the block (each includes its trailing `\n` except
+    /// possibly the last).
+    pub lines: Vec<ByteRange>,
+    /// Inline spans (only meaningful for Paragraph / Heading / ListItem).
+    pub inlines: Vec<InlineSpan>,
+    /// Inline marker ranges to potentially conceal (see `conceal_ranges`).
+    pub markers: Vec<MarkerRange>,
+}
+
+impl Block {
+    pub fn text<'a>(&self, src: &'a str) -> &'a str {
+        &src[self.range.clone()]
+    }
+
+    /// Index of the line (within `lines`) containing byte offset `off`.
+    pub fn line_index_at(&self, off: usize) -> usize {
+        for (i, l) in self.lines.iter().enumerate() {
+            if off >= l.start && off <= l.end {
+                return i;
+            }
+        }
+        self.lines.len().saturating_sub(1)
+    }
+
+    /// The prefix of the line containing `off`.
+    pub fn line_prefix_at<'a>(&self, src: &'a str, off: usize) -> LinePrefix {
+        let li = self.line_index_at(off);
+        let l = self.lines.get(li).cloned().unwrap_or(self.range.clone());
+        let line_end = if l.end > l.start && src.as_bytes().get(l.end - 1) == Some(&b'\n') {
+            l.end - 1
+        } else {
+            l.end
+        };
+        scan_line_prefix(src, l.start, line_end)
+    }
+
+    pub fn contains(&self, off: usize) -> bool {
+        off >= self.range.start && off <= self.range.end
+    }
+
+    /// Half-open containment used for caret→block lookup: an offset exactly
+    /// on a block boundary belongs to the FOLLOWING block.
+    pub fn contains_caret(&self, off: usize) -> bool {
+        off >= self.range.start && off < self.range.end
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Inline spans
+// ---------------------------------------------------------------------------
+
+/// Style flags for an inline span.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Style {
+    pub bold: bool,
+    pub italic: bool,
+    pub strike: bool,
+    pub code: bool,
+    /// Whole link construct range when this span is link text.
+    pub link: Option<ByteRange>,
+    /// Whole image construct range when this span is image alt text.
+    pub image: Option<ByteRange>,
+    /// Footnote reference label range.
+    pub footnote: Option<ByteRange>,
+    /// Math (inline or display) — degraded to a labeled source render.
+    pub math: bool,
+}
+
+/// One inline span: a source range rendered with a style.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineSpan {
+    pub range: ByteRange,
+    pub style: Style,
+}
+
+/// Kind of an inline marker (for conceal/reveal + tests).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkerKind {
+    Strong,
+    Emphasis,
+    Strikethrough,
+    Code,
+    Link,
+    Image,
+    HardBreak,
+}
+
+/// A source range that is a markup marker; concealed (rendered zero-width)
+/// unless the caret is inside `construct`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarkerRange {
+    pub range: ByteRange,
+    /// The whole construct the marker delimits.
+    pub construct: ByteRange,
+    pub kind: MarkerKind,
+}
+
+// ---------------------------------------------------------------------------
+// The whole parsed document
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default)]
+pub struct ParsedDoc {
+    pub blocks: Vec<Block>,
+}
+
+impl ParsedDoc {
+    pub fn block_at(&self, off: usize) -> Option<usize> {
+        for (i, b) in self.blocks.iter().enumerate() {
+            if b.contains_caret(off) {
+                return Some(i);
+            }
+        }
+        // off == len (end of document): last block
+        if off == 0 && !self.blocks.is_empty() {
+            return Some(0);
+        }
+        None
+    }
+
+    /// The block whose range contains `off`; if `off` is in a gap (shouldn't
+    /// happen — blocks partition the doc), the following block.
+    pub fn block_index_for_offset(&self, off: usize) -> usize {
+        self.block_at(off).unwrap_or_else(|| {
+            self.blocks
+                .iter()
+                .position(|b| b.range.start > off)
+                .unwrap_or(self.blocks.len().saturating_sub(1))
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Conceal / reveal
+// ---------------------------------------------------------------------------
+
+/// Compute the source ranges to conceal (render zero-width) for `block`,
+/// given the caret position (`None` = caret elsewhere → conceal everything).
+///
+/// Rules (docs/plan.md §3, rusk-style): markup markers are hidden while
+/// rendering and reappear when the caret enters the construct. Block prefix
+/// tokens (quotes, list markers, heading hashes, fences) are revealed on the
+/// caret's own line only.
+pub fn conceal_ranges(block: &Block, src: &str, caret: Option<usize>) -> Vec<ByteRange> {
+    let mut out: Vec<ByteRange> = Vec::new();
+    let in_block = caret.map(|c| block.contains(c)).unwrap_or(false);
+    let caret_line = caret.map(|c| block.line_index_at(c));
+
+    // Block-level prefix tokens, per line.
+    for (i, line) in block.lines.iter().enumerate() {
+        let line_end = if line.end > line.start && src.as_bytes().get(line.end - 1) == Some(&b'\n') {
+            line.end - 1
+        } else {
+            line.end
+        };
+        let prefix = scan_line_prefix(src, line.start, line_end);
+        let reveal = in_block && caret_line == Some(i);
+        if !reveal {
+            for t in &prefix.tokens {
+                out.push(t.range());
+            }
+        }
+    }
+
+    // Special block kinds.
+    match &block.kind {
+        BlockKind::CodeBlock { open_fence, close_fence, .. } => {
+            if !in_block {
+                out.push(open_fence.clone());
+                if let Some(cf) = close_fence {
+                    out.push(cf.clone());
+                }
+            }
+        }
+        BlockKind::Rule { marker } => {
+            out.push(marker.clone());
+        }
+        BlockKind::Table { delimiter, .. } => {
+            out.push(delimiter.clone());
+        }
+        _ => {}
+    }
+
+    // Inline markers: reveal iff the caret is inside the construct.
+    for m in &block.markers {
+        let reveal = caret.map(|c| m.construct.start <= c && c <= m.construct.end).unwrap_or(false);
+        if !reveal {
+            out.push(m.range.clone());
+        }
+    }
+
+    out.sort_by_key(|r| r.start);
+    out
+}

@@ -1,0 +1,993 @@
+//! Editing ops: pure functions `(doc, selection, ctx) -> ()` mutating the
+//! source-first document (docs/plan.md §2/§3). Every op goes through
+//! [`Doc`], so inverse edits are recorded for undo automatically.
+//!
+//! Ops that need structure re-parse via [`OpCtx`] (which the caller refreshes
+//! after each mutation).
+
+use crate::doc::{Doc, Selection};
+use crate::model::*;
+use crate::model::ParsedDoc;
+use crate::parse::{parse, split_lines};
+use crate::table::{self, TableGrid};
+use std::ops::Range;
+
+/// Op context: a snapshot of the source + parse used to make decisions.
+/// Callers refresh it after mutations: `ctx.refresh(&doc)`.
+#[derive(Clone)]
+pub struct OpCtx {
+    pub src: String,
+    pub parsed: ParsedDoc,
+}
+
+impl OpCtx {
+    pub fn new(src: &str) -> Self {
+        Self { src: src.to_string(), parsed: parse(src) }
+    }
+    pub fn refresh(&mut self, doc: &Doc) {
+        self.src = doc.text.text();
+        self.parsed = parse(&self.src);
+    }
+    pub fn block_at(&self, off: usize) -> (usize, &Block) {
+        let i = self.parsed.block_index_for_offset(off);
+        (i, &self.parsed.blocks[i])
+    }
+}
+
+fn line_end_no_nl(src: &str, line: &ByteRange) -> usize {
+    if line.end > line.start && src.as_bytes().get(line.end - 1) == Some(&b'\n') {
+        line.end - 1
+    } else {
+        line.end
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Low-level helpers
+// ---------------------------------------------------------------------------
+
+pub fn delete_selection(doc: &mut Doc, sel: &mut Selection) {
+    if !sel.is_empty() {
+        let r = sel.ordered_range();
+        doc.delete(r.clone());
+        sel.collapse(r.start);
+    }
+}
+
+/// Replace the selection with `text` (plain, no newline semantics).
+pub fn replace_selection(doc: &mut Doc, sel: &mut Selection, text: &str) {
+    let start = sel.start();
+    delete_selection(doc, sel);
+    doc.insert(start, text);
+    sel.collapse(start + text.len());
+}
+
+// ---------------------------------------------------------------------------
+// Movement (horizontal, source-line based; visual moves live in layout.rs)
+// ---------------------------------------------------------------------------
+
+pub fn move_left(doc: &mut Doc, sel: &mut Selection, select: bool) {
+    if !select && !sel.is_empty() {
+        sel.collapse(sel.start());
+        return;
+    }
+    let h = doc.text.prev_grapheme_boundary(sel.head);
+    sel.head = h;
+    if !select {
+        sel.anchor = h;
+    }
+}
+
+pub fn move_right(doc: &mut Doc, sel: &mut Selection, select: bool) {
+    if !select && !sel.is_empty() {
+        sel.collapse(sel.end());
+        return;
+    }
+    let h = doc.text.next_grapheme_boundary(sel.head);
+    sel.head = h;
+    if !select {
+        sel.anchor = h;
+    }
+}
+
+pub fn move_word_left(doc: &mut Doc, sel: &mut Selection, select: bool) {
+    if !select && !sel.is_empty() {
+        sel.collapse(sel.start());
+        return;
+    }
+    let h = doc.text.prev_word_boundary(sel.head);
+    sel.head = h;
+    if !select {
+        sel.anchor = h;
+    }
+}
+
+pub fn move_word_right(doc: &mut Doc, sel: &mut Selection, select: bool) {
+    if !select && !sel.is_empty() {
+        sel.collapse(sel.end());
+        return;
+    }
+    let h = doc.text.next_word_boundary(sel.head);
+    sel.head = h;
+    if !select {
+        sel.anchor = h;
+    }
+}
+
+pub fn move_line_start(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
+    let off = sel.head;
+    let (_, block) = ctx.block_at(off);
+    let li = block.line_index_at(off);
+    let line = block.lines.get(li).cloned().unwrap_or(block.range.clone());
+    let target = line.start;
+    sel.head = target;
+    if !select {
+        sel.anchor = target;
+    }
+}
+
+pub fn move_line_end(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
+    let off = sel.head;
+    let (_, block) = ctx.block_at(off);
+    let li = block.line_index_at(off);
+    let line = block.lines.get(li).cloned().unwrap_or(block.range.clone());
+    let target = line_end_no_nl(&ctx.src, &line);
+    sel.head = target;
+    if !select {
+        sel.anchor = target;
+    }
+}
+
+pub fn move_doc_start(sel: &mut Selection) {
+    sel.collapse(0);
+}
+
+pub fn move_doc_end(doc: &mut Doc, sel: &mut Selection) {
+    let e = doc.text.len();
+    sel.collapse(e);
+}
+
+pub fn select_all(doc: &mut Doc, sel: &mut Selection) {
+    sel.anchor = 0;
+    sel.head = doc.text.len();
+}
+
+pub fn select_word(doc: &mut Doc, sel: &mut Selection) {
+    if let Some(w) = doc.text.word_range_at(sel.head) {
+        *sel = Selection::range(w.start, w.end);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Insert / newline / delete
+// ---------------------------------------------------------------------------
+
+/// Insert text at the selection (replacing it). `\n` inside `text` goes through
+/// structure-aware newline insertion (paste support).
+pub fn insert_text(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &mut OpCtx) {
+    delete_selection(doc, sel);
+    let mut at = sel.head;
+    let parts: Vec<&str> = text.split('\n').collect();
+    for (i, part) in parts.iter().enumerate() {
+        if !part.is_empty() {
+            doc.insert(at, part);
+            at += part.len();
+            sel.collapse(at);
+        }
+        if i + 1 < parts.len() {
+            insert_newline(doc, sel, ctx);
+            at = sel.head;
+        }
+    }
+    sel.collapse(at);
+}
+
+/// Structure-aware Enter (docs/plan.md §3: structure-aware Enter for
+/// lists/quotes/tables/fences).
+pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    delete_selection(doc, sel);
+    let caret = sel.head;
+    let (bi, block) = ctx.block_at(caret);
+    let block_kind = block.kind.clone();
+    let lines = block.lines.clone();
+    let li = block.line_index_at(caret);
+    let line = lines.get(li).cloned().unwrap_or(block.range.clone());
+    let le = line_end_no_nl(&ctx.src, &line);
+    let prefix = scan_line_prefix(&ctx.src, line.start, le);
+    let content_start = prefix.range.end;
+
+    match &block_kind {
+        BlockKind::CodeBlock { .. } => {
+            doc.insert(caret, "\n");
+            sel.collapse(caret + 1);
+        }
+        BlockKind::Table { .. } => {
+            table_enter(doc, sel, ctx, bi);
+            return;
+        }
+        BlockKind::ListItem { .. } => {
+            let empty_item = caret <= content_start && ctx.src[content_start..le].trim().is_empty();
+            if empty_item {
+                // exit the list: remove the marker token
+                if let Some((mrange, _, task)) = prefix.list_marker() {
+                    let mut r = mrange.clone();
+                    if let Some(t) = task {
+                        r.end = t.end;
+                    }
+                    let d = r.end - r.start;
+                    doc.delete(r);
+                    ctx.refresh(doc);
+                    sel.collapse(caret.saturating_sub(d).min(doc.text.len()));
+                    return;
+                }
+            }
+            // split the line, then give the new line the same marker
+            doc.insert(caret, "\n");
+            let new_line_start = caret + 1;
+            let marker_text = match prefix.list_marker() {
+                Some((_, ListKind::Bullet, _)) => "- ".to_string(),
+                Some((_, ListKind::Ordered { delimiter, .. }, _)) => {
+                    // number = current item index + 1 (renumbering fixes the rest)
+                    let idx = match &block_kind {
+                        BlockKind::ListItem { index, .. } => *index,
+                        _ => 1,
+                    };
+                    format!("{}{} ", idx + 1, delimiter)
+                }
+                Some((_, ListKind::Task { .. }, _)) => "- [ ] ".to_string(),
+                None => String::new(),
+            };
+            // copy quote tokens of this line onto the new line
+            let quotes: String = prefix
+                .quotes()
+                .map(|qr| &ctx.src[qr.clone()])
+                .collect();
+            let insert = format!("{}{}", quotes, marker_text);
+            if !insert.is_empty() {
+                doc.insert(new_line_start, &insert);
+                sel.collapse(new_line_start + insert.len());
+            } else {
+                sel.collapse(new_line_start);
+            }
+            ctx.refresh(doc);
+            renumber_list(doc, ctx, bi);
+        }
+        BlockKind::Heading { .. } => {
+            // plain split: the new line becomes a paragraph (ATX headings are single-line)
+            doc.insert(caret, "\n");
+            sel.collapse(caret + 1);
+        }
+        _ => {
+            // Paragraph / Blank / others
+            let has_quote = prefix.quotes().next().is_some();
+            let content_empty = caret <= content_start && ctx.src[content_start..le].trim().is_empty();
+            if has_quote && content_empty && caret <= content_start {
+                // exit the quote: remove one quote token (the first)
+                if let Some(qr) = prefix.quotes().next().cloned() {
+                    let d = qr.end - qr.start;
+                    doc.delete(qr);
+                    ctx.refresh(doc);
+                    sel.collapse(caret.saturating_sub(d).min(doc.text.len()));
+                    return;
+                }
+            }
+            doc.insert(caret, "\n");
+            let new_line_start = caret + 1;
+            if has_quote {
+                let quotes: String = prefix.quotes().map(|qr| &ctx.src[qr.clone()]).collect();
+                if !quotes.is_empty() {
+                    doc.insert(new_line_start, &quotes);
+                    sel.collapse(new_line_start + quotes.len());
+                    ctx.refresh(doc);
+                    return;
+                }
+            }
+            sel.collapse(new_line_start);
+        }
+    }
+    ctx.refresh(doc);
+}
+
+/// Backspace: selection → delete; at content start → exit construct
+/// (list marker / quote / heading, or outdent); at line start → merge with
+/// the previous line; otherwise delete the previous grapheme.
+pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    if !sel.is_empty() {
+        delete_selection(doc, sel);
+        ctx.refresh(doc);
+        return;
+    }
+    let caret = sel.head;
+    if caret == 0 {
+        return;
+    }
+    let (_, block) = ctx.block_at(caret);
+    let li = block.line_index_at(caret);
+    let line = block.lines.get(li).cloned().unwrap_or(block.range.clone());
+    let le = line_end_no_nl(&ctx.src, &line);
+    let prefix = scan_line_prefix(&ctx.src, line.start, le);
+    let content_start = prefix.range.end;
+
+    if caret == line.start {
+        // merge with previous line
+        if caret > 0 && ctx.src.as_bytes().get(caret - 1) == Some(&b'\n') {
+            doc.delete(caret - 1..caret);
+            sel.collapse(caret - 1);
+            ctx.refresh(doc);
+            return;
+        }
+        // previous char is not a newline (shouldn't happen at line start) — fall through to grapheme delete
+    }
+
+    if caret == content_start && !prefix.tokens.is_empty() {
+        // exit semantics
+        if let Some((mrange, kind, task)) = prefix.list_marker() {
+            // outdent if there's >=2 spaces of indent before the marker
+            let indent_before: usize = prefix
+                .tokens
+                .iter()
+                .take_while(|t| !matches!(t, PrefixToken::ListMarker { .. }))
+                .map(|t| match t {
+                    PrefixToken::Indent(r) => r.len(),
+                    _ => 0,
+                })
+                .sum();
+            let mut deleted = 0usize;
+            if indent_before >= 2 {
+                // remove 2 spaces from the first indent token
+                if let Some(PrefixToken::Indent(r)) = prefix.tokens.iter().find(|t| matches!(t, PrefixToken::Indent(_))) {
+                    let r = r.clone();
+                    doc.delete(r.start..r.start + 2);
+                    deleted = 2;
+                }
+            } else {
+                let mut r = mrange.clone();
+                if let Some(t) = task {
+                    r.end = t.end;
+                }
+                deleted = r.end - r.start;
+                doc.delete(r);
+                let _ = kind;
+            }
+            ctx.refresh(doc);
+            sel.collapse(caret.saturating_sub(deleted).min(doc.text.len()));
+            return;
+        }
+        if let Some(qr) = prefix.quotes().next().cloned() {
+            let d = qr.end - qr.start;
+            doc.delete(qr);
+            ctx.refresh(doc);
+            sel.collapse(caret.saturating_sub(d).min(doc.text.len()));
+            return;
+        }
+        if let Some((hr, _)) = prefix.heading() {
+            let d = hr.end - hr.start;
+            doc.delete(hr.clone());
+            ctx.refresh(doc);
+            sel.collapse(caret.saturating_sub(d).min(doc.text.len()));
+            return;
+        }
+    }
+
+    let p = doc.text.prev_grapheme_boundary(caret);
+    doc.delete(p..caret);
+    sel.collapse(p);
+    ctx.refresh(doc);
+}
+
+/// Delete forward (mirror of backspace).
+pub fn delete_forward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    if !sel.is_empty() {
+        delete_selection(doc, sel);
+        ctx.refresh(doc);
+        return;
+    }
+    let caret = sel.head;
+    let len = doc.text.len();
+    if caret >= len {
+        return;
+    }
+    let (_, block) = ctx.block_at(caret);
+    let li = block.line_index_at(caret);
+    let line = block.lines.get(li).cloned().unwrap_or(block.range.clone());
+    let le = line_end_no_nl(&ctx.src, &line);
+    if caret == le {
+        // at end of line content: delete the newline (merge next line up)
+        if le < len && ctx.src.as_bytes().get(le) == Some(&b'\n') {
+            doc.delete(le..le + 1);
+            sel.collapse(caret);
+            ctx.refresh(doc);
+            return;
+        }
+    }
+    let n = doc.text.next_grapheme_boundary(caret);
+    doc.delete(caret..n);
+    sel.collapse(caret);
+    ctx.refresh(doc);
+}
+
+// ---------------------------------------------------------------------------
+// Inline formatting toggles
+// ---------------------------------------------------------------------------
+
+fn find_construct(markers: &[MarkerRange], kind: MarkerKind, off: usize) -> Option<MarkerRange> {
+    markers
+        .iter()
+        .filter(|m| m.kind == kind)
+        .find(|m| m.construct.start <= off && off <= m.construct.end)
+        .cloned()
+}
+
+/// Toggle a symmetric inline marker (`**`, `*`, `~~`, backtick) around the
+/// selection (or the word at the caret; or insert an empty pair).
+pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: MarkerKind, ctx: &mut OpCtx) {
+    let src = ctx.src.clone();
+    let (s, e) = (sel.start(), sel.end());
+    if s != e {
+        let wrapped = s >= marker.len()
+            && e + marker.len() <= src.len()
+            && &src[s - marker.len()..s] == marker
+            && &src[e..e + marker.len()] == marker;
+        if wrapped {
+            doc.delete(e..e + marker.len());
+            doc.delete(s - marker.len()..s);
+            *sel = Selection::range(s - marker.len(), e - marker.len());
+        } else {
+            doc.insert(e, marker);
+            doc.insert(s, marker);
+            *sel = Selection::range(s + marker.len(), e + marker.len());
+        }
+    } else {
+        // empty selection: unwrap the construct containing the caret, else
+        // wrap the word, else insert an empty pair with the caret inside
+        let (_, block) = ctx.block_at(s);
+        if let Some(m) = find_construct(&block.markers, kind, s) {
+            let mut ms: Vec<ByteRange> = block
+                .markers
+                .iter()
+                .filter(|mm| mm.construct == m.construct && mm.kind == kind)
+                .map(|mm| mm.range.clone())
+                .collect();
+            // delete from the end so offsets stay valid
+            ms.sort_by_key(|r| r.start);
+            for r in ms.iter().rev() {
+                doc.delete(r.clone());
+            }
+            // shift the caret by the marker bytes deleted before it
+            let before: usize = ms.iter().filter(|r| r.end <= s).map(|r| r.end - r.start).sum();
+            *sel = Selection::caret(s.saturating_sub(before).min(doc.text.len()));
+        } else if let Some(w) = doc.text.word_range_at(s) {
+            doc.insert(w.end, marker);
+            doc.insert(w.start, marker);
+            *sel = Selection::range(w.start + marker.len(), w.end + marker.len());
+        } else {
+            let pair = format!("{}{}", marker, marker);
+            doc.insert(s, &pair);
+            *sel = Selection::caret(s + marker.len());
+        }
+    }
+    ctx.refresh(doc);
+}
+
+pub fn toggle_strong(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    toggle_marker(doc, sel, "**", MarkerKind::Strong, ctx);
+}
+
+pub fn toggle_emphasis(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    toggle_marker(doc, sel, "*", MarkerKind::Emphasis, ctx);
+}
+
+pub fn toggle_strikethrough(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    toggle_marker(doc, sel, "~~", MarkerKind::Strikethrough, ctx);
+}
+
+pub fn toggle_inline_code(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    // pick a backtick run that does not collide with the content
+    let (s, e) = (sel.start(), sel.end());
+    let content = &ctx.src[s..e];
+    let marker = if content.contains('`') { "``" } else { "`" };
+    toggle_marker(doc, sel, marker, MarkerKind::Code, ctx);
+}
+
+/// Toggle a link around the selection with `url`. Unwraps if the selection
+/// is exactly a link's text.
+pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCtx) {
+    let src = ctx.src.clone();
+    let (s, e) = (sel.start(), sel.end());
+    if s != e {
+        let (_, block) = ctx.block_at(s);
+        let is_link_text = block.markers.iter().any(|m| {
+            m.kind == MarkerKind::Link
+                && m.construct.start <= s
+                && m.construct.end >= e
+                && {
+                    // selection covers exactly the link text: text between markers
+                    let inner: Vec<&MarkerRange> = block
+                        .markers
+                        .iter()
+                        .filter(|mm| mm.construct == m.construct && mm.kind == MarkerKind::Link)
+                        .collect();
+                    let text_start = inner.iter().map(|mm| mm.range.end).min().unwrap_or(m.construct.start);
+                    let text_end = inner.iter().map(|mm| mm.range.start).max().unwrap_or(m.construct.end);
+                    text_start == s && text_end == e
+                }
+        });
+        if is_link_text {
+            let m = find_construct(&block.markers, MarkerKind::Link, s).unwrap();
+            let ms: Vec<ByteRange> = block
+                .markers
+                .iter()
+                .filter(|mm| mm.construct == m.construct && mm.kind == MarkerKind::Link)
+                .map(|mm| mm.range.clone())
+                .collect();
+            let mut ms = ms;
+            ms.sort_by_key(|r| r.start);
+            for r in ms.iter().rev() {
+                doc.delete(r.clone());
+            }
+            let before: usize = ms.iter().filter(|r| r.end <= s).map(|r| r.end - r.start).sum();
+            *sel = Selection::range(s - before, e - before);
+        } else {
+            let tail = format!("]({})", url);
+            doc.insert(e, &tail);
+            doc.insert(s, "[");
+            *sel = Selection::range(s + 1, e + 1);
+        }
+    } else {
+        let snippet = format!("[]({})", url);
+        doc.insert(s, &snippet);
+        *sel = Selection::caret(s + 1);
+    }
+    ctx.refresh(doc);
+}
+
+// ---------------------------------------------------------------------------
+// Line prefix toggles (heading / list / quote / indent) — apply to every
+// line the selection touches
+// ---------------------------------------------------------------------------
+
+/// Shift an offset through a list of (at, deleted_len, inserted_len) edits
+/// applied at increasing positions within one line.
+fn shift_offset(o: usize, edits: &[(usize, usize, usize)]) -> usize {
+    let mut o = o;
+    for &(at, del, ins) in edits {
+        if o >= at + del {
+            o = o + ins - del;
+        } else if o > at {
+            o = at + ins;
+        }
+    }
+    o
+}
+
+fn selected_lines(ctx: &OpCtx, sel: &Selection) -> Vec<ByteRange> {
+    let mut out = Vec::new();
+    let s = sel.start();
+    let e = sel.end().max(s + 1);
+    for b in &ctx.parsed.blocks {
+        for l in &b.lines {
+            // line range includes the trailing newline; intersect with selection
+            if l.start < e && l.end > s {
+                out.push(l.clone());
+            }
+        }
+    }
+    out.sort_by_key(|l| l.start);
+    out.dedup_by(|a, b| a.start == b.start);
+    out
+}
+
+trait RangeExt {
+    fn intersects(&self, other: &Range<usize>) -> bool;
+}
+impl RangeExt for Range<usize> {
+    fn intersects(&self, other: &Range<usize>) -> bool {
+        self.start < other.end && other.start < self.end
+    }
+}
+
+/// Set the heading level of all selected lines (0 = remove heading).
+pub fn set_heading(doc: &mut Doc, sel: &mut Selection, level: u8, ctx: &mut OpCtx) {
+    assert!((0..=6).contains(&level));
+    let lines = selected_lines(ctx, sel);
+    // process last-to-first so earlier offsets stay valid
+    for line in lines.iter().rev() {
+        let le = line_end_no_nl(&ctx.src, line);
+        let prefix = scan_line_prefix(&ctx.src, line.start, le);
+        let mut edits: Vec<(usize, usize, usize)> = Vec::new();
+        // remove existing heading token
+        if let Some((hr, _)) = prefix.heading() {
+            edits.push((hr.start, hr.end - hr.start, 0));
+        }
+        // insertion point: after the last quote token, else after indent, else line start
+        let insert_at = prefix
+            .quotes()
+            .last()
+            .map(|q| q.end)
+            .or_else(|| prefix.tokens.iter().find_map(|t| match t {
+                PrefixToken::Indent(r) => Some(r.end),
+                _ => None,
+            }))
+            .unwrap_or(line.start);
+        let new_marker = if level > 0 {
+            format!("{} ", "#".repeat(level as usize))
+        } else {
+            String::new()
+        };
+        if !new_marker.is_empty() {
+            edits.push((insert_at, 0, new_marker.len()));
+        }
+        // sort by position; at equal positions, inserts come first in the array
+        // so that right-to-left application performs the deletion first
+        edits.sort_by_key(|e| (e.0, if e.1 > 0 { 1 } else { 0 }));
+        // apply to doc last-to-first within the line
+        for &(at, del, ins) in edits.iter().rev() {
+            if del > 0 {
+                doc.delete(at..at + del);
+            }
+            if ins > 0 {
+                doc.insert(at, &new_marker);
+            }
+        }
+        // shift selection
+        sel.anchor = shift_offset(sel.anchor, &edits);
+        sel.head = shift_offset(sel.head, &edits);
+    }
+    ctx.refresh(doc);
+}
+
+/// Toggle a list kind on all selected lines (same kind → remove the marker).
+pub fn toggle_list(doc: &mut Doc, sel: &mut Selection, target: ListKind, ctx: &mut OpCtx) {
+    let lines = selected_lines(ctx, sel);
+    let mut touched_block: Option<usize> = None;
+    for line in lines.iter().rev() {
+        let le = line_end_no_nl(&ctx.src, line);
+        let prefix = scan_line_prefix(&ctx.src, line.start, le);
+        let mut edits: Vec<(usize, usize, usize)> = Vec::new();
+        let insert_at = prefix
+            .quotes()
+            .last()
+            .map(|q| q.end)
+            .or_else(|| prefix.tokens.iter().find_map(|t| match t {
+                PrefixToken::Indent(r) => Some(r.end),
+                _ => None,
+            }))
+            .unwrap_or(line.start);
+        if let Some((mrange, kind, task)) = prefix.list_marker() {
+            let mut r = mrange.clone();
+            if let Some(t) = task {
+                r.end = t.end;
+            }
+            let same = match (&kind, &target) {
+                (ListKind::Bullet, ListKind::Bullet) => true,
+                (ListKind::Ordered { .. }, ListKind::Ordered { .. }) => true,
+                (ListKind::Task { .. }, ListKind::Task { .. }) => true,
+                _ => false,
+            };
+            if same {
+                // toggle off
+                edits.push((r.start, r.end - r.start, 0));
+            } else {
+                let new_text = match &target {
+                    ListKind::Bullet => "- ".to_string(),
+                    ListKind::Ordered { delimiter, .. } => format!("1{} ", delimiter),
+                    ListKind::Task { .. } => "- [ ] ".to_string(),
+                };
+                edits.push((r.start, r.end - r.start, new_text.len()));
+                // stash the replacement text for application
+                for e in edits.iter_mut() {
+                    if e.2 > 0 && e.0 == r.start {
+                        e.2 = new_text.len();
+                    }
+                }
+                // apply replacement directly (handled below via REPL map)
+                doc.replace(r.clone(), &new_text);
+                sel.anchor = shift_offset(sel.anchor, &[(r.start, r.end - r.start, new_text.len())]);
+                sel.head = shift_offset(sel.head, &[(r.start, r.end - r.start, new_text.len())]);
+                ctx.refresh(doc);
+                if let Some(bi) = ctx.parsed.block_at(line.start) {
+                    touched_block = Some(bi);
+                }
+                continue;
+            }
+        } else {
+            let new_text = match &target {
+                ListKind::Bullet => "- ".to_string(),
+                ListKind::Ordered { delimiter, .. } => format!("1{} ", delimiter),
+                ListKind::Task { .. } => "- [ ] ".to_string(),
+            };
+            edits.push((insert_at, 0, new_text.len()));
+            doc.insert(insert_at, &new_text);
+            sel.anchor = shift_offset(sel.anchor, &[(insert_at, 0, new_text.len())]);
+            sel.head = shift_offset(sel.head, &[(insert_at, 0, new_text.len())]);
+            ctx.refresh(doc);
+            if let Some(bi) = ctx.parsed.block_at(line.start) {
+                touched_block = Some(bi);
+            }
+            continue;
+        }
+        // removal path
+        edits.sort_by_key(|e| e.0);
+        for &(at, del, ins) in edits.iter().rev() {
+            if del > 0 {
+                doc.delete(at..at + del);
+            }
+            let _ = ins;
+        }
+        sel.anchor = shift_offset(sel.anchor, &edits);
+        sel.head = shift_offset(sel.head, &edits);
+    }
+    if let Some(bi) = touched_block {
+        renumber_list(doc, ctx, bi);
+    }
+    ctx.refresh(doc);
+}
+
+/// Toggle one level of blockquote on all selected lines.
+pub fn toggle_quote(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    let lines = selected_lines(ctx, sel);
+    for line in lines.iter().rev() {
+        let le = line_end_no_nl(&ctx.src, line);
+        let prefix = scan_line_prefix(&ctx.src, line.start, le);
+        let first_quote = prefix.quotes().next().cloned();
+        if let Some(qr) = first_quote {
+            doc.delete(qr.clone());
+            sel.anchor = shift_offset(sel.anchor, &[(qr.start, qr.end - qr.start, 0)]);
+            sel.head = shift_offset(sel.head, &[(qr.start, qr.end - qr.start, 0)]);
+        } else {
+            doc.insert(line.start, "> ");
+            sel.anchor = shift_offset(sel.anchor, &[(line.start, 0, 2)]);
+            sel.head = shift_offset(sel.head, &[(line.start, 0, 2)]);
+        }
+    }
+    ctx.refresh(doc);
+}
+
+/// Tab: indent the selected lines by two spaces (Shift-Tab outdents).
+pub fn indent_lines(doc: &mut Doc, sel: &mut Selection, outdent: bool, ctx: &mut OpCtx) {
+    let lines = selected_lines(ctx, sel);
+    for line in lines.iter().rev() {
+        let le = line_end_no_nl(&ctx.src, line);
+        let prefix = scan_line_prefix(&ctx.src, line.start, le);
+        if outdent {
+            if let Some(PrefixToken::Indent(r)) = prefix.tokens.first() {
+                let r = r.clone();
+                let remove = r.len().min(2);
+                doc.delete(r.start..r.start + remove);
+                sel.anchor = shift_offset(sel.anchor, &[(r.start, remove, 0)]);
+                sel.head = shift_offset(sel.head, &[(r.start, remove, 0)]);
+            }
+        } else {
+            doc.insert(line.start, "  ");
+            sel.anchor = shift_offset(sel.anchor, &[(line.start, 0, 2)]);
+            sel.head = shift_offset(sel.head, &[(line.start, 0, 2)]);
+        }
+    }
+    ctx.refresh(doc);
+}
+
+/// Renumber the contiguous run of ordered list items containing block `bi`.
+pub fn renumber_list(doc: &mut Doc, ctx: &mut OpCtx, bi: usize) {
+    // find the run of consecutive ListItem blocks around bi
+    if bi >= ctx.parsed.blocks.len() || !ctx.parsed.blocks[bi].kind.is_list_item() {
+        return;
+    }
+    let nblocks = ctx.parsed.blocks.len();
+    let mut start = bi;
+    while start > 0 && ctx.parsed.blocks[start - 1].kind.is_list_item() {
+        start -= 1;
+    }
+    let mut end = bi;
+    while end + 1 < nblocks && ctx.parsed.blocks[end + 1].kind.is_list_item() {
+        end += 1;
+    }
+    // start numbering at the first item's current marker number
+    let mut n: u32 = match &ctx.parsed.blocks[start].kind {
+        BlockKind::ListItem { marker, .. } => ctx.src[marker.clone()]
+            .trim_start()
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse()
+            .unwrap_or(1),
+        _ => 1,
+    };
+    // process in order; offsets shift as we edit, so recompute via refresh each time
+    for i in start..=end {
+        let (marker, kind) = match &ctx.parsed.blocks[i].kind {
+            BlockKind::ListItem { marker, kind, .. } => (marker.clone(), kind.clone()),
+            _ => continue,
+        };
+        if let ListKind::Ordered { delimiter, .. } = kind {
+            let new_text = format!("{}{} ", n, delimiter);
+            if ctx.src[marker.clone()] != new_text {
+                doc.replace(marker.clone(), &new_text);
+                ctx.refresh(doc);
+            }
+        }
+        n += 1;
+    }
+}
+
+/// Insert a thematic break on its own line below the caret's block.
+pub fn insert_rule(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    let (_, block) = ctx.block_at(sel.head);
+    let mut at = block.range.end;
+    // ensure we are on a fresh line
+    let src = &ctx.src;
+    if at > 0 && src.as_bytes().get(at - 1) != Some(&b'\n') {
+        doc.insert(at, "\n");
+        at += 1;
+    }
+    doc.insert(at, "---\n");
+    sel.collapse(at + 4);
+    ctx.refresh(doc);
+}
+
+/// Wrap the caret's block in a fenced code block (or insert an empty one).
+pub fn insert_code_fence(doc: &mut Doc, sel: &mut Selection, lang: &str, ctx: &mut OpCtx) {
+    let (_, block) = ctx.block_at(sel.head);
+    let fence = format!("```{}\n", lang);
+    // closing fence goes on its own line after the block
+    let ends_with_nl = block.range.end > block.range.start
+        && ctx.src.as_bytes().get(block.range.end - 1) == Some(&b'\n');
+    let close = if ends_with_nl { "```\n".to_string() } else { "\n```\n".to_string() };
+    let bs = block.range.start;
+    let be = block.range.end;
+    doc.insert(be, &close);
+    doc.insert(bs, &fence);
+    sel.collapse(bs + fence.len());
+    ctx.refresh(doc);
+}
+
+// ---------------------------------------------------------------------------
+// Tables
+// ---------------------------------------------------------------------------
+
+fn replace_table(doc: &mut Doc, ctx: &mut OpCtx, bi: usize, grid: &TableGrid) {
+    let block = ctx.parsed.blocks[bi].clone();
+    let mut out = table::serialize_table(grid);
+    // block.range may include a trailing newline; serialize ends with one
+    if !block.range.is_empty() && ctx.src.as_bytes().get(block.range.end.wrapping_sub(1)) != Some(&b'\n') {
+        out.pop(); // remove trailing newline
+    }
+    doc.replace(block.range.clone(), &out);
+    ctx.refresh(doc);
+}
+
+fn caret_to_cell(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usize, r: usize, c: usize) {
+    if let Some(block) = ctx.parsed.blocks.get(bi) {
+        if let Some(grid) = table::parse_table(&ctx.src, block) {
+            if let Some(row) = grid.rows.get(r) {
+                if let Some(cell) = row.get(c) {
+                    sel.collapse(cell.content.start.min(doc.text.len()));
+                }
+            }
+        }
+    }
+}
+
+/// Enter inside a table: move to the cell below (same column); on the last
+/// row, append a new row. A pure caret move does not touch the source.
+pub fn table_enter(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usize) {
+    let block = ctx.parsed.blocks[bi].clone();
+    let Some(grid) = table::parse_table(&ctx.src, &block) else { return };
+    let off = sel.head;
+    let (r, c) = table::cell_at(&grid, off).unwrap_or((0, 0));
+    if r + 1 < grid.nrows() {
+        // just move — no source change
+        let target = grid.rows[r + 1][c.min(grid.rows[r + 1].len() - 1)].content.start;
+        sel.collapse(target);
+        return;
+    }
+    // last row: append a new row and move into it
+    let mut grid = grid;
+    table::add_row(&mut grid, r);
+    replace_table(doc, ctx, bi, &grid);
+    caret_to_cell(doc, sel, ctx, bi, r + 1, c);
+}
+
+/// Tab / Shift-Tab inside a table: next / previous cell (wraps rows).
+pub fn table_move_cell(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usize, back: bool) {
+    let block = ctx.parsed.blocks[bi].clone();
+    let Some(grid) = table::parse_table(&ctx.src, &block) else { return };
+    let off = sel.head;
+    let (r, c) = table::cell_at(&grid, off).unwrap_or((0, 0));
+    let (nrows, ncols) = (grid.nrows(), grid.ncols());
+    let flat = r * ncols + c;
+    if !back && flat + 1 >= nrows * ncols {
+        // tab past the last cell: append a row and move into it
+        let mut grid = grid;
+        table::add_row(&mut grid, nrows - 1);
+        replace_table(doc, ctx, bi, &grid);
+        caret_to_cell(doc, sel, ctx, bi, nrows, c);
+        return;
+    }
+    let nf = if back { flat.saturating_sub(1) } else { flat + 1 };
+    let (tr, tc) = (nf / ncols, nf % ncols);
+    // pure caret move — no source change
+    if let Some(row) = grid.rows.get(tr) {
+        if let Some(cell) = row.get(tc) {
+            sel.collapse(cell.content.start);
+        }
+    }
+}
+
+pub fn table_add_row(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usize) {
+    let block = ctx.parsed.blocks[bi].clone();
+    let Some(mut grid) = table::parse_table(&ctx.src, &block) else { return };
+    let (r, c) = table::cell_at(&grid, sel.head).unwrap_or((0, 0));
+    table::add_row(&mut grid, r);
+    replace_table(doc, ctx, bi, &grid);
+    caret_to_cell(doc, sel, ctx, bi, (r + 1).min(grid.nrows() - 1), c);
+}
+
+pub fn table_remove_row(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usize) {
+    let block = ctx.parsed.blocks[bi].clone();
+    let Some(mut grid) = table::parse_table(&ctx.src, &block) else { return };
+    let (r, c) = table::cell_at(&grid, sel.head).unwrap_or((0, 0));
+    table::remove_row(&mut grid, r);
+    replace_table(doc, ctx, bi, &grid);
+    let nr = r.min(grid.nrows().saturating_sub(1));
+    caret_to_cell(doc, sel, ctx, bi, nr, c);
+}
+
+pub fn table_add_column(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usize) {
+    let block = ctx.parsed.blocks[bi].clone();
+    let Some(mut grid) = table::parse_table(&ctx.src, &block) else { return };
+    let (_, c) = table::cell_at(&grid, sel.head).unwrap_or((0, 0));
+    table::add_column(&mut grid, c);
+    replace_table(doc, ctx, bi, &grid);
+    caret_to_cell(doc, sel, ctx, bi, 0, (c + 1).min(grid.ncols() - 1));
+}
+
+pub fn table_remove_column(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usize) {
+    let block = ctx.parsed.blocks[bi].clone();
+    let Some(mut grid) = table::parse_table(&ctx.src, &block) else { return };
+    let (_, c) = table::cell_at(&grid, sel.head).unwrap_or((0, 0));
+    table::remove_column(&mut grid, c);
+    replace_table(doc, ctx, bi, &grid);
+    let nc = c.min(grid.ncols().saturating_sub(1));
+    caret_to_cell(doc, sel, ctx, bi, 0, nc);
+}
+
+/// Insert a new table (rows x cols) at the caret's line.
+pub fn insert_table(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, rows: usize, cols: usize) {
+    let mut grid = TableGrid {
+        block_range: 0..0,
+        alignments: vec![ColumnAlign::None; cols],
+        rows: (0..=rows)
+            .map(|_| {
+                (0..cols)
+                    .map(|_| table::Cell { range: 0..0, content: 0..0, text: String::new() })
+                    .collect()
+            })
+            .collect(),
+        delimiter: 0..0,
+    };
+    let text = table::serialize_table(&grid);
+    let (_, block) = ctx.block_at(sel.head);
+    let mut at = block.range.end;
+    if at > 0 && ctx.src.as_bytes().get(at - 1) != Some(&b'\n') {
+        doc.insert(at, "\n");
+        at += 1;
+    }
+    doc.insert(at, &text);
+    sel.collapse(at + 1); // first header cell
+    ctx.refresh(doc);
+}
+
+/// True if the caret is inside a table block.
+pub fn in_table(ctx: &OpCtx, off: usize) -> Option<usize> {
+    let (bi, block) = ctx.block_at(off);
+    if matches!(block.kind, BlockKind::Table { .. }) {
+        Some(bi)
+    } else {
+        None
+    }
+}
+
+/// Lines of the document as ranges (for tests / view).
+pub fn all_lines(src: &str) -> Vec<ByteRange> {
+    split_lines(src, 0..src.len())
+}

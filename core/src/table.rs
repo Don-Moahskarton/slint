@@ -1,0 +1,342 @@
+//! GFM table grid model + round-trip (docs/plan.md §3: "table grid
+//! round-trip"). A table block's source is parsed into a grid of cells, each
+//! cell keeping its exact source range; edits (add/remove row/column, cell
+//! navigation, cell text edits) operate on the grid and are serialized back
+//! to canonical GFM, preserving column alignments.
+
+use crate::model::{Block, BlockKind, ByteRange, ColumnAlign};
+use crate::parse::split_lines;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cell {
+    /// Range of the cell's raw source content (between the pipes, untrimmed).
+    pub range: ByteRange,
+    /// Range of the trimmed content (what the user edits).
+    pub content: ByteRange,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableGrid {
+    /// Range of the whole table block.
+    pub block_range: ByteRange,
+    pub alignments: Vec<ColumnAlign>,
+    /// Row 0 = header. Each row is a vec of cells.
+    pub rows: Vec<Vec<Cell>>,
+    /// The delimiter row range (`|---|:-:|...`).
+    pub delimiter: ByteRange,
+}
+
+/// Split a table row line into cell ranges. Handles escaped pipes `\|`.
+/// `line` is the full line range including trailing newline.
+fn split_row_cells(src: &str, line: &ByteRange) -> Vec<ByteRange> {
+    let b = src.as_bytes();
+    let start = line.start;
+    let mut end = line.end;
+    if end > start && b[end - 1] == b'\n' {
+        end -= 1;
+    }
+    let mut cells = Vec::new();
+    let mut i = start;
+    // skip leading pipe
+    if i < end && b[i] == b'|' {
+        i += 1;
+    }
+    let mut cell_start = i;
+    while i < end {
+        if b[i] == b'\\' && i + 1 < end && b[i + 1] == b'|' {
+            i += 2;
+            continue;
+        }
+        if b[i] == b'|' {
+            cells.push(cell_start..i);
+            i += 1;
+            cell_start = i;
+            continue;
+        }
+        i += 1;
+    }
+    // trailing cell (after last pipe) if any content or if line didn't end with pipe
+    if cell_start < end || (end > start && b[end - 1] != b'|') {
+        cells.push(cell_start..end);
+    }
+    cells
+}
+
+fn make_cell(src: &str, range: ByteRange) -> Cell {
+    let raw = &src[range.clone()];
+    let trimmed = raw.trim_matches([' ', '\t']);
+    // content range = the trimmed region within the raw cell range
+    let lead = raw.len() - raw.trim_start_matches([' ', '\t']).len();
+    let content = range.start + lead..range.start + lead + trimmed.len();
+    Cell { range, content, text: trimmed.to_string() }
+}
+
+/// Parse the table `block` into a grid. Returns None if not a table.
+pub fn parse_table(src: &str, block: &Block) -> Option<TableGrid> {
+    let (alignments, delimiter, header, rows) = match &block.kind {
+        BlockKind::Table { alignments, delimiter, header, rows } => {
+            (alignments.clone(), delimiter.clone(), header.clone(), rows.clone())
+        }
+        _ => return None,
+    };
+    let lines = split_lines(src, block.range.clone());
+    let mut all_rows: Vec<ByteRange> = Vec::new();
+    if !header.is_empty() {
+        // header range covers the header line
+        all_rows.push(header.clone());
+    }
+    all_rows.extend(rows.iter().cloned());
+    // Fallback: use lines if pulldown ranges look off
+    if all_rows.is_empty() {
+        all_rows = lines.iter().skip(1).cloned().collect();
+    }
+    let mut grid_rows: Vec<Vec<Cell>> = Vec::new();
+    for r in &all_rows {
+        let cells = split_row_cells(src, r).into_iter().map(|cr| make_cell(src, cr)).collect();
+        grid_rows.push(cells);
+    }
+    // alignments from the delimiter line if pulldown gave none
+    let alignments = if alignments.is_empty() {
+        parse_delimiter_alignments(src, &delimiter)
+    } else {
+        alignments
+    };
+    Some(TableGrid {
+        block_range: block.range.clone(),
+        alignments,
+        rows: grid_rows,
+        delimiter,
+    })
+}
+
+pub fn parse_delimiter_alignments(src: &str, delimiter: &ByteRange) -> Vec<ColumnAlign> {
+    let mut out = Vec::new();
+    for c in split_row_cells(src, delimiter) {
+        let t = src[c].trim();
+        let left = t.starts_with(':');
+        let right = t.ends_with(':');
+        out.push(match (left, right) {
+            (true, true) => ColumnAlign::Center,
+            (true, false) => ColumnAlign::Left,
+            (false, true) => ColumnAlign::Right,
+            (false, false) => ColumnAlign::None,
+        });
+    }
+    out
+}
+
+/// Serialize a grid back to canonical GFM table source (without trailing
+/// newline), realigning columns with padding.
+pub fn serialize_table(grid: &TableGrid) -> String {
+    let ncols = grid.rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    let mut aligns = grid.alignments.clone();
+    while aligns.len() < ncols {
+        aligns.push(ColumnAlign::None);
+    }
+    // column widths from raw cell text (trimmed)
+    let mut widths = vec![3usize; ncols]; // at least room for "---"
+    for row in &grid.rows {
+        for (ci, cell) in row.iter().enumerate() {
+            widths[ci] = widths[ci].max(cell.text.len().max(3));
+        }
+    }
+    let fmt_cell = |text: &str, ci: usize| -> String {
+        let w = widths[ci];
+        let pad = w.saturating_sub(text.len());
+        match aligns.get(ci) {
+            Some(ColumnAlign::Right) => format!("{}{} ", " ".repeat(pad), text),
+            Some(ColumnAlign::Center) => {
+                let l = pad / 2;
+                format!("{}{}{} ", " ".repeat(l), text, " ".repeat(pad - l))
+            }
+            _ => format!("{} ", text) + &" ".repeat(pad),
+        }
+    };
+    let mut out = String::new();
+    // header
+    if let Some(header) = grid.rows.first() {
+        out.push('|');
+        for ci in 0..ncols {
+            let text = header.get(ci).map(|c| c.text.as_str()).unwrap_or("");
+            out.push_str(&format!("{}|", fmt_cell(text, ci)));
+        }
+        out.push('\n');
+    }
+    // delimiter: each cell is exactly w chars of dashes/colons + one trailing
+    // space, matching the w+1 width of fmt_cell output
+    out.push('|');
+    for ci in 0..ncols {
+        let w = widths[ci].max(3);
+        let cell = match aligns.get(ci) {
+            Some(ColumnAlign::Left) => format!(":{} ", "-".repeat(w - 1)),
+            Some(ColumnAlign::Right) => format!("{}: ", "-".repeat(w - 1)),
+            Some(ColumnAlign::Center) => format!(":{}: ", "-".repeat(w.saturating_sub(2))),
+            _ => format!("{} ", "-".repeat(w)),
+        };
+        out.push_str(&format!("{}|", cell));
+    }
+    out.push('\n');
+    // body rows
+    for row in grid.rows.iter().skip(1) {
+        out.push('|');
+        for ci in 0..ncols {
+            let text = row.get(ci).map(|c| c.text.as_str()).unwrap_or("");
+            out.push_str(&format!("{}|", fmt_cell(text, ci)));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Escape pipe characters in cell text so it round-trips.
+pub fn escape_cell_text(text: &str) -> String {
+    text.replace('|', "\\|").replace('\n', " ")
+}
+
+/// Find the cell containing byte offset `off` in the grid.
+/// Returns (row, col).
+pub fn cell_at(grid: &TableGrid, off: usize) -> Option<(usize, usize)> {
+    for (ri, row) in grid.rows.iter().enumerate() {
+        for (ci, cell) in row.iter().enumerate() {
+            if off >= cell.range.start && off <= cell.range.end {
+                return Some((ri, ci));
+            }
+        }
+    }
+    None
+}
+
+/// Replace the table block's source with `new_text` (must have same line
+/// structure produced by serialize_table). Returns the range replaced.
+pub fn table_block_range(grid: &TableGrid) -> ByteRange {
+    grid.block_range.clone()
+}
+
+/// Compute the source range of a cell's content after re-serialization is NOT
+/// stable, so cell navigation works on the grid and maps back via the rows.
+impl TableGrid {
+    pub fn ncols(&self) -> usize {
+        self.rows.iter().map(|r| r.len()).max().unwrap_or(0)
+    }
+    pub fn nrows(&self) -> usize {
+        self.rows.len()
+    }
+}
+
+/// Insert a new empty row after row `ri`.
+pub fn add_row(grid: &mut TableGrid, ri: usize) {
+    let ncols = self_ncols(grid);
+    let new_row: Vec<Cell> = (0..ncols)
+        .map(|ci| Cell {
+            range: 0..0,
+            content: 0..0,
+            text: String::new(),
+        })
+        .collect();
+    let at = (ri + 1).min(grid.rows.len());
+    grid.rows.insert(at, new_row);
+    let _ = ci_unused();
+}
+
+fn self_ncols(grid: &TableGrid) -> usize {
+    grid.ncols()
+}
+fn ci_unused() {}
+
+/// Remove row `ri` (never removes the header).
+pub fn remove_row(grid: &mut TableGrid, ri: usize) {
+    if ri > 0 && ri < grid.rows.len() {
+        grid.rows.remove(ri);
+    }
+}
+
+/// Insert a new empty column after column `ci`.
+pub fn add_column(grid: &mut TableGrid, ci: usize) {
+    let at = (ci + 1).min(grid.ncols());
+    for row in &mut grid.rows {
+        row.insert(
+            at,
+            Cell { range: 0..0, content: 0..0, text: String::new() },
+        );
+    }
+    let mut aligns = grid.alignments.clone();
+    aligns.insert(at, ColumnAlign::None);
+    grid.alignments = aligns;
+}
+
+/// Remove column `ci`.
+pub fn remove_column(grid: &mut TableGrid, ci: usize) {
+    for row in &mut grid.rows {
+        if ci < row.len() {
+            row.remove(ci);
+        }
+    }
+    if ci < grid.alignments.len() {
+        grid.alignments.remove(ci);
+    }
+}
+
+/// Set a cell's text (used when editing inside a cell via generic text ops —
+/// here only for table-level ops like clearing).
+pub fn set_cell_text(grid: &mut TableGrid, ri: usize, ci: usize, text: &str) {
+    if let Some(row) = grid.rows.get_mut(ri) {
+        if let Some(cell) = row.get_mut(ci) {
+            cell.text = escape_cell_text(text);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse::parse;
+
+    fn grid_of(src: &str) -> TableGrid {
+        let doc = parse(src);
+        let bi = doc.blocks.iter().position(|b| matches!(b.kind, BlockKind::Table { .. })).unwrap();
+        parse_table(src, &doc.blocks[bi]).unwrap()
+    }
+
+    #[test]
+    fn round_trip() {
+        let src = "| a | b |\n|---|:-:|\n| 1 | 2 |\n";
+        let g = grid_of(src);
+        assert_eq!(g.nrows(), 2);
+        assert_eq!(g.ncols(), 2);
+        assert_eq!(g.alignments, vec![ColumnAlign::None, ColumnAlign::Center]);
+        let out = serialize_table(&g);
+        let g2 = grid_of(&format!("{}\n", out));
+        let texts = |gg: &TableGrid| gg.rows.iter().map(|r| r.iter().map(|c| c.text.clone()).collect::<Vec<_>>()).collect::<Vec<_>>();
+        assert_eq!(texts(&g2), texts(&g), "round-trip must preserve cells: got {:?}", out);
+        assert_eq!(g2.alignments, g.alignments);
+    }
+
+    #[test]
+    fn escaped_pipes() {
+        let src = "| a\\|b | c |\n|---|---|\n| x | y |\n";
+        let g = grid_of(src);
+        assert_eq!(g.rows[0][0].text, "a\\|b");
+        let out = serialize_table(&g);
+        let g2 = grid_of(&format!("{}\n", out));
+        assert_eq!(g2.rows[0][0].text, "a\\|b");
+        assert_eq!(g2.ncols(), 2);
+    }
+
+    #[test]
+    fn add_remove_row_col() {
+        let src = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+        let mut g = grid_of(src);
+        add_row(&mut g, 1);
+        assert_eq!(g.nrows(), 3);
+        add_column(&mut g, 0);
+        assert_eq!(g.ncols(), 3);
+        remove_column(&mut g, 0);
+        assert_eq!(g.ncols(), 2);
+        remove_row(&mut g, 2);
+        assert_eq!(g.nrows(), 2);
+        let out = serialize_table(&g);
+        let g2 = grid_of(&format!("{}\n", out));
+        assert_eq!(g2.rows.len(), 2);
+    }
+}

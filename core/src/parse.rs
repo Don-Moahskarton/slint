@@ -1,0 +1,734 @@
+//! Parsing: pulldown-cmark (CommonMark + GFM) `into_offset_iter()` →
+//! [`ParsedDoc`]. Every event carries its source byte range; we use those to
+//! build blocks with exact source ranges and inline spans whose marker ranges
+//! are recovered as "construct range minus union of child ranges".
+
+use crate::model::*;
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use std::ops::Range;
+
+/// Parser options: GFM (tables, strikethrough, task lists, autolinks) plus
+/// footnotes and math (math degrades to labeled source at render).
+/// Smart punctuation stays OFF so source round-trips byte-exactly.
+pub fn parser_options() -> Options {
+    let mut o = Options::empty();
+    o.insert(Options::ENABLE_GFM);
+    o.insert(Options::ENABLE_TABLES);
+    o.insert(Options::ENABLE_STRIKETHROUGH);
+    o.insert(Options::ENABLE_TASKLISTS);
+    o.insert(Options::ENABLE_FOOTNOTES);
+    o.insert(Options::ENABLE_MATH);
+    o
+}
+
+pub fn parse(src: &str) -> ParsedDoc {
+    let mut p = ParserState::new(src);
+    for (ev, range) in Parser::new_ext(src, parser_options()).into_offset_iter() {
+        p.event(ev, range);
+    }
+    p.finish()
+}
+
+/// Merge child ranges and subtract from `outer` to get the marker ranges
+/// (prefix + suffix delimiters) of a construct.
+fn markers_of(outer: &Range<usize>, children: &[Range<usize>]) -> Vec<ByteRange> {
+    let mut ch: Vec<Range<usize>> = children.to_vec();
+    ch.retain(|r| r.start >= outer.start && r.end <= outer.end && r.start < r.end);
+    ch.sort_by_key(|r| r.start);
+    let mut out = Vec::new();
+    let mut cur = outer.start;
+    for c in ch {
+        let s = c.start.max(cur);
+        let e = c.end;
+        if s > cur {
+            out.push(cur..s);
+        }
+        if e > cur {
+            cur = e;
+        }
+    }
+    if cur < outer.end {
+        out.push(cur..outer.end);
+    }
+    out
+}
+
+enum OpenTag {
+    Strong(Range<usize>, Vec<Range<usize>>),
+    Emphasis(Range<usize>, Vec<Range<usize>>),
+    Strikethrough(Range<usize>, Vec<Range<usize>>),
+    Link(Range<usize>, Vec<Range<usize>>, ByteRange),
+    Image(Range<usize>, Vec<Range<usize>>, ByteRange),
+    Paragraph(Range<usize>),
+    Heading(Range<usize>, u8),
+    CodeBlock(Range<usize>, bool, String),
+    HtmlBlock(Range<usize>),
+    Table(Range<usize>, Vec<ColumnAlign>, Option<ByteRange>, Vec<ByteRange>, ByteRange),
+    TableHead(Range<usize>),
+    TableRow(Range<usize>),
+    List(Option<u32>),
+    Item(Range<usize>),
+    BlockQuote,
+    FootnoteDefinition,
+    Other,
+}
+
+struct ParserState<'a> {
+    src: &'a str,
+    blocks: Vec<Block>,
+    stack: Vec<OpenTag>,
+    /// Current inline collection target (block index) — inline events go here.
+    inline_target: Option<usize>,
+    /// Style stack for inlines: (style delta, construct range, children)
+    style_stack: Vec<(Style, Range<usize>, Vec<Range<usize>>)>,
+    /// Open item block index (to absorb leaf blocks inside items).
+    open_item: Option<usize>,
+    containers: Vec<Container>,
+}
+
+impl<'a> ParserState<'a> {
+    fn new(src: &'a str) -> Self {
+        Self {
+            src,
+            blocks: Vec::new(),
+            stack: Vec::new(),
+            inline_target: None,
+            style_stack: Vec::new(),
+            open_item: None,
+            containers: Vec::new(),
+        }
+    }
+
+    fn cur_style(&self) -> Style {
+        let mut s = Style::default();
+        for (st, _, _) in &self.style_stack {
+            s.bold |= st.bold;
+            s.italic |= st.italic;
+            s.strike |= st.strike;
+            s.code |= st.code;
+            if st.link.is_some() {
+                s.link = st.link.clone();
+            }
+            if st.image.is_some() {
+                s.image = st.image.clone();
+            }
+            if st.footnote.is_some() {
+                s.footnote = st.footnote.clone();
+            }
+            s.math |= st.math;
+        }
+        s
+    }
+
+    fn add_child_range(&mut self, r: Range<usize>) {
+        for (_, _, ch) in &mut self.style_stack {
+            ch.push(r.clone());
+        }
+    }
+
+    fn push_inline_span(&mut self, range: Range<usize>, style: Style) {
+        if let Some(bi) = self.inline_target {
+            if let Some(b) = self.blocks.get_mut(bi) {
+                if range.start < range.end {
+                    b.inlines.push(InlineSpan { range, style });
+                }
+            }
+        }
+    }
+
+    fn push_marker(&mut self, range: ByteRange, construct: ByteRange, kind: MarkerKind) {
+        if let Some(bi) = self.inline_target {
+            if let Some(b) = self.blocks.get_mut(bi) {
+                b.markers.push(MarkerRange { range, construct, kind });
+            }
+        }
+    }
+
+    /// Start a new leaf block (or absorb into an open item).
+    fn start_block(&mut self, range: Range<usize>, kind: BlockKind) -> usize {
+        // Absorb leaf content directly inside a list item into the item block.
+        if let Some(bi) = self.open_item {
+            return bi;
+        }
+        let containers = self.containers.clone();
+        let bi = self.blocks.len();
+        self.blocks.push(Block {
+            range: range.clone(),
+            kind,
+            containers,
+            lines: Vec::new(),
+            inlines: Vec::new(),
+            markers: Vec::new(),
+        });
+        bi
+    }
+
+    fn event(&mut self, ev: Event, range: Range<usize>) {
+        match ev {
+            Event::Start(tag) => {
+                // parents see this range as part of their content
+                self.add_child_range(range.clone());
+                match tag {
+                    Tag::Paragraph => {
+                        let bi = self.start_block(range.clone(), BlockKind::Paragraph);
+                        self.inline_target = Some(bi);
+                        self.stack.push(OpenTag::Paragraph(range));
+                    }
+                    Tag::Heading { level, .. } => {
+                        let lv = match level {
+                            HeadingLevel::H1 => 1,
+                            HeadingLevel::H2 => 2,
+                            HeadingLevel::H3 => 3,
+                            HeadingLevel::H4 => 4,
+                            HeadingLevel::H5 => 5,
+                            HeadingLevel::H6 => 6,
+                        };
+                        let bi = self.start_block(range.clone(), BlockKind::Heading { level: lv });
+                        self.inline_target = Some(bi);
+                        self.stack.push(OpenTag::Heading(range, lv));
+                    }
+                    Tag::BlockQuote(_) => {
+                        self.containers.push(Container::Quote);
+                        self.stack.push(OpenTag::BlockQuote);
+                    }
+                    Tag::List(start) => {
+                        self.containers.push(Container::List);
+                        self.stack.push(OpenTag::List(start.map(|v| v as u32)));
+                    }
+                    Tag::Item => {
+                        // The item becomes its own editable block.
+                        let containers = {
+                            let mut c = self.containers.clone();
+                            if matches!(c.last(), Some(Container::List)) {
+                                c.pop();
+                            }
+                            c
+                        };
+                        // marker scanned later from the first line
+                        let bi = self.blocks.len();
+                        self.blocks.push(Block {
+                            range: range.clone(),
+                            kind: BlockKind::ListItem {
+                                kind: ListKind::Bullet,
+                                marker: range.start..range.start,
+                                index: 0,
+                            },
+                            containers,
+                            lines: Vec::new(),
+                            inlines: Vec::new(),
+                            markers: Vec::new(),
+                        });
+                        self.open_item = Some(bi);
+                        self.inline_target = Some(bi);
+                        self.stack.push(OpenTag::Item(range));
+                    }
+                    Tag::CodeBlock(kind) => {
+                        let (fenced, lang) = match kind {
+                            CodeBlockKind::Fenced(l) => (true, l.to_string()),
+                            CodeBlockKind::Indented => (false, String::new()),
+                        };
+                        let bi = self.start_block(
+                            range.clone(),
+                            BlockKind::CodeBlock {
+                                fenced,
+                                lang,
+                                open_fence: range.start..range.start,
+                                close_fence: None,
+                                content: range.clone(),
+                            },
+                        );
+                        self.inline_target = Some(bi);
+                        self.stack.push(OpenTag::CodeBlock(range, fenced, String::new()));
+                    }
+                    Tag::HtmlBlock => {
+                        self.start_block(range.clone(), BlockKind::Html);
+                        self.stack.push(OpenTag::HtmlBlock(range));
+                    }
+                    Tag::Table(alignments) => {
+                        let al: Vec<ColumnAlign> = alignments
+                            .iter()
+                            .map(|a| match a {
+                                pulldown_cmark::Alignment::None => ColumnAlign::None,
+                                pulldown_cmark::Alignment::Left => ColumnAlign::Left,
+                                pulldown_cmark::Alignment::Center => ColumnAlign::Center,
+                                pulldown_cmark::Alignment::Right => ColumnAlign::Right,
+                            })
+                            .collect();
+                        let bi = self.start_block(
+                            range.clone(),
+                            BlockKind::Table {
+                                alignments: al,
+                                delimiter: range.start..range.start,
+                                header: range.start..range.start,
+                                rows: Vec::new(),
+                            },
+                        );
+                        self.inline_target = Some(bi);
+                        self.stack.push(OpenTag::Table(
+                            range.clone(),
+                            Vec::new(),
+                            None,
+                            Vec::new(),
+                            range.start..range.start,
+                        ));
+                    }
+                    Tag::TableHead => {
+                        self.stack.push(OpenTag::TableHead(range.clone()));
+                        if let Some(OpenTag::Table(_, _, header, _, _)) = self.stack.iter_mut().rev().find(|t| matches!(t, OpenTag::Table(..))) {
+                            *header = Some(range.clone());
+                        }
+                    }
+                    Tag::TableRow => {
+                        if let Some(OpenTag::Table(_, _, _, rows, _)) = self.stack.iter_mut().rev().find(|t| matches!(t, OpenTag::Table(..))) {
+                            rows.push(range.clone());
+                        }
+                        self.stack.push(OpenTag::TableRow(range));
+                    }
+                    Tag::TableCell => {
+                        self.stack.push(OpenTag::Other);
+                    }
+                    Tag::Emphasis => {
+                        self.add_child_range(range.clone());
+                        self.style_stack.push((
+                            Style { italic: true, ..Default::default() },
+                            range.clone(),
+                            Vec::new(),
+                        ));
+                        self.stack.push(OpenTag::Emphasis(range, Vec::new()));
+                    }
+                    Tag::Strong => {
+                        self.add_child_range(range.clone());
+                        self.style_stack.push((
+                            Style { bold: true, ..Default::default() },
+                            range.clone(),
+                            Vec::new(),
+                        ));
+                        self.stack.push(OpenTag::Strong(range, Vec::new()));
+                    }
+                    Tag::Strikethrough => {
+                        self.add_child_range(range.clone());
+                        self.style_stack.push((
+                            Style { strike: true, ..Default::default() },
+                            range.clone(),
+                            Vec::new(),
+                        ));
+                        self.stack.push(OpenTag::Strikethrough(range, Vec::new()));
+                    }
+                    Tag::Link { dest_url, .. } => {
+                        let _ = dest_url;
+                        self.add_child_range(range.clone());
+                        self.style_stack.push((
+                            Style { link: Some(range.clone()), ..Default::default() },
+                            range.clone(),
+                            Vec::new(),
+                        ));
+                        self.stack.push(OpenTag::Link(range.clone(), Vec::new(), range));
+                    }
+                    Tag::Image { dest_url, .. } => {
+                        let _ = dest_url;
+                        self.add_child_range(range.clone());
+                        self.style_stack.push((
+                            Style { image: Some(range.clone()), ..Default::default() },
+                            range.clone(),
+                            Vec::new(),
+                        ));
+                        self.stack.push(OpenTag::Image(range.clone(), Vec::new(), range));
+                    }
+                    Tag::FootnoteDefinition(_) => {
+                        self.stack.push(OpenTag::FootnoteDefinition);
+                    }
+                    _ => {
+                        self.stack.push(OpenTag::Other);
+                    }
+                }
+            }
+            Event::End(tag_end) => {
+                match tag_end {
+                    TagEnd::Paragraph => {
+                        self.inline_target = None;
+                        self.stack.pop();
+                    }
+                    TagEnd::Heading(_) => {
+                        self.inline_target = None;
+                        self.stack.pop();
+                    }
+                    TagEnd::BlockQuote(_) => {
+                        self.containers.pop();
+                        self.stack.pop();
+                    }
+                    TagEnd::List(_) => {
+                        self.containers.pop();
+                        self.stack.pop();
+                    }
+                    TagEnd::Item => {
+                        self.open_item = None;
+                        self.inline_target = None;
+                        self.stack.pop();
+                    }
+                    TagEnd::CodeBlock => {
+                        // fill in fence ranges from the block's lines
+                        if let Some(OpenTag::CodeBlock(range, fenced, _)) =
+                            self.stack.iter().find(|t| matches!(t, OpenTag::CodeBlock(..)))
+                        {
+                            let (range, fenced) = (range.clone(), *fenced);
+                            if let Some(bi) = self.inline_target {
+                                if let Some(b) = self.blocks.get_mut(bi) {
+                                    let lines = split_lines(self.src, range.clone());
+                                    if fenced && !lines.is_empty() {
+                                        b.kind = BlockKind::CodeBlock {
+                                            fenced: true,
+                                            lang: {
+                                                let first = self.src[lines[0].clone()].trim_end_matches('\n');
+                                                first.trim_start_matches('`').trim_start_matches('~').trim().to_string()
+                                            },
+                                            open_fence: lines[0].clone(),
+                                            close_fence: if lines.len() > 1 { Some(lines.last().unwrap().clone()) } else { None },
+                                            content: if lines.len() > 1 {
+                                                lines[0].end..lines.last().unwrap().start
+                                            } else {
+                                                range.start..range.end
+                                            },
+                                        };
+                                    }
+                                }
+                            }
+                        }
+                        self.inline_target = None;
+                        self.stack.pop();
+                    }
+                    TagEnd::HtmlBlock => {
+                        self.stack.pop();
+                    }
+                    TagEnd::Table => {
+                        if let Some(OpenTag::Table(range, _, header, rows, _)) =
+                            self.stack.iter_mut().rev().find(|t| matches!(t, OpenTag::Table(..)))
+                        {
+                            let header = header.clone().unwrap_or(range.start..range.start);
+                            let rows = rows.clone();
+                            let range = range.clone();
+                            if let Some(bi) = self.inline_target {
+                                if let Some(b) = self.blocks.get_mut(bi) {
+                                    let al = match &b.kind {
+                                        BlockKind::Table { alignments, .. } => alignments.clone(),
+                                        _ => Vec::new(),
+                                    };
+                                    // delimiter = the line between header and first row
+                                    let delimiter = if let Some(first_row) = rows.first() {
+                                        header.end..first_row.start
+                                    } else {
+                                        header.end..range.end
+                                    };
+                                    b.kind = BlockKind::Table {
+                                        alignments: al,
+                                        delimiter,
+                                        header,
+                                        rows,
+                                    };
+                                }
+                            }
+                        }
+                        self.inline_target = None;
+                        self.stack.pop();
+                    }
+                    TagEnd::TableHead | TagEnd::TableRow | TagEnd::TableCell => {
+                        self.stack.pop();
+                    }
+                    TagEnd::Emphasis => {
+                        self.pop_style(MarkerKind::Emphasis);
+                        self.stack.pop();
+                    }
+                    TagEnd::Strong => {
+                        self.pop_style(MarkerKind::Strong);
+                        self.stack.pop();
+                    }
+                    TagEnd::Strikethrough => {
+                        self.pop_style(MarkerKind::Strikethrough);
+                        self.stack.pop();
+                    }
+                    TagEnd::Link => {
+                        self.pop_style(MarkerKind::Link);
+                        self.stack.pop();
+                    }
+                    TagEnd::Image => {
+                        self.pop_style(MarkerKind::Image);
+                        self.stack.pop();
+                    }
+                    _ => {
+                        self.stack.pop();
+                    }
+                }
+            }
+            Event::Text(_) => {
+                self.add_child_range(range.clone());
+                let style = self.cur_style();
+                self.push_inline_span(range.clone(), style);
+            }
+            Event::Code(_) => {
+                self.add_child_range(range.clone());
+                // content = range minus leading/trailing backtick runs
+                let s = self.src.as_bytes();
+                let mut lead = 0;
+                while range.start + lead < range.end && s[range.start + lead] == b'`' {
+                    lead += 1;
+                }
+                let mut trail = 0;
+                while range.end - trail > range.start + lead && s[range.end - 1 - trail] == b'`' {
+                    trail += 1;
+                }
+                let construct = range.clone();
+                if lead > 0 {
+                    self.push_marker(range.start..range.start + lead, construct.clone(), MarkerKind::Code);
+                }
+                if trail > 0 {
+                    self.push_marker(range.end - trail..range.end, construct.clone(), MarkerKind::Code);
+                }
+                let mut style = self.cur_style();
+                style.code = true;
+                self.push_inline_span(range.start + lead..range.end - trail, style);
+            }
+            Event::InlineMath(_) | Event::DisplayMath(_) => {
+                self.add_child_range(range.clone());
+                let s = self.src.as_bytes();
+                let mut lead = 0;
+                while range.start + lead < range.end && s[range.start + lead] == b'$' {
+                    lead += 1;
+                }
+                let mut trail = 0;
+                while range.end - trail > range.start + lead && s[range.end - 1 - trail] == b'$' {
+                    trail += 1;
+                }
+                let construct = range.clone();
+                if lead > 0 {
+                    self.push_marker(range.start..range.start + lead, construct.clone(), MarkerKind::Code);
+                }
+                if trail > 0 {
+                    self.push_marker(range.end - trail..range.end, construct.clone(), MarkerKind::Code);
+                }
+                let mut style = self.cur_style();
+                style.math = true;
+                self.push_inline_span(range.start + lead..range.end - trail, style);
+            }
+            Event::Html(_) | Event::InlineHtml(_) => {
+                // Raw HTML is dropped by the sanitizing renderer: record it as
+                // an always-concealed marker so it takes no space.
+                self.add_child_range(range.clone());
+                self.push_marker(range.clone(), range.clone(), MarkerKind::Code);
+            }
+            Event::HardBreak => {
+                self.add_child_range(range.clone());
+                // conceal everything except the trailing newline
+                let nl = if self.src.as_bytes().get(range.end.wrapping_sub(1)) == Some(&b'\n') {
+                    1
+                } else {
+                    0
+                };
+                if range.end - nl > range.start {
+                    self.push_marker(
+                        range.start..range.end - nl,
+                        range.clone(),
+                        MarkerKind::HardBreak,
+                    );
+                }
+                self.push_inline_span(range.end - nl..range.end, self.cur_style());
+            }
+            Event::SoftBreak => {
+                self.add_child_range(range.clone());
+                self.push_inline_span(range.clone(), self.cur_style());
+            }
+            Event::Rule => {
+                self.start_block(range.clone(), BlockKind::Rule { marker: range.clone() });
+            }
+            Event::TaskListMarker(checked) => {
+                // record on the open item block: extend its marker
+                if let Some(bi) = self.open_item {
+                    if let Some(b) = self.blocks.get_mut(bi) {
+                        if let BlockKind::ListItem { kind, marker, .. } = &mut b.kind {
+                            *kind = ListKind::Task { checked };
+                            marker.end = range.end + 1; // include following space
+                        }
+                    }
+                }
+            }
+            Event::FootnoteReference(_) => {
+                self.add_child_range(range.clone());
+                let mut style = self.cur_style();
+                style.footnote = Some(range.clone());
+                self.push_inline_span(range.clone(), style);
+            }
+            _ => {}
+        }
+    }
+
+    fn pop_style(&mut self, kind: MarkerKind) {
+        if let Some((_, construct, children)) = self.style_stack.pop() {
+            for m in markers_of(&construct, &children) {
+                self.push_marker(m, construct.clone(), kind);
+            }
+        }
+    }
+
+    fn finish(mut self) -> ParsedDoc {
+        // Post-process blocks: expand to line boundaries, compute lines,
+        // scan list item markers, fill gaps with Blank blocks.
+        let src = self.src;
+        let len = src.len();
+        let mut blocks: Vec<Block> = Vec::new();
+        let mut cursor = 0usize;
+
+        let mut raw = std::mem::take(&mut self.blocks);
+        raw.sort_by_key(|b| b.range.start);
+        // drop zero-length or duplicate-range artifacts
+        raw.retain(|b| b.range.start < b.range.end || matches!(b.kind, BlockKind::Blank));
+
+        for mut b in raw {
+            // expand to line boundaries
+            let start = line_start_of(src, b.range.start);
+            let end = if b.range.end == 0 {
+                0
+            } else {
+                line_end_of(src, b.range.end.saturating_sub(1)).max(b.range.end.min(len))
+            };
+            if start < cursor {
+                // overlap with previous (shouldn't happen after expansion, but be safe)
+                if b.range.start < cursor {
+                    continue;
+                }
+            }
+            // fill gap with blank-line blocks
+            while cursor < start {
+                let le = line_end_of(src, cursor);
+                let mut blank = Block {
+                    range: cursor..le,
+                    kind: BlockKind::Blank,
+                    containers: Vec::new(),
+                    lines: Vec::new(),
+                    inlines: Vec::new(),
+                    markers: Vec::new(),
+                };
+                // derive containers from the blank line's own prefix (e.g. "> " inside a quote)
+                let le_nl = if le > cursor && src.as_bytes()[le - 1] == b'\n' { le - 1 } else { le };
+                let prefix = scan_line_prefix(src, cursor, le_nl);
+                for t in &prefix.tokens {
+                    match t {
+                        PrefixToken::Quote(_) => blank.containers.push(Container::Quote),
+                        PrefixToken::ListMarker { .. } => blank.containers.push(Container::List),
+                        _ => {}
+                    }
+                }
+                blank.lines = split_lines(src, blank.range.clone());
+                blocks.push(blank);
+                cursor = le;
+            }
+            b.range = start..end.max(start);
+            b.lines = split_lines(src, b.range.clone());
+            // scan list-item marker from the first line
+            if matches!(b.kind, BlockKind::ListItem { .. }) {
+                if let Some(first) = b.lines.first().cloned() {
+                    let fe = if first.end > first.start && src.as_bytes()[first.end - 1] == b'\n' {
+                        first.end - 1
+                    } else {
+                        first.end
+                    };
+                    let prefix = scan_line_prefix(src, first.start, fe);
+                    // sequential index within the contiguous item run
+                    let prev_index = if blocks.last().map(|p| matches!(p.kind, BlockKind::ListItem { .. })).unwrap_or(false) {
+                        match &blocks.last().unwrap().kind {
+                            BlockKind::ListItem { index, .. } => index + 1,
+                            _ => 1,
+                        }
+                    } else {
+                        1
+                    };
+                    if let Some((mrange, kind, task)) = prefix.list_marker() {
+                        let mut mrange = mrange.clone();
+                        if let Some(tr) = task {
+                            mrange.end = tr.end.max(mrange.end);
+                        }
+                        let index = match kind {
+                            ListKind::Ordered { start, .. } => *start,
+                            _ => prev_index,
+                        };
+                        b.kind = BlockKind::ListItem { kind: kind.clone(), marker: mrange, index };
+                    }
+                }
+            }
+            // heading level from prefix if needed
+            if let BlockKind::Heading { level } = b.kind {
+                let _ = level;
+            }
+            cursor = b.range.end.max(cursor);
+            blocks.push(b);
+        }
+        // trailing gap
+        while cursor < len {
+            let le = line_end_of(src, cursor);
+            let mut blank = Block {
+                range: cursor..le.max(cursor + 1).min(len),
+                kind: BlockKind::Blank,
+                containers: Vec::new(),
+                lines: Vec::new(),
+                inlines: Vec::new(),
+                markers: Vec::new(),
+            };
+            blank.lines = split_lines(src, blank.range.clone());
+            blocks.push(blank);
+            cursor = le.max(cursor + 1).min(len);
+        }
+        if blocks.is_empty() {
+            blocks.push(Block {
+                range: 0..len,
+                kind: BlockKind::Blank,
+                containers: Vec::new(),
+                lines: split_lines(src, 0..len),
+                inlines: Vec::new(),
+                markers: Vec::new(),
+            });
+        }
+        ParsedDoc { blocks }
+    }
+}
+
+fn line_start_of(src: &str, off: usize) -> usize {
+    let b = src.as_bytes();
+    let mut i = off.min(b.len());
+    while i > 0 && b[i - 1] != b'\n' {
+        i -= 1;
+    }
+    i
+}
+
+fn line_end_of(src: &str, off: usize) -> usize {
+    let b = src.as_bytes();
+    let mut i = off.min(b.len());
+    while i < b.len() && b[i] != b'\n' {
+        i += 1;
+    }
+    if i < b.len() {
+        i + 1 // include the newline
+    } else {
+        i
+    }
+}
+
+/// Split `range` into per-line ranges, each including its trailing `\n`.
+pub fn split_lines(src: &str, range: Range<usize>) -> Vec<ByteRange> {
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let mut start = range.start.min(src.len());
+    let end = range.end.min(src.len());
+    while start < end {
+        let mut i = start;
+        while i < end && b[i] != b'\n' {
+            i += 1;
+        }
+        if i < end {
+            i += 1;
+        }
+        out.push(start..i);
+        start = i;
+    }
+    if out.is_empty() && range.start == range.end && range.start <= src.len() {
+        out.push(range.start..range.start);
+    }
+    out
+}

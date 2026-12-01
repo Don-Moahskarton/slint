@@ -1,0 +1,209 @@
+//! Parse-model tests: block structure, source ranges, inline markers.
+
+use slint_markdown_core::model::*;
+use slint_markdown_core::parse::parse;
+
+fn kinds(src: &str) -> Vec<String> {
+    parse(src)
+        .blocks
+        .iter()
+        .map(|b| match &b.kind {
+            BlockKind::Blank => "blank".into(),
+            BlockKind::Paragraph => "para".into(),
+            BlockKind::Heading { level } => format!("h{level}"),
+            BlockKind::ListItem { kind, index, .. } => {
+                format!("item({:?},{index})", kind)
+            }
+            BlockKind::CodeBlock { lang, .. } => format!("code({lang})"),
+            BlockKind::Table { .. } => "table".into(),
+            BlockKind::Rule { .. } => "rule".into(),
+            BlockKind::Html => "html".into(),
+        })
+        .collect()
+}
+
+#[test]
+fn blocks_partition_source() {
+    let src = "# T\n\npara\n\n- a\n- b\n\n> q\n\n```\ncode\n```\n\n| a |\n|---|\n| 1 |\n\n---\n";
+    let doc = parse(src);
+    let mut covered = 0;
+    for b in &doc.blocks {
+        assert_eq!(b.range.start, covered, "blocks must partition the source contiguously");
+        covered = b.range.end;
+        // lines partition the block
+        let mut lc = b.range.start;
+        for l in &b.lines {
+            assert_eq!(l.start, lc);
+            lc = l.end;
+        }
+        assert_eq!(lc, b.range.end);
+    }
+    assert_eq!(covered, src.len());
+}
+
+#[test]
+fn kinds_basic() {
+    let src = "# T\n\npara\n\n- a\n- b\n";
+    assert_eq!(kinds(src), vec!["h1", "blank", "para", "blank", "item(Bullet,1)", "item(Bullet,2)"]);
+}
+
+#[test]
+fn ordered_and_task_items() {
+    let src = "1. a\n2. b\n\n- [ ] t\n- [x] done\n";
+    let k = kinds(src);
+    assert!(k[0].starts_with("item(Ordered"));
+    assert!(k[1].starts_with("item(Ordered"));
+    assert!(k[2].contains("Task { checked: false }"));
+    assert!(k[3].contains("Task { checked: true }"));
+}
+
+#[test]
+fn quote_containers() {
+    let src = "> quote para\n> more\n";
+    let doc = parse(src);
+    let para = doc.blocks.iter().find(|b| matches!(b.kind, BlockKind::Paragraph)).unwrap();
+    assert_eq!(para.containers, vec![Container::Quote]);
+    // the block range starts at the line start (includes the ">" marker)
+    assert_eq!(&src[para.range.clone()], "> quote para\n> more\n");
+}
+
+#[test]
+fn code_block_ranges() {
+    let src = "```rust\nlet x = 1;\n```\n";
+    let doc = parse(src);
+    let b = &doc.blocks[0];
+    assert!(matches!(b.kind, BlockKind::CodeBlock { .. }));
+    if let BlockKind::CodeBlock { lang, content, open_fence, close_fence, .. } = &b.kind {
+        assert_eq!(lang, "rust");
+        assert_eq!(&src[content.clone()], "let x = 1;\n");
+        assert_eq!(&src[open_fence.clone()], "```rust\n");
+        assert_eq!(close_fence.as_ref().map(|r| &src[r.clone()]), Some("```"));
+    }
+}
+
+#[test]
+fn inline_markers_strong() {
+    let src = "a **bold** b\n";
+    let doc = parse(src);
+    let para = &doc.blocks[0];
+    let strong: Vec<_> = para.markers.iter().filter(|m| m.kind == MarkerKind::Strong).collect();
+    assert_eq!(strong.len(), 2);
+    assert_eq!(&src[strong[0].range.clone()], "**");
+    assert_eq!(&src[strong[1].range.clone()], "**");
+    assert_eq!(&src[strong[0].construct.clone()], "**bold**");
+    // bold span covers "bold"
+    let bold_span = para.inlines.iter().find(|s| s.style.bold).unwrap();
+    assert_eq!(&src[bold_span.range.clone()], "bold");
+}
+
+#[test]
+fn inline_markers_nested() {
+    let src = "**bold _em_**\n";
+    let doc = parse(src);
+    let b = &doc.blocks[0];
+    let em: Vec<_> = b.markers.iter().filter(|m| m.kind == MarkerKind::Emphasis).collect();
+    assert_eq!(em.len(), 2);
+    assert_eq!(&src[em[0].range.clone()], "_");
+    assert_eq!(&src[em[1].range.clone()], "_");
+    let strong: Vec<_> = b.markers.iter().filter(|m| m.kind == MarkerKind::Strong).collect();
+    assert_eq!(&src[strong[0].range.clone()], "**");
+    assert_eq!(&src[strong[1].range.clone()], "**");
+}
+
+#[test]
+fn inline_markers_link_image_code_strike() {
+    let src = "`c` [l](https://x) ![i](u.png) ~~s~~\n";
+    let doc = parse(src);
+    let b = &doc.blocks[0];
+    let link: Vec<_> = b.markers.iter().filter(|m| m.kind == MarkerKind::Link).collect();
+    assert_eq!(link.len(), 2);
+    assert_eq!(&src[link[0].range.clone()], "[");
+    assert_eq!(&src[link[1].range.clone()], "](https://x)");
+    let img: Vec<_> = b.markers.iter().filter(|m| m.kind == MarkerKind::Image).collect();
+    assert_eq!(&src[img[0].range.clone()], "![");
+    let code: Vec<_> = b.markers.iter().filter(|m| m.kind == MarkerKind::Code).collect();
+    assert_eq!(&src[code[0].range.clone()], "`");
+    let strike: Vec<_> = b.markers.iter().filter(|m| m.kind == MarkerKind::Strikethrough).collect();
+    assert_eq!(&src[strike[0].range.clone()], "~~");
+    // styles
+    assert!(b.inlines.iter().any(|s| s.style.code && &src[s.range.clone()] == "c"));
+    assert!(b.inlines.iter().any(|s| s.style.link.is_some() && &src[s.range.clone()] == "l"));
+    assert!(b.inlines.iter().any(|s| s.style.image.is_some() && &src[s.range.clone()] == "i"));
+    assert!(b.inlines.iter().any(|s| s.style.strike && &src[s.range.clone()] == "s"));
+}
+
+#[test]
+fn table_block() {
+    let src = "| a | b |\n|---|:-:|\n| 1 | 2 |\n";
+    let doc = parse(src);
+    let b = &doc.blocks[0];
+    match &b.kind {
+        BlockKind::Table { alignments, delimiter, header, rows } => {
+            assert_eq!(alignments.len(), 2);
+            assert_eq!(alignments[1], ColumnAlign::Center);
+            assert_eq!(&src[delimiter.clone()], "|---|:-:|\n");
+            assert_eq!(&src[header.clone()], "| a | b |\n");
+            assert_eq!(rows.len(), 1);
+        }
+        _ => panic!("expected table"),
+    }
+}
+
+#[test]
+fn html_dropped_block() {
+    let src = "<div>x</div>\n";
+    let doc = parse(src);
+    assert!(matches!(doc.blocks[0].kind, BlockKind::Html));
+}
+
+#[test]
+fn list_item_marker_range() {
+    let src = "- [ ] task\n";
+    let doc = parse(src);
+    let b = &doc.blocks[0];
+    if let BlockKind::ListItem { marker, kind, .. } = &b.kind {
+        assert_eq!(&src[marker.clone()], "- [ ] ");
+        assert!(matches!(kind, ListKind::Task { checked: false }));
+    } else {
+        panic!()
+    }
+}
+
+#[test]
+fn conceal_all_when_caret_outside() {
+    let src = "# T\n\n**b**\n";
+    let doc = parse(src);
+    let h = &doc.blocks[0];
+    let c = conceal_ranges(h, src, None);
+    assert!(c.iter().any(|r| &src[r.clone()] == "# "));
+    let p = &doc.blocks[2];
+    let c = conceal_ranges(p, src, None);
+    assert_eq!(c.len(), 2); // both ** markers
+}
+
+#[test]
+fn conceal_reveals_construct_containing_caret() {
+    let src = "**b** plain **c**\n";
+    let doc = parse(src);
+    let p = &doc.blocks[0];
+    let bold_start = src.find("**b**").unwrap();
+    let c = conceal_ranges(p, src, Some(bold_start + 3)); // inside first strong
+    assert_eq!(c.len(), 2, "only the other construct's markers concealed");
+    let c2 = conceal_ranges(p, src, None);
+    assert_eq!(c2.len(), 4);
+}
+
+#[test]
+fn conceal_block_prefix_only_on_caret_line() {
+    let src = "> a\n> b\n";
+    let doc = parse(src);
+    let p = &doc.blocks[0];
+    let line2 = src.find("b").unwrap();
+    let c = conceal_ranges(p, src, Some(line2));
+    // only the caret line's ">" revealed
+    assert_eq!(c.len(), 1);
+    assert_eq!(&src[c[0].clone()], "> ");
+    let c0 = conceal_ranges(p, src, Some(2));
+    assert_eq!(c0.len(), 1);
+    assert_eq!(&src[c0[0].clone()], "> ");
+}

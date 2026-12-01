@@ -1,0 +1,655 @@
+//! Layout: project a block into styled runs laid out with **parley** (the
+//! same engine Slint uses internally, so metrics match what Slint paints),
+//! with concealed marker ranges removed from the displayed text and a
+//! bidirectional source↔display byte map for caret placement and hit-testing
+//! (docs/plan.md §3/§4).
+
+use crate::doc::Selection;
+use crate::model::*;
+use crate::parse::parse;
+use parley::fontique::{FontStyle, FontWeight};
+use parley::style::{FontFamily, LineHeight, StyleProperty};
+use parley::{Cursor, FontContext, Layout, LayoutContext};
+use std::ops::Range;
+
+/// Brush type used for layouts: RGBA.
+pub type Brush = [u8; 4];
+
+/// Font description for a block's base style.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FontSpec {
+    pub family: String,
+    pub size: f32,
+    pub line_height: f32,
+}
+
+impl FontSpec {
+    pub fn sans(size: f32) -> Self {
+        Self { family: "sans-serif".into(), size, line_height: size * 1.35 }
+    }
+    pub fn mono(size: f32) -> Self {
+        Self { family: "monospace".into(), size, line_height: size * 1.35 }
+    }
+}
+
+fn parley_family(family: &str) -> FontFamily<'static> {
+    // CSS source string: "monospace"/"serif"/"sans-serif" parse to generic families.
+    FontFamily::Source(std::borrow::Cow::Owned(family.to_string()))
+}
+
+/// A laid-out block ready for painting.
+pub struct BlockLayout {
+    pub block_index: usize,
+    /// Display text (source minus concealed ranges).
+    pub display_text: String,
+    /// display byte offset -> global source byte offset (len = display_text.len()+1)
+    pub disp_to_src: Vec<usize>,
+    /// global source byte offset (within block) -> display byte offset
+    /// (len = block content len + 1)
+    pub src_to_disp: Vec<usize>,
+    /// Source ranges (global) concealed in this layout.
+    pub conceal: Vec<ByteRange>,
+    pub layout: Layout<Brush>,
+    /// Base font used.
+    pub font: FontSpec,
+    /// Computed height of the laid-out text.
+    pub height: f32,
+    /// Width used for wrapping.
+    pub width: f32,
+}
+
+impl BlockLayout {
+    /// Map a global source offset to a display byte offset.
+    pub fn to_disp(&self, src_off: usize, block_start: usize) -> usize {
+        let rel = src_off.saturating_sub(block_start).min(self.src_to_disp.len() - 1);
+        self.src_to_disp[rel]
+    }
+
+    /// Map a display byte offset to a global source offset.
+    /// (`disp_to_src` already stores global source offsets.)
+    pub fn to_src(&self, disp: usize, _block_start: usize) -> usize {
+        let d = disp.min(self.disp_to_src.len() - 1);
+        self.disp_to_src[d]
+    }
+
+    /// Caret rectangle (in block-local coordinates) for a global source offset.
+    pub fn caret_rect(&self, src_off: usize, block_start: usize) -> (f32, f32, f32, f32) {
+        let disp = self.to_disp(src_off, block_start);
+        let cursor = Cursor::from_byte_index(&self.layout, disp, parley::Affinity::Downstream);
+        let bb = cursor.geometry(&self.layout, self.width);
+        (bb.x0 as f32, bb.y0 as f32, (bb.x1 - bb.x0) as f32, (bb.y1 - bb.y0) as f32)
+    }
+
+    /// Hit-test a block-local point to a global source offset.
+    pub fn hit(&self, x: f32, y: f32, block_start: usize) -> usize {
+        let cursor = Cursor::from_point(&self.layout, x, y);
+        self.to_src(cursor.index(), block_start)
+    }
+
+    /// Visual line index containing display offset `disp`.
+    pub fn line_index_of_disp(&self, disp: usize) -> usize {
+        for (i, line) in self.layout.lines().enumerate() {
+            let r = line.text_range();
+            if disp >= r.start && disp <= r.end {
+                return i;
+            }
+        }
+        self.layout.len().saturating_sub(1)
+    }
+}
+
+/// The shared layout engine (font + layout contexts are expensive to create).
+pub struct LayoutEngine {
+    pub fcx: FontContext,
+    pub lcx: LayoutContext<Brush>,
+    /// Memoization cache: block start -> cached layout entry.
+    cache: std::collections::HashMap<usize, CacheEntry>,
+    /// Bumped on every document change; entries from older versions are dropped.
+    pub version: u64,
+}
+
+struct CacheEntry {
+    version: u64,
+    block_end: usize,
+    text_hash: u64,
+    width: f32,
+    caret_in_block: bool,
+    font_size: f32,
+    layout: BlockLayout,
+}
+
+impl LayoutEngine {
+    pub fn new() -> Self {
+        Self {
+            fcx: FontContext::new(),
+            lcx: LayoutContext::new(),
+            cache: Default::default(),
+            version: 0,
+        }
+    }
+
+    pub fn invalidate(&mut self) {
+        self.version += 1;
+        if self.version % 4 == 0 {
+            // periodically drop stale entries to bound memory
+            let v = self.version;
+            self.cache.retain(|_, e| e.version + 2 >= v);
+        }
+    }
+
+    /// Lay out one block. `caret` (global source offset) controls conceal/reveal.
+    pub fn layout_block(
+        &mut self,
+        src: &str,
+        parsed: &ParsedDoc,
+        block_index: usize,
+        width: f32,
+        font: &FontSpec,
+        caret: Option<usize>,
+    ) -> &BlockLayout {
+        let block = &parsed.blocks[block_index];
+        let caret_in_block = caret.map(|c| block.contains(c)).unwrap_or(false);
+        let block_text = &src[block.range.clone()];
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        use std::hash::{Hash, Hasher};
+        block_text.hash(&mut hasher);
+        block.range.end.hash(&mut hasher);
+        let text_hash = hasher.finish();
+
+        let hit = self.cache.get(&block.range.start).and_then(|e| {
+            (e.version == self.version
+                && e.block_end == block.range.end
+                && e.text_hash == text_hash
+                && (e.width - width).abs() < 0.5
+                && e.caret_in_block == caret_in_block
+                && (e.font_size - font.size).abs() < 0.01)
+                .then_some(())
+        });
+        if hit.is_none() {
+            let layout = build_block_layout(
+                &mut self.lcx,
+                &mut self.fcx,
+                src,
+                block,
+                block_index,
+                width,
+                font,
+                caret,
+            );
+            self.cache.insert(
+                block.range.start,
+                CacheEntry {
+                    version: self.version,
+                    block_end: block.range.end,
+                    text_hash,
+                    width,
+                    caret_in_block,
+                    font_size: font.size,
+                    layout,
+                },
+            );
+        }
+        &self.cache.get(&block.range.start).unwrap().layout
+    }
+
+    /// Access a block's layout via a closure (avoids holding borrows).
+    pub fn with_block<R>(
+        &mut self,
+        src: &str,
+        parsed: &ParsedDoc,
+        block_index: usize,
+        width: f32,
+        font: &FontSpec,
+        caret: Option<usize>,
+        f: impl FnOnce(&BlockLayout) -> R,
+    ) -> R {
+        self.layout_block(src, parsed, block_index, width, font, caret);
+        let bl = self
+            .cache
+            .get(&parsed.blocks[block_index].range.start)
+            .map(|e| &e.layout)
+            .expect("layout present");
+        f(bl)
+    }
+
+    /// Layout all blocks in order (fills the cache; call `layout_block` to read).
+    pub fn layout_all(
+        &mut self,
+        src: &str,
+        parsed: &ParsedDoc,
+        width: f32,
+        font: &FontSpec,
+        caret: Option<usize>,
+    ) {
+        for i in 0..parsed.blocks.len() {
+            self.layout_block(src, parsed, i, width, font, caret);
+        }
+    }
+
+    /// Lay out all blocks and pass `Vec<&BlockLayout>` (in block order) to `f`.
+    pub fn with_all<R>(
+        &mut self,
+        src: &str,
+        parsed: &ParsedDoc,
+        width: f32,
+        font: &FontSpec,
+        caret: Option<usize>,
+        f: impl FnOnce(Vec<&BlockLayout>) -> R,
+    ) -> R {
+        self.layout_all(src, parsed, width, font, caret);
+        let mut v: Vec<&BlockLayout> = Vec::with_capacity(parsed.blocks.len());
+        for b in &parsed.blocks {
+            if let Some(e) = self.cache.get(&b.range.start) {
+                v.push(&e.layout);
+            }
+        }
+        f(v)
+    }
+}
+
+/// One painted run: a slice of display text at a position, with its style.
+#[derive(Clone, Debug)]
+pub struct RunGeom {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Display byte range (for mapping back to source).
+    pub disp_range: Range<usize>,
+    pub style: Style,
+    pub mono: bool,
+}
+
+/// Extract paint geometry: one entry per parley run per line.
+pub fn paint_runs(bl: &BlockLayout) -> Vec<RunGeom> {
+    let mut out = Vec::new();
+    for line in bl.layout.lines() {
+        let lm = line.metrics();
+        let y = lm.block_min_coord;
+        let h = lm.block_max_coord - lm.block_min_coord;
+        let mut x = lm.inline_min_coord;
+        for run in line.runs() {
+            let r = run.text_range();
+            let text = bl.display_text[r.clone()].to_string();
+            let w = run.advance();
+            // recover the style of this run from the block's inline spans by
+            // mapping the display range back to source and looking it up — the
+            // caller (`paint_runs_styled`) does the precise version; here we
+            // fall back to default style.
+            out.push(RunGeom {
+                text,
+                x,
+                y,
+                w,
+                h,
+                disp_range: r,
+                style: Style::default(),
+                mono: bl.font.family == "monospace",
+            });
+            x += w;
+        }
+    }
+    out
+}
+
+/// Like `paint_runs`, but resolves each run's style from the block's inline
+/// spans (via the source map).
+pub fn paint_runs_styled(bl: &BlockLayout, block: &Block) -> Vec<RunGeom> {
+    let mut out = Vec::new();
+    let bstart = block.range.start;
+    for line in bl.layout.lines() {
+        let lm = line.metrics();
+        let y = lm.block_min_coord;
+        let h = lm.block_max_coord - lm.block_min_coord;
+        let mut x = lm.inline_min_coord;
+        for run in line.runs() {
+            let r = run.text_range();
+            let text = bl.display_text[r.clone()].to_string();
+            let w = run.advance();
+            // style = merge of spans covering the run's source range
+            let s_src = bl.to_src(r.start, bstart);
+            let e_src = bl.to_src(r.end, bstart);
+            let mut style = Style::default();
+            for sp in &block.inlines {
+                if sp.range.start < e_src && sp.range.end > s_src {
+                    style.bold |= sp.style.bold;
+                    style.italic |= sp.style.italic;
+                    style.strike |= sp.style.strike;
+                    style.code |= sp.style.code;
+                    if sp.style.link.is_some() {
+                        style.link = sp.style.link.clone();
+                    }
+                    if sp.style.image.is_some() {
+                        style.image = sp.style.image.clone();
+                    }
+                    if sp.style.footnote.is_some() {
+                        style.footnote = sp.style.footnote.clone();
+                    }
+                    style.math |= sp.style.math;
+                }
+            }
+            // heading base style
+            if let BlockKind::Heading { .. } = block.kind {
+                style.bold = style.bold || true;
+            }
+            if matches!(block.kind, BlockKind::CodeBlock { .. }) {
+                style.code = true;
+            }
+            out.push(RunGeom {
+                text,
+                x,
+                y,
+                w,
+                h,
+                disp_range: r,
+                style: style.clone(),
+                mono: bl.font.family == "monospace" || style.code,
+            });
+            x += w;
+        }
+    }
+    out
+}
+
+/// Selection rectangles (block-local) for a global selection range.
+pub fn selection_rects(bl: &BlockLayout, block: &Block, anchor: usize, head: usize) -> Vec<(f32, f32, f32, f32)> {
+    let bstart = block.range.start;
+    let s = bl.to_disp(anchor.min(head), bstart);
+    let e = bl.to_disp(anchor.max(head), bstart);
+    let sel = parley::Selection::new(
+        Cursor::from_byte_index(&bl.layout, s, parley::Affinity::Downstream),
+        Cursor::from_byte_index(&bl.layout, e, parley::Affinity::Upstream),
+    );
+    sel.geometry(&bl.layout)
+        .into_iter()
+        .map(|(bb, _)| (bb.x0 as f32, bb.y0 as f32, (bb.x1 - bb.x0) as f32, (bb.y1 - bb.y0) as f32))
+        .collect()
+}
+
+/// Per-block vertical spacing (top, bottom) in px, by kind.
+pub fn block_spacing(kind: &BlockKind, font: &FontSpec) -> (f32, f32) {
+    let u = font.line_height;
+    match kind {
+        BlockKind::Blank => (u * 0.5, u * 0.5),
+        BlockKind::Heading { level } => {
+            let extra = if *level <= 2 { u * 0.6 } else { u * 0.3 };
+            (extra, u * 0.25)
+        }
+        BlockKind::CodeBlock { .. } => (u * 0.3, u * 0.3),
+        BlockKind::Table { .. } => (u * 0.3, u * 0.3),
+        BlockKind::Rule { .. } => (u * 0.4, u * 0.4),
+        BlockKind::Html => (0.0, 0.0),
+        _ => (u * 0.15, u * 0.15),
+    }
+}
+
+/// Heading font size multiplier by level.
+pub fn heading_size(level: u8, base: f32) -> f32 {
+    match level {
+        1 => base * 1.9,
+        2 => base * 1.55,
+        3 => base * 1.3,
+        4 => base * 1.15,
+        5 => base * 1.05,
+        _ => base,
+    }
+}
+
+fn build_block_layout(
+    lcx: &mut LayoutContext<Brush>,
+    fcx: &mut FontContext,
+    src: &str,
+    block: &Block,
+    block_index: usize,
+    width: f32,
+    font: &FontSpec,
+    caret: Option<usize>,
+) -> BlockLayout {
+    // Display region: block content without the trailing newline.
+    let bstart = block.range.start;
+    let mut bend = block.range.end;
+    if bend > bstart && src.as_bytes().get(bend - 1) == Some(&b'\n') {
+        bend -= 1;
+    }
+    let content_len = bend - bstart;
+
+    let conceal = conceal_ranges(block, src, caret);
+    let mut hidden = vec![false; content_len];
+    for r in &conceal {
+        let s = r.start.max(bstart).min(bend);
+        let e = r.end.max(bstart).min(bend);
+        for i in s..e {
+            hidden[i - bstart] = true;
+        }
+    }
+    // Raw HTML spans are always hidden (sanitize: dropped).
+    for m in &block.markers {
+        if m.kind == MarkerKind::Code && is_html(src, &m.range) {
+            for i in m.range.start..m.range.end.min(bend) {
+                if i >= bstart {
+                    hidden[i - bstart] = true;
+                }
+            }
+        }
+    }
+
+    // Build display text + maps.
+    let mut display_text = String::with_capacity(content_len);
+    let mut disp_to_src: Vec<usize> = Vec::with_capacity(content_len + 1);
+    let mut src_to_disp: Vec<usize> = vec![0; content_len + 1];
+    let bytes = src.as_bytes();
+    let mut i = bstart;
+    while i < bend {
+        // advance over UTF-8 char
+        let ch_len = utf8_len(bytes[i]);
+        if i - bstart < content_len && !hidden[i - bstart] {
+            let ch = &src[i..i + ch_len];
+            src_to_disp[i - bstart] = display_text.len();
+            disp_to_src.push(i);
+            display_text.push_str(ch);
+        } else {
+            // hidden: map to the current display position (before next visible char)
+            src_to_disp[i - bstart] = display_text.len();
+        }
+        i += ch_len;
+    }
+    src_to_disp[content_len] = display_text.len();
+    disp_to_src.push(bend);
+
+    // Base style by block kind.
+    let (base_size, mono, bold) = match &block.kind {
+        BlockKind::Heading { level } => (heading_size(*level, font.size), false, *level <= 2),
+        BlockKind::CodeBlock { .. } => (font.size * 0.92, true, false),
+        BlockKind::Html => (font.size, false, false),
+        _ => (font.size, false, false),
+    };
+    let base_family = if mono { "monospace" } else { font.family.as_str() };
+
+    // Build the parley layout.
+    let mut layout: Layout<Brush> = Layout::new();
+    let mut builder = lcx.ranged_builder(fcx, &display_text, 1.0, true);
+    // default style
+    builder.push_default(StyleProperty::FontFamily(parley_family(base_family)));
+    builder.push_default(StyleProperty::FontSize(base_size));
+    builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(1.35)));
+    builder.push_default(StyleProperty::Brush([20, 20, 20, 255]));
+    if bold {
+        builder.push_default(StyleProperty::FontWeight(FontWeight::BOLD));
+    }
+    // inline spans → display ranges
+    for span in &block.inlines {
+        let ds = src_to_disp[span.range.start.saturating_sub(bstart).min(content_len)];
+        let de = src_to_disp[span.range.end.saturating_sub(bstart).min(content_len)];
+        if ds >= de {
+            continue;
+        }
+        let st = &span.style;
+        if st.bold {
+            builder.push(StyleProperty::FontWeight(FontWeight::BOLD), ds..de);
+        }
+        if st.italic {
+            builder.push(StyleProperty::FontStyle(FontStyle::Italic), ds..de);
+        }
+        if st.code {
+            builder.push(StyleProperty::FontFamily(parley_family("monospace")), ds..de);
+            builder.push(StyleProperty::FontSize(base_size * 0.92), ds..de);
+        }
+        if st.math {
+            builder.push(StyleProperty::FontFamily(parley_family("monospace")), ds..de);
+            builder.push(StyleProperty::FontStyle(FontStyle::Italic), ds..de);
+        }
+        // color cues for links/images/footnotes (metrics unaffected)
+        if st.link.is_some() {
+            builder.push(StyleProperty::Brush([10, 80, 200, 255]), ds..de);
+        }
+        if st.image.is_some() {
+            builder.push(StyleProperty::Brush([120, 60, 160, 255]), ds..de);
+        }
+        if st.strike || st.footnote.is_some() {
+            // strikethrough doesn't affect metrics; nothing to push for layout
+        }
+    }
+    builder.build_into(&mut layout, &display_text);
+    layout.break_all_lines(Some(width.max(10.0)));
+
+    let height = layout.height();
+
+    BlockLayout {
+        block_index,
+        display_text,
+        disp_to_src,
+        src_to_disp,
+        conceal,
+        layout,
+        font: FontSpec { family: base_family.to_string(), size: base_size, line_height: font.line_height },
+        height,
+        width,
+    }
+}
+
+fn utf8_len(b: u8) -> usize {
+    if b < 0x80 {
+        1
+    } else if b >> 5 == 0b110 {
+        2
+    } else if b >> 4 == 0b1110 {
+        3
+    } else {
+        4
+    }
+}
+
+fn is_html(src: &str, r: &Range<usize>) -> bool {
+    src.get(r.clone()).map(|s| s.trim_start().starts_with('<')).unwrap_or(false)
+}
+
+// ---------------------------------------------------------------------------
+// Visual caret movement (up/down across blocks) and line home/end
+// ---------------------------------------------------------------------------
+
+/// Move the caret one visual line up/down, preserving the x coordinate.
+/// `layouts` are the per-block layouts in document order.
+pub fn move_vertical(
+    layouts: &[&BlockLayout],
+    blocks: &[Block],
+    src: &str,
+    sel: &mut Selection,
+    dir_up: bool,
+    select: bool,
+) {
+    let off = sel.head;
+    // find current block (half-open: boundary offsets belong to the next block)
+    let mut bi = blocks.iter().position(|b| b.contains_caret(off)).unwrap_or(blocks.len() - 1);
+    let bl = layouts[bi];
+    let bstart = blocks[bi].range.start;
+    let disp = bl.to_disp(off, bstart);
+    let cur = Cursor::from_byte_index(&bl.layout, disp, parley::Affinity::Downstream);
+    let bb = cur.geometry(&bl.layout, bl.width);
+    let x = ((bb.x0 + bb.x1) / 2.0) as f32;
+    let line_idx = bl.line_index_of_disp(disp);
+
+    let target: Option<(usize, usize)> = if dir_up {
+        if line_idx > 0 {
+            Some((bi, line_idx - 1))
+        } else if bi > 0 {
+            let prev = layouts[bi - 1];
+            Some((bi - 1, prev.layout.len().saturating_sub(1).max(0)))
+        } else {
+            None
+        }
+    } else if line_idx + 1 < bl.layout.len() {
+        Some((bi, line_idx + 1))
+    } else if bi + 1 < layouts.len() {
+        Some((bi + 1, 0))
+    } else {
+        None
+    };
+
+    let Some((tbi, tline)) = target else {
+        // at document edge: go to start/end of doc
+        if dir_up {
+            sel.collapse(0);
+        } else {
+            sel.collapse(src.len());
+        }
+        if select {
+            // keep anchor
+        } else {
+            sel.anchor = sel.head;
+        }
+        return;
+    };
+
+    let tl = layouts[tbi];
+    let new_off = if tl.layout.len() == 0 {
+        // empty block (e.g. blank line): caret goes to its start
+        blocks[tbi].range.start
+    } else {
+        let Some(tm) = tl.layout.get(tline).map(|l| l.metrics().clone()) else { return };
+        let y_local = (tm.block_min_coord + tm.block_max_coord) / 2.0;
+        let hit = Cursor::from_point(&tl.layout, x, y_local);
+        tl.to_src(hit.index(), blocks[tbi].range.start)
+    };
+    sel.head = new_off;
+    if !select {
+        sel.anchor = new_off;
+    }
+}
+
+/// Move to the start of the visual line containing the caret.
+pub fn move_visual_line_start(layouts: &[&BlockLayout], blocks: &[Block], sel: &mut Selection, select: bool) {
+    let off = sel.head;
+    let bi = blocks.iter().position(|b| b.contains_caret(off)).unwrap_or(blocks.len() - 1);
+    let bl = layouts[bi];
+    let disp = bl.to_disp(off, blocks[bi].range.start);
+    let line_idx = bl.line_index_of_disp(disp);
+    let Some(line) = bl.layout.get(line_idx) else { return };
+    let start_disp = line.text_range().start;
+    let new_off = bl.to_src(start_disp, blocks[bi].range.start);
+    sel.head = new_off;
+    if !select {
+        sel.anchor = new_off;
+    }
+}
+
+/// Move to the end of the visual line containing the caret.
+pub fn move_visual_line_end(layouts: &[&BlockLayout], blocks: &[Block], sel: &mut Selection, select: bool) {
+    let off = sel.head;
+    let bi = blocks.iter().position(|b| b.contains_caret(off)).unwrap_or(blocks.len() - 1);
+    let bl = layouts[bi];
+    let disp = bl.to_disp(off, blocks[bi].range.start);
+    let line_idx = bl.line_index_of_disp(disp);
+    let Some(line) = bl.layout.get(line_idx) else { return };
+    let end_disp = line.text_range().end;
+    let new_off = bl.to_src(end_disp, blocks[bi].range.start);
+    sel.head = new_off;
+    if !select {
+        sel.anchor = new_off;
+    }
+}
+
+/// Re-parse helper for tests.
+pub fn parsed(src: &str) -> ParsedDoc {
+    parse(src)
+}

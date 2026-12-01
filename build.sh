@@ -27,7 +27,11 @@ fi
 cd "$ROOT"
 case "${1:-build}" in
     run)   cargo run ;;
-    check) cargo check ;;
-    test)  cargo test ;;
+    check) cargo check --workspace ;;
+    test)  cargo test --workspace ;;
+    # headless golden screenshot of the bench window: bash build.sh shot out.png [script]
+    shot)  cargo run --quiet --bin screenshot -- "${2:-shots/shot.png}" ${3:+--script "$3"} ;;
+    # scripted interaction driver (types/keys/clicks through the real UI handlers)
+    drive) cargo run --quiet --bin drive -- ${2:+--script "$2"} ;;
     *)     cargo build ;;
 esac

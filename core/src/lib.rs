@@ -1,0 +1,260 @@
+//! slint-markdown-core — source-first Markdown editor core.
+//!
+//! Pure Rust, ZERO Slint types: everything here is unit-testable headless.
+//! The Slint widget (`ui/widgets/MarkdownEditor.slint` + the glue in `src/`)
+//! is only a projection of the state manipulated here. See docs/plan.md.
+//!
+//! Layers:
+//! - [`doc`]: rope document + byte-exact selection + recording mutations
+//! - [`undo`]: coalescing transactional undo/redo
+//! - [`parse`] / [`model`]: pulldown-cmark with source ranges → blocks/inline spans
+//! - [`ops`]: pure editing ops `(doc, selection, ctx)`
+//! - [`table`]: GFM table grid round-trip
+//! - [`layout`]: parley layout + conceal map + hit-testing (still Slint-free)
+//! - [`sanitize`]: render-time HTML/URL sanitization
+//! - [`Editor`]: the convenient facade the view drives.
+
+pub mod doc;
+pub mod layout;
+pub mod model;
+pub mod ops;
+pub mod parse;
+pub mod sanitize;
+pub mod table;
+pub mod undo;
+
+pub use doc::{Doc, Document, Selection};
+pub use model::{Block, BlockKind, ParsedDoc, Style};
+pub use ops::OpCtx;
+pub use undo::{Transaction, UndoStack};
+
+/// The editor facade: document + selection + undo + parse cache.
+/// Every mutation goes through `apply`, which records undo automatically.
+#[derive(Clone)]
+pub struct Editor {
+    pub doc: Doc,
+    pub sel: Selection,
+    pub undo_stack: UndoStack,
+    pub ctx: OpCtx,
+}
+
+impl Editor {
+    pub fn new(text: &str) -> Self {
+        let mut doc = Doc::new(text);
+        doc.recorder = None;
+        Self {
+            doc,
+            sel: Selection::caret(0),
+            undo_stack: UndoStack::new(),
+            ctx: OpCtx::new(text),
+        }
+    }
+
+    pub fn source(&self) -> String {
+        self.doc.text.text()
+    }
+
+    /// Run an op inside a transaction (undo recorded, coalescing by `key`).
+    pub fn apply(
+        &mut self,
+        key: Option<u64>,
+        f: impl FnOnce(&mut Doc, &mut Selection, &mut OpCtx),
+    ) {
+        let sel_before = self.sel;
+        self.doc.recorder = Some(Vec::new());
+        f(&mut self.doc, &mut self.sel, &mut self.ctx);
+        let edits = self.doc.take_edits();
+        self.doc.recorder = None;
+        self.ctx.refresh(&self.doc);
+        self.undo_stack.push(Transaction {
+            edits,
+            sel_before,
+            sel_after: self.sel,
+            coalesce_key: key,
+        });
+    }
+
+    /// Run an op without recording undo (e.g. programmatic load).
+    pub fn apply_no_undo(&mut self, f: impl FnOnce(&mut Doc, &mut Selection, &mut OpCtx)) {
+        self.doc.recorder = None;
+        f(&mut self.doc, &mut self.sel, &mut self.ctx);
+        self.ctx.refresh(&self.doc);
+    }
+
+    pub fn undo(&mut self) -> bool {
+        self.doc.recorder = None;
+        if let Some(sel) = self.undo_stack.undo(&mut self.doc) {
+            self.sel = sel;
+            self.ctx.refresh(&self.doc);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn redo(&mut self) -> bool {
+        self.doc.recorder = None;
+        if let Some(sel) = self.undo_stack.redo(&mut self.doc) {
+            self.sel = sel;
+            self.ctx.refresh(&self.doc);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.undo_stack.can_undo()
+    }
+    pub fn can_redo(&self) -> bool {
+        self.undo_stack.can_redo()
+    }
+
+    // ---- convenience wrappers around ops ----
+
+    pub fn insert_text(&mut self, text: &str) {
+        let text = text.to_string();
+        self.apply(Some(undo::keys::INSERT), |d, s, c| ops::insert_text(d, s, &text, c));
+    }
+
+    pub fn newline(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::insert_newline(d, s, c));
+    }
+
+    pub fn backspace(&mut self) {
+        self.apply(Some(undo::keys::DELETE_BACKWARD), |d, s, c| ops::delete_backward(d, s, c));
+    }
+
+    pub fn delete_forward(&mut self) {
+        self.apply(Some(undo::keys::DELETE_FORWARD), |d, s, c| ops::delete_forward(d, s, c));
+    }
+
+    pub fn move_left(&mut self, select: bool) {
+        self.apply(None, |d, s, _| ops::move_left(d, s, select));
+    }
+    pub fn move_right(&mut self, select: bool) {
+        self.apply(None, |d, s, _| ops::move_right(d, s, select));
+    }
+    pub fn move_word_left(&mut self, select: bool) {
+        self.apply(None, |d, s, _| ops::move_word_left(d, s, select));
+    }
+    pub fn move_word_right(&mut self, select: bool) {
+        self.apply(None, |d, s, _| ops::move_word_right(d, s, select));
+    }
+    pub fn move_line_start(&mut self, select: bool) {
+        self.apply(None, |d, s, c| ops::move_line_start(d, s, c, select));
+    }
+    pub fn move_line_end(&mut self, select: bool) {
+        self.apply(None, |d, s, c| ops::move_line_end(d, s, c, select));
+    }
+    pub fn move_doc_start(&mut self) {
+        self.apply(None, |_, s, _| ops::move_doc_start(s));
+    }
+    pub fn move_doc_end(&mut self) {
+        self.apply(None, |d, s, _| ops::move_doc_end(d, s));
+    }
+    pub fn select_all(&mut self) {
+        self.apply(None, |d, s, _| ops::select_all(d, s));
+    }
+    pub fn select_word(&mut self) {
+        self.apply(None, |d, s, _| ops::select_word(d, s));
+    }
+
+    pub fn toggle_strong(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::toggle_strong(d, s, c));
+    }
+    pub fn toggle_emphasis(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::toggle_emphasis(d, s, c));
+    }
+    pub fn toggle_strikethrough(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::toggle_strikethrough(d, s, c));
+    }
+    pub fn toggle_inline_code(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::toggle_inline_code(d, s, c));
+    }
+    pub fn toggle_link(&mut self, url: &str) {
+        let url = url.to_string();
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::toggle_link(d, s, &url, c));
+    }
+    pub fn set_heading(&mut self, level: u8) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::set_heading(d, s, level, c));
+    }
+    pub fn toggle_bullet_list(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| {
+            ops::toggle_list(d, s, model::ListKind::Bullet, c)
+        });
+    }
+    pub fn toggle_ordered_list(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| {
+            ops::toggle_list(d, s, model::ListKind::Ordered { start: 1, delimiter: '.' }, c)
+        });
+    }
+    pub fn toggle_task_list(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| {
+            ops::toggle_list(d, s, model::ListKind::Task { checked: false }, c)
+        });
+    }
+    pub fn toggle_quote(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::toggle_quote(d, s, c));
+    }
+    pub fn indent(&mut self, outdent: bool) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::indent_lines(d, s, outdent, c));
+    }
+    pub fn insert_rule(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::insert_rule(d, s, c));
+    }
+    pub fn insert_code_fence(&mut self, lang: &str) {
+        let lang = lang.to_string();
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::insert_code_fence(d, s, &lang, c));
+    }
+    pub fn insert_table(&mut self, rows: usize, cols: usize) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::insert_table(d, s, c, rows, cols));
+    }
+    pub fn table_enter(&mut self) {
+        let bi = ops::in_table(&self.ctx, self.sel.head);
+        if let Some(bi) = bi {
+            self.apply(Some(undo::keys::NONE), |d, s, c| ops::table_enter(d, s, c, bi));
+        }
+    }
+    pub fn table_tab(&mut self, back: bool) {
+        let bi = ops::in_table(&self.ctx, self.sel.head);
+        if let Some(bi) = bi {
+            self.apply(Some(undo::keys::NONE), |d, s, c| ops::table_move_cell(d, s, c, bi, back));
+        }
+    }
+    pub fn table_add_row(&mut self) {
+        let bi = ops::in_table(&self.ctx, self.sel.head);
+        if let Some(bi) = bi {
+            self.apply(Some(undo::keys::NONE), |d, s, c| ops::table_add_row(d, s, c, bi));
+        }
+    }
+    pub fn table_remove_row(&mut self) {
+        let bi = ops::in_table(&self.ctx, self.sel.head);
+        if let Some(bi) = bi {
+            self.apply(Some(undo::keys::NONE), |d, s, c| ops::table_remove_row(d, s, c, bi));
+        }
+    }
+    pub fn table_add_column(&mut self) {
+        let bi = ops::in_table(&self.ctx, self.sel.head);
+        if let Some(bi) = bi {
+            self.apply(Some(undo::keys::NONE), |d, s, c| ops::table_add_column(d, s, c, bi));
+        }
+    }
+    pub fn table_remove_column(&mut self) {
+        let bi = ops::in_table(&self.ctx, self.sel.head);
+        if let Some(bi) = bi {
+            self.apply(Some(undo::keys::NONE), |d, s, c| ops::table_remove_column(d, s, c, bi));
+        }
+    }
+
+    /// Selected text (for clipboard copy).
+    pub fn selected_text(&self) -> String {
+        self.doc.text.slice(self.sel.ordered_range())
+    }
+
+    /// Replace the selection with `text` (paste).
+    pub fn paste(&mut self, text: &str) {
+        let text = text.to_string();
+        self.apply(Some(undo::keys::INSERT), |d, s, c| ops::insert_text(d, s, &text, c));
+    }
+}
