@@ -1,0 +1,45 @@
+// app.slint — the whole bench UI.
+//
+// Left: a multiline TextEdit holding the Markdown SOURCE (the single source
+// of truth). Right: a StyledText preview; in Slint >= 1.19 a StyledText
+// markdown-parses its `text` at runtime, and `@markdown("...")` converts a
+// runtime string into styled-text.
+//
+// This split source/preview pair is the smallest possible harness for
+// Markdown development work: editing logic lands in Rust against the source
+// string, rendering logic lands in the projection on the right.
+
+import { TextEdit } from "std-widgets.slint";
+
+export component AppWindow inherits Window {
+    title: "Slint Markdown Bench";
+    width: 960px;
+    height: 640px;
+
+    in-out property <string> source:
+        "# Markdown bench\n\nEdit the **source** on the left; the *preview* on the right is styled.\n\n- lists\n- work\n\n`inline code` and [links](https://slint.dev) too.\n";
+
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 8px;
+
+        TextEdit {
+            horizontal-stretch: 1;
+            text <=> root.source;
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            border-color: #888;
+            border-width: 1px;
+            clip: true;
+
+            StyledText {
+                x: 8px;
+                y: 8px;
+                width: parent.width - 16px;
+                text: @markdown("{root.source}");
+            }
+        }
+    }
+}

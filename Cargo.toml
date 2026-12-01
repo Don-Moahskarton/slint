@@ -1,0 +1,15 @@
+[package]
+name = "slint-markdown-bench"
+version = "0.1.0"
+edition = "2021"
+build = "build.rs"
+publish = false
+description = "Minimal test bench for native Slint Markdown (WYSIWYG) development"
+
+[dependencies]
+# Slint ships as Rust crates: `slint` (runtime + UI compiler via slint-build).
+# Default features = winit windowing backend + FemtoVG (OpenGL) renderer on desktop.
+slint = "1"
+
+[build-dependencies]
+slint-build = "1"
