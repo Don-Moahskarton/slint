@@ -128,10 +128,21 @@ fn main() {
                 }
             }
             "key" => {
-                let name = parts.get(1).copied().unwrap_or("return");
-                let shift = parts.iter().any(|p| *p == "shift");
-                let ctrl = parts.iter().any(|p| *p == "ctrl");
-                let alt = parts.iter().any(|p| *p == "alt");
+                // accept `key a ctrl shift`, `key shift end`, and combos `key ctrl+shift+a`
+                let mut name = "return";
+                let mut shift = false;
+                let mut ctrl = false;
+                let mut alt = false;
+                for tok in &parts[1..] {
+                    for seg in tok.split('+') {
+                        match seg {
+                            "shift" => shift = true,
+                            "ctrl" | "control" => ctrl = true,
+                            "alt" => alt = true,
+                            other => name = other,
+                        }
+                    }
+                }
                 // route through the widget's key hook (builds a KeyEvent with
                 // modifiers and calls the same handler the overlay uses)
                 let text: SharedString = key_char(name).map(|k| SharedString::from(k)).unwrap_or_default();

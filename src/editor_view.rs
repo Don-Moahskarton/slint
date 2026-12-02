@@ -114,7 +114,7 @@ impl Controller {
             let mut h = 0.0f32;
             let paint = self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
                 h = bl.height;
-                paint_block(block, bl, block_x, block_y, layout_w, active_bi == i, &font)
+                paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font)
             });
             let mut paint = paint;
             paint.h = h;
@@ -541,6 +541,7 @@ impl Controller {
 // ---------------------------------------------------------------------------
 
 fn paint_block(
+    src: &str,
     block: &Block,
     bl: &slint_markdown_core::layout::BlockLayout,
     block_x: f32,
@@ -598,7 +599,10 @@ fn paint_block(
                 font_weight: 400,
                 mono: false,
             });
-            if !lang.is_empty() {
+            // lang label only when the open fence is concealed (otherwise the
+            // revealed ```lang line already shows it)
+            let fence_concealed = matches!(&block.kind, BlockKind::CodeBlock { open_fence, .. } if bl.conceal.iter().any(|c| c.start <= open_fence.start && open_fence.end <= c.end));
+            if !lang.is_empty() && fence_concealed {
                 decos.push(MdDeco {
                     kind: SharedString::from("text"),
                     x: len(block_x + layout_w - 8.0 - lang.len() as f32 * 7.0),
@@ -615,23 +619,24 @@ fn paint_block(
             }
         }
         BlockKind::Rule { marker } => {
-            let disp = bl.to_disp(marker.start, bstart);
-            let (x, y, _, h) = bl.caret_rect(marker.start, bstart);
-            let _ = disp;
-            decos.push(MdDeco {
-                kind: SharedString::from("line"),
-                x: len(block_x),
-                y: len(block_y + y + h / 2.0),
-                width: len(layout_w),
-                height: len(1.0),
-                text: SharedString::new(),
-                color: col(180, 180, 180),
-                bg: Brush::default(),
-                font_size: len(font.size),
-                font_weight: 400,
-                mono: false,
-            });
-            let _ = x;
+            // draw the rule line only when the "---" marker is concealed
+            let concealed = bl.conceal.iter().any(|c| c.start <= marker.start && marker.end <= c.end);
+            if concealed {
+                let (_, y, _, h) = bl.caret_rect(marker.start, bstart);
+                decos.push(MdDeco {
+                    kind: SharedString::from("line"),
+                    x: len(block_x),
+                    y: len(block_y + y + h / 2.0),
+                    width: len(layout_w),
+                    height: len(1.0),
+                    text: SharedString::new(),
+                    color: col(180, 180, 180),
+                    bg: Brush::default(),
+                    font_size: len(font.size),
+                    font_weight: 400,
+                    mono: false,
+                });
+            }
         }
         BlockKind::ListItem { kind, marker, index } => {
             // Bullet/number/checkbox in the left gutter. When the marker text
@@ -682,7 +687,7 @@ fn paint_block(
             }
         }
         BlockKind::Table { .. } => {
-            // horizontal lines at row boundaries + vertical lines at column starts
+            // horizontal lines at row boundaries
             let lines = &block.lines;
             for l in lines.iter().skip(1) {
                 let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
@@ -692,6 +697,47 @@ fn paint_block(
                     y: len(block_y + ly + lh),
                     width: len(layout_w),
                     height: len(1.0),
+                    text: SharedString::new(),
+                    color: col(216, 216, 216),
+                    bg: Brush::default(),
+                    font_size: len(font.size),
+                    font_weight: 400,
+                    mono: false,
+                });
+            }
+            // vertical lines at column boundaries: collect the display x of
+            // every unescaped '|' in the table lines, then draw one vertical
+            // line per unique x across the whole table height
+            let mut col_xs: Vec<f32> = Vec::new();
+            for l in lines {
+                let bytes = src.as_bytes();
+                let mut i = l.start;
+                while i < l.end {
+                    if bytes[i] == b'|' {
+                        // skip escaped pipes
+                        let mut bs = 0;
+                        let mut j = i;
+                        while j > l.start && bytes[j - 1] == b'\\' {
+                            bs += 1;
+                            j -= 1;
+                        }
+                        if bs % 2 == 0 {
+                            let (x, _, _, _) = bl.caret_rect(i, bstart);
+                            if !col_xs.iter().any(|&cx| (cx - x).abs() < 2.0) {
+                                col_xs.push(x);
+                            }
+                        }
+                    }
+                    i += 1;
+                }
+            }
+            for x in col_xs {
+                decos.push(MdDeco {
+                    kind: SharedString::from("line"),
+                    x: len(block_x + x - 0.5),
+                    y: len(block_y),
+                    width: len(1.0),
+                    height: len(bl.height),
                     text: SharedString::new(),
                     color: col(216, 216, 216),
                     bg: Brush::default(),

@@ -646,7 +646,8 @@ pub fn toggle_list(doc: &mut Doc, sel: &mut Selection, target: ListKind, ctx: &m
         if let Some((mrange, kind, task)) = prefix.list_marker() {
             let mut r = mrange.clone();
             if let Some(t) = task {
-                r.end = t.end;
+                // keep any trailing space the marker range already absorbed
+                r.end = r.end.max(t.end);
             }
             let same = match (&kind, &target) {
                 (ListKind::Bullet, ListKind::Bullet) => true,

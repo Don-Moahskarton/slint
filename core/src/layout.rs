@@ -641,7 +641,12 @@ pub fn move_visual_line_end(layouts: &[&BlockLayout], blocks: &[Block], sel: &mu
     let disp = bl.to_disp(off, blocks[bi].range.start);
     let line_idx = bl.line_index_of_disp(disp);
     let Some(line) = bl.layout.get(line_idx) else { return };
-    let end_disp = line.text_range().end;
+    // parley line ranges include the trailing '\n'; End should stop before it
+    let tr = line.text_range();
+    let mut end_disp = tr.end;
+    if end_disp > tr.start && bl.display_text.as_bytes().get(end_disp - 1) == Some(&b'\n') {
+        end_disp -= 1;
+    }
     let new_off = bl.to_src(end_disp, blocks[bi].range.start);
     sel.head = new_off;
     if !select {

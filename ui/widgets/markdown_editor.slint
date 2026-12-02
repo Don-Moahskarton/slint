@@ -223,12 +223,6 @@ export component MarkdownEditor inherits Rectangle {
                 height: max(viewport.height, root.content-height);
                 background: white;
 
-                // selection highlight (under the text)
-                for s in root.selection-rects: Rectangle {
-                    x: s.x; y: s.y; width: s.width; height: s.height;
-                    background: root.selection-color;
-                }
-
                 // transparent input overlay for the active block (OverType):
                 // inherits keys/IME/clipboard from the platform; its own text,
                 // caret and selection are invisible — we paint our own.
@@ -278,9 +272,18 @@ export component MarkdownEditor inherits Rectangle {
                     }
                 }
 
+                // selection highlight: above the active-block band, under
+                // the text runs
+                for s in root.selection-rects: Rectangle {
+                    visible: !root.source-mode;
+                    x: s.x; y: s.y; width: s.width; height: s.height;
+                    background: root.selection-color;
+                }
+
                 // decorations (content-absolute): bg bands, bars, lines, labels
                 for b in root.blocks: Rectangle {
                     x: 0; y: 0; width: 0; height: 0;
+                    visible: !root.source-mode;
                     for d in b.decos: Rectangle {
                         visible: d.kind == "bg" || d.kind == "bar" || d.kind == "line";
                         x: d.x; y: d.y; width: d.width; height: d.height;
@@ -299,6 +302,7 @@ export component MarkdownEditor inherits Rectangle {
                 // text runs (content-absolute)
                 for b in root.blocks: Rectangle {
                     x: 0; y: 0; width: 0; height: 0;
+                    visible: !root.source-mode;
                     for r in b.runs: Text {
                         x: r.x; y: r.y; width: r.width; height: r.height;
                         text: r.text;

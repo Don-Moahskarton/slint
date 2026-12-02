@@ -532,23 +532,27 @@ pub fn conceal_ranges(block: &Block, src: &str, caret: Option<usize>) -> Vec<Byt
         }
     }
 
-    // Special block kinds.
-    match &block.kind {
+    // Special block kinds: fences, rule marker and table delimiter are
+    // concealed unless the caret is anywhere in the block (then they are
+    // revealed, and any per-line conceal of them is dropped).
+    let special: Vec<ByteRange> = match &block.kind {
         BlockKind::CodeBlock { open_fence, close_fence, .. } => {
-            if !in_block {
-                out.push(open_fence.clone());
-                if let Some(cf) = close_fence {
-                    out.push(cf.clone());
-                }
+            let mut v = vec![open_fence.clone()];
+            if let Some(cf) = close_fence {
+                v.push(cf.clone());
             }
+            v
         }
-        BlockKind::Rule { marker } => {
-            out.push(marker.clone());
+        BlockKind::Rule { marker } => vec![marker.clone()],
+        BlockKind::Table { delimiter, .. } => vec![delimiter.clone()],
+        _ => Vec::new(),
+    };
+    if in_block {
+        out.retain(|r| !special.iter().any(|s| s.start <= r.start && r.end <= s.end));
+    } else {
+        for s in &special {
+            out.push(s.clone());
         }
-        BlockKind::Table { delimiter, .. } => {
-            out.push(delimiter.clone());
-        }
-        _ => {}
     }
 
     // Inline markers: reveal iff the caret is inside the construct.

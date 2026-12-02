@@ -41,9 +41,21 @@ decision below.
   toolchain, proxies, viewer binary and crate cache all live in the repo and
   nothing touches the system. Host: `x86_64-pc-windows-msvc` (linker from
   Visual Studio Build Tools).
-- Dependencies are kept minimal on purpose: the bench's only runtime
-  dependency is `slint`. Any future editor crates (parser, layout) are added
-  one at a time, each justified in this document.
+- Dependencies are kept minimal on purpose and each is justified here:
+  - `slint` (1.19.1) — the UI toolkit itself; `renderer-software` feature is
+    enabled only for the headless screenshot/interaction harness.
+  - `ropey` (core) — rope document storage: cheap edits at arbitrary byte
+    offsets, which the source-first model needs for caret-positioned ops.
+  - `pulldown-cmark` 0.13 (core) — CommonMark + GFM parser; same major
+    version Slint 1.19 uses internally for `StyledText` markdown, so our
+    parse agrees with Slint's renderer. `into_offset_iter()` provides the
+    source ranges the caret mapping is built on.
+  - `parley` 0.12 (core + bench) — same version Slint 1.19 uses internally;
+    gives shaping/line-breaking/hit-testing whose metrics match what Slint
+    paints (see §4).
+  - `unicode-segmentation` (core) — grapheme-cluster-aware caret movement.
+  - `png` (bench only) — writes the golden screenshots of the headless
+    harness. No other runtime dependencies.
 
 ## 2. Source-first document model (the central decision)
 
@@ -72,8 +84,11 @@ core   pure Rust, ZERO Slint types, fully unit-testable headless
        - conceal/reveal rules: which markup symbols are hidden while rendering
          and when they reappear (caret inside the construct)
 view   .slint + thin Rust glue
-       - projects `core` output into Slint items: one item per Markdown block;
-         inactive blocks render as StyledText, the active block is editable
+       - projects `core` output into Slint items: one delegate per Markdown
+         block (background band + hit area) plus top-level runs/decos in
+         content-absolute coordinates; every block renders its styled inline
+         runs at all times, and the caret's block carries the transparent
+         input overlay
 input  the layer Slint does not provide (see 0)
        - caret hit-testing, selection painting, keyboard map, IME, clipboard
        - planned approach: a transparent plain-text field overlaid on the
@@ -109,26 +124,42 @@ virtualized if documents ever grow large.
 
 ## 6. Scope ladder (incremental milestones)
 
-1. **Source/preview split** — done in this bench (`TextEdit` source +
-   `StyledText` `@markdown` preview).
-2. **Block-level WYSIWYG** — all blocks render styled; the block under the
-   caret is the editable one; Enter/Backspace split/merge blocks; toolbar
-   ops route through `core`. Primary milestone.
-3. **Inline WYSIWYG inside the active block** — the overlay-input approach of
-   §3, with per-run parley layout of §4.
-4. **Full-document inline WYSIWYG** (Typora-grade) — only after 3 is solid;
-   this is the large one and is deliberately last.
+Status: 2, 3 and 4 are implemented in this bench (see `ui/widgets/`,
+`src/editor_view.rs`). The bench deliberately has **no preview panel**: the
+single surface is the formatted document itself (a plain-source mode exists
+only as a full-screen toggle, never side by side).
+
+1. **Source/preview split** — the original minimal bench (`TextEdit` source
+   + `StyledText` `@markdown` preview). Superseded by 2–4; kept only as the
+   `source-mode` toggle.
+2. **Block-level WYSIWYG** — done: all blocks render styled; the block under
+   the caret is the editable one; Enter/Backspace split/merge blocks;
+   toolbar ops route through `core`.
+3. **Inline WYSIWYG inside the active block** — done: transparent
+   `TextInput` overlay on the active block (§3), per-run parley layout (§4),
+   own painted caret + selection.
+4. **Full-document inline WYSIWYG** (Typora-grade) — effectively done: every
+   block renders its inline runs styled at all times, and exactly one
+   overlay exists (on the caret's block), so the whole document is rich
+   text with a single hidden input surface.
 
 ## 7. Testing strategy
 
-- Headless unit tests for `core`: offset-mapping invariants, conceal/reveal
-  rules, and Markdown round-trip fuzzing (`source -> project -> edit ->
-  source` must be byte-stable where the edit is a no-op).
-- Golden-render screenshots of `.slint` components (via `slint-viewer` /
-  offscreen rendering) for the view layer.
-- A per-keystroke performance budget test (parse + project must stay within
-  a few ms for typical documents).
-- The bench app itself is the interactive harness for manual exploration.
+- Headless unit tests for `core` (85 tests in `core/tests/`): offset-mapping
+  invariants, conceal/reveal rules, ops semantics, and Markdown round-trip
+  fuzzing — the fuzz invariant is that undoing every edit restores the
+  original source byte-exactly and redoing restores the final one.
+- View-layer verification without a windowing system: `src/headless.rs`
+  installs a minimal `slint::platform::Platform` (MinimalSoftwareWindow +
+  SoftwareRenderer); `src/bin/screenshot.rs` renders golden PNGs,
+  `src/bin/drive.rs` drives scripted sessions (type/key/click/action with
+  `expect` source assertions) through the real widget callbacks and window
+  event dispatch, and `src/bin/pixprobe.rs` probes PNG pixels to check caret
+  / active-band geometry against the model. `bash build.sh shot|drive`.
+- A per-keystroke performance budget test (parse + full layout of a ~300
+  block document must stay within debug-build bounds; `layout_tests.rs`).
+- The bench app itself (`bash build.sh run`) is the interactive harness for
+  manual exploration.
 
 ## 8. Non-goals / constraints
 

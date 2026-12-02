@@ -329,7 +329,7 @@ fn insert_code_fence_wraps_block() {
 
 #[test]
 fn moves() {
-    let (s, sel) = run("hello", 0, |e| {
+    let (_s, sel) = run("hello", 0, |e| {
         e.move_right(false);
         e.move_right(false);
     });

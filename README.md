@@ -1,18 +1,51 @@
 # Slint-markdown
 
-A minimal, self-contained test bench for developing a **native Markdown
-editor (WYSIWYG) in Rust + Slint** — no WebView, no browser engine, no
-Electron. This folder is a standalone project: it shares nothing with any
-other codebase and needs nothing installed system-wide.
+A self-contained test bench for developing a **native Markdown editor
+(WYSIWYG) in Rust + Slint** — no WebView, no browser engine, no Electron.
+The editing surface is a **single rich-text view**: the formatted document
+itself, like a word processor — there is no side-by-side preview panel.
+(A full-screen plain-source mode exists as a toggle, `src` button or
+`Esc`; it replaces the rich view, it does not sit next to it.)
+
+This folder is a standalone project: it shares nothing with any other
+codebase and needs nothing installed system-wide.
 
 ## What it is right now
 
-A tiny desktop app (`ui/app.slint`) with a split view: a multiline plain
-text editor on the left holding the Markdown **source**, and a `StyledText`
-preview on the right that markdown-parses and styles it at runtime (Slint
->= 1.19). It is the smallest useful harness for Markdown work: editing logic
-goes into Rust against the source string, rendering logic into the styled
-projection. The architectural plan is in [docs/plan.md](docs/plan.md).
+A desktop bench app (`ui/app.slint`) embedding the `MarkdownEditor` widget
+(`ui/widgets/markdown_editor.slint`) — a self-contained component that could
+be dropped into Slint's widget library as a strict addition:
+
+- **Source-first core** (`core/`, crate `slint-markdown-core`, zero Slint
+  types): the Markdown string is the only document; every edit is a pure
+  `(source, selection, op) -> (source, selection)` function with byte-exact
+  undo/redo. Parsing uses pulldown-cmark's `into_offset_iter()` source ranges;
+  inline layout uses parley (the same engine Slint uses internally, so
+  metrics match what Slint paints).
+- **WYSIWYG view**: every block is rendered styled (headings, bold/italic/
+  strikethrough/inline-code/link runs with per-run `Text` items, list
+  bullets/numbers/checkboxes, quote bars, code-fence backgrounds, table
+  grids, horizontal rules). Markup symbols are **concealed** and reappear
+  when the caret enters the construct. The block under the caret gets an
+  active-band highlight; a transparent `TextInput` overlay on that block
+  inherits the platform input stack (keys, IME, clipboard) while the widget
+  paints its own caret and selection.
+- **Editing**: typing, arrows/home/end/page-up/down, word-wise ctrl+arrows,
+  shift-selection, backspace/delete (with exit semantics at content start:
+  outdent, unlist, unquote, un-heading), structure-aware Enter (list
+  continuation + ordered renumbering, quote continuation, empty-item exit,
+  table cell navigation), toolbar ops (bold/italic/strike/code/link,
+  H1–H3/paragraph, bullet/ordered/task lists, quote, rule, code fence,
+  table insert, table row/col ops), undo/redo, select-all, source-mode
+  toggle, status bar (line/col + block kind).
+- **Headless harness**: a minimal software-renderer platform
+  (`src/headless.rs`) plus `src/bin/screenshot.rs` (golden PNGs),
+  `src/bin/drive.rs` (scripted typing/keys/clicks with `expect` assertions),
+  `src/bin/pixprobe.rs` (PNG pixel probes) — used to verify rendering and
+  interactions without a windowing system.
+
+The architectural plan is in [docs/plan.md](docs/plan.md); porting notes in
+[docs/porting-sources.md](docs/porting-sources.md).
 
 ## Layout
 
@@ -20,16 +53,28 @@ projection. The architectural plan is in [docs/plan.md](docs/plan.md).
 Slint-markdown/
 ├── README.md               this file
 ├── docs/plan.md            architectural decisions (self-contained)
-├── Cargo.toml              the bench crate — its only dependency is `slint`
-├── build.rs                compiles ui/app.slint at build time (slint-build)
-├── src/main.rs             entry point: create AppWindow, run
-├── ui/app.slint            the whole UI (source editor + styled preview)
+├── docs/porting-sources.md which external implementations to port from
+├── Cargo.toml              workspace root: the bench crate (deps: slint, core, parley, ...)
+├── core/                   slint-markdown-core — Slint-free editor core + unit tests
+│   ├── Cargo.toml
+│   ├── src/                doc/undo/model/parse/ops/table/layout/sanitize
+│   └── tests/              parse/ops/fuzz/layout tests (85 tests)
+├── build.rs                compiles ui/*.slint at build time (slint-build)
+├── src/
+│   ├── main.rs             entry point
+│   ├── lib.rs              modules: app_wiring, editor_view, headless
+│   ├── app_wiring.rs       AppWindow <-> Controller wiring
+│   ├── editor_view.rs      controller: project core model -> widget props, input routing
+│   ├── headless.rs         headless software-renderer platform + PNG render
+│   └── bin/                screenshot.rs, drive.rs, pixprobe.rs (dev harness)
+├── ui/
+│   ├── app.slint           AppWindow embedding MarkdownEditor, forwarding its API
+│   └── widgets/markdown_editor.slint   the reusable editor widget
 ├── rust-toolchain.toml     stable channel, resolved by the local rustup
-├── build.sh                build / run / check / test via the local toolchain
-├── toolchain/              PORTABLE toolchain, lives inside this folder
-│   ├── rustup/             RUSTUP_HOME — rustup + the stable toolchain
-│   └── cargo/              CARGO_HOME — cargo, proxies, slint-viewer, crate cache
-└── target/                 build output (gitignored, safe to delete)
+├── build.sh                build / run / check / test / shot / drive via the local toolchain
+├── toolchain/              PORTABLE toolchain, lives inside this folder (gitignored)
+├── target/                 build output (gitignored, safe to delete)
+└── shots/                  golden screenshots from the harness (gitignored)
 ```
 
 ## Toolchain
@@ -48,9 +93,10 @@ Slint-markdown/
   `slint-viewer` (the standalone `.slint` previewer) is installed into
   `toolchain/cargo/bin/slint-viewer.exe`, so you can preview any `.slint`
   file directly:
+
   `toolchain/cargo/bin/slint-viewer.exe ui/app.slint`
 
-## Build / run
+## Build / run / test
 
 From Git Bash on Windows x64:
 
@@ -58,8 +104,30 @@ From Git Bash on Windows x64:
 cd /c/LocalStorage/Slint-markdown
 bash build.sh          # cargo build  (first run installs the toolchain)
 bash build.sh run      # cargo run — opens the bench window
-bash build.sh check    # cargo check
-bash build.sh test     # cargo test
+bash build.sh check    # cargo check --workspace
+bash build.sh test     # cargo test --workspace (85 core tests)
 ```
 
 The bench resolves **Slint 1.19.1** (see `Cargo.lock`).
+
+## Headless verification harness
+
+```bash
+# golden screenshot of the bench window (optionally with a drive script)
+bash build.sh shot shots/out.png [script.txt]
+
+# scripted interaction driver: line-based commands
+#   shot <png> | type <text> | key <name> [shift] [ctrl] | click <block> <x> <y>
+#   action <name> | source | blocks | expect <substr> | setcaret <byte> | sleep <ms> | info
+bash build.sh drive [script.txt]     # no script = built-in demo session
+```
+
+`drive` runs the real UI handlers on a headless software-renderer window:
+each `type`/`key` goes through the widget's key hook, `click` dispatches real
+pointer events, `shot` renders the window to PNG, `expect` asserts on the
+source (exit 1 on failure). Example:
+
+```bash
+printf 'setcaret 0\ntype Hello\nkey ctrl+a\nkey ctrl+b\nexpect **Hello\n' > /tmp/t.txt
+bash build.sh drive /tmp/t.txt
+```
