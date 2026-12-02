@@ -154,7 +154,6 @@ pub fn scan_line_prefix(src: &str, line_start: usize, line_end: usize) -> LinePr
                 tokens.push(PrefixToken::Fence { range: run_start..info_end, lang });
                 break;
             }
-            pos = run_start; // not a fence; treat backtick as content
             break;
         }
         // heading: 0-3 spaces already consumed; 1-6 '#' then space or EOL
@@ -172,7 +171,6 @@ pub fn scan_line_prefix(src: &str, line_start: usize, line_end: usize) -> LinePr
                 tokens.push(PrefixToken::Heading { range: start..pos, level });
                 break;
             }
-            pos = start;
             break;
         }
         // list marker: bullet or ordered
@@ -194,7 +192,6 @@ pub fn scan_line_prefix(src: &str, line_start: usize, line_end: usize) -> LinePr
         if tokens.iter().all(|t| matches!(t, PrefixToken::Indent(_))) {
             if let Some(r) = scan_thematic_break(src, pos, end) {
                 tokens.push(PrefixToken::Indent(r)); // reuse Indent slot as "whole line is a rule"
-                pos = end;
                 break;
             }
         }

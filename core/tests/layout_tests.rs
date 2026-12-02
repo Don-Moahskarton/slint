@@ -94,7 +94,7 @@ fn move_vertical_across_blocks() {
     let mut eng = LayoutEngine::new();
     let font = FontSpec::sans(14.0);
     let blocks = parsed.blocks.clone();
-    eng.with_all(src, &parsed, 400.0, &font, None, |layouts| {
+    eng.with_all(src, &parsed, &font, None, &|_b: &slint_markdown_core::model::Block| 400.0, |layouts| {
         let mut sel = Selection::caret(2);
         move_vertical(&layouts, &blocks, src, &mut sel, false, false);
         assert!(sel.head >= 11 && sel.head <= 12, "down lands on the blank line, head={}", sel.head);
@@ -120,7 +120,7 @@ fn perf_budget_parse_and_layout() {
     let mut eng = LayoutEngine::new();
     let font = FontSpec::sans(14.0);
     let t1 = Instant::now();
-    eng.layout_all(&src, &parsed, 600.0, &font, None);
+    eng.layout_all(&src, &parsed, &font, None, &|_b: &slint_markdown_core::model::Block| 600.0);
     let t_layout = t1.elapsed();
     println!("parse {t_parse:?} ({} bytes, {} blocks), layout {t_layout:?}", src.len(), parsed.blocks.len());
     // debug-build bounds; release is ~20x faster (plan §7: a few ms)

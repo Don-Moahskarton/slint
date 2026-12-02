@@ -1,0 +1,768 @@
+//! Rust glue between `slint-markdown-core` (the Editor + LayoutEngine) and the
+//! `MarkdownEditor` Slint widget: projects core state into the widget's
+//! `blocks`/`caret`/`selection-rects` models and routes input events back into
+//! core ops. The widget itself never mutates the document (docs/plan.md §3:
+//! "the view never mutates the document directly").
+
+use slint_markdown_core::doc::Selection;
+use slint_markdown_core::layout::{
+    block_spacing, paint_runs_styled, selection_rects, FontSpec, LayoutEngine,
+};
+use slint_markdown_core::model::*;
+use slint_markdown_core::parse::parse;
+use slint_markdown_core::Editor;
+
+use slint::private_unstable_api::re_exports::{Coord, EventResult, KeyEvent};
+
+use slint::platform::Key;
+use slint::ComponentHandle;
+use slint::{Brush, Color, ModelRc, SharedString, VecModel};
+
+use crate::{AppWindow, MdBlockView, MdCaret, MdDeco, MdRun, MdSelRect};
+
+pub const PAD_LEFT: f32 = 12.0;
+pub const PAD_RIGHT: f32 = 12.0;
+pub const PAD_TOP: f32 = 8.0;
+pub const INDENT_PX: f32 = 26.0;
+
+/// Owned per-block paint data (extracted from the layout cache).
+struct BlockPaint {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    kind: String,
+    active: bool,
+    runs: Vec<MdRun>,
+    decos: Vec<MdDeco>,
+    source_start: usize,
+    source_end: usize,
+}
+
+pub struct Controller {
+    pub ed: Editor,
+    pub eng: LayoutEngine,
+    pub font: FontSpec,
+    pub content_width: f32,
+    /// guard against feedback loops when syncing the overlay TextInput
+    syncing: bool,
+    /// last known overlay text (to diff on `edited`)
+    last_overlay_text: String,
+}
+
+fn col(r: u8, g: u8, b: u8) -> Brush {
+    Brush::from(Color::from_rgb_u8(r, g, b))
+}
+
+fn len(v: f32) -> Coord {
+    v as Coord
+}
+
+/// Gutter reserved for the list bullet/number/checkbox left of list text.
+pub const LIST_GUTTER: f32 = 16.0;
+
+/// X origin of a block's content given its containers/kind.
+fn block_x_for(b: &Block) -> f32 {
+    let gutter = if matches!(b.kind, BlockKind::ListItem { .. }) { LIST_GUTTER } else { 0.0 };
+    PAD_LEFT + b.containers.len() as f32 * INDENT_PX + gutter
+}
+
+/// Layout width for a block given the content width (pads + indent removed).
+fn block_layout_w(content_width: f32, b: &Block) -> f32 {
+    (content_width - block_x_for(b) - PAD_RIGHT).max(40.0)
+}
+
+impl Controller {
+    pub fn new(src: &str, width: f32) -> Self {
+        Self {
+            ed: Editor::new(src),
+            eng: LayoutEngine::new(),
+            font: FontSpec::sans(14.0),
+            content_width: width,
+            syncing: false,
+            last_overlay_text: String::new(),
+        }
+    }
+
+    pub fn set_width(&mut self, w: f32) {
+        if (self.content_width - w).abs() > 1.0 {
+            self.content_width = w;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Projection: core -> widget properties
+    // ------------------------------------------------------------------
+
+    pub fn reproject(&mut self, ui: &AppWindow) {
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        self.eng.invalidate();
+        let caret = self.ed.sel.head;
+        let font = self.font.clone();
+        let width = self.content_width;
+        let active_bi = parsed.block_index_for_offset(caret);
+
+        // Per-block layout width depends on indent, so lay out per block.
+        let mut paints: Vec<BlockPaint> = Vec::with_capacity(parsed.blocks.len());
+        let mut y = PAD_TOP;
+        for (i, block) in parsed.blocks.iter().enumerate() {
+            let block_x = block_x_for(block);
+            let layout_w = block_layout_w(width, block);
+            let (top, bottom) = block_spacing(&block.kind, &font);
+            let block_y = y + top;
+            let mut h = 0.0f32;
+            let paint = self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
+                h = bl.height;
+                paint_block(block, bl, block_x, block_y, layout_w, active_bi == i, &font)
+            });
+            let mut paint = paint;
+            paint.h = h;
+            paints.push(paint);
+            y = block_y + h + bottom;
+        }
+        let content_height = y + PAD_TOP;
+
+        // caret + selection (layouts are cached in the engine)
+        let sel = self.ed.sel;
+        let mut sel_rects: Vec<MdSelRect> = Vec::new();
+        let caret_out;
+        {
+            let ab = active_bi;
+            let block = &parsed.blocks[ab];
+            let layout_w = block_layout_w(width, block);
+            let bl_caret = self.eng.with_block(&src, &parsed, ab, layout_w, &font, Some(caret), |bl| {
+                let p = &paints[ab];
+                let (cx, cy, cw, ch) = bl.caret_rect(caret, block.range.start);
+                (p.x + cx, p.y + cy, cw.max(1.5), ch)
+            });
+            caret_out = MdCaret {
+                x: len(bl_caret.0),
+                y: len(bl_caret.1),
+                width: len(bl_caret.2),
+                height: len(bl_caret.3),
+                visible: true,
+            };
+            // selection rects: recompute with correct per-block widths
+            for (i, b) in parsed.blocks.iter().enumerate() {
+                if sel.end() > b.range.start && sel.start() < b.range.end {
+                    let layout_w = block_layout_w(width, b);
+                    self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
+                        for (x, yy, w, h) in selection_rects(bl, b, sel.anchor, sel.head) {
+                            sel_rects.push(MdSelRect {
+                                x: len(paints[i].x + x),
+                                y: len(paints[i].y + yy),
+                                width: len(w),
+                                height: len(h),
+                            });
+                        }
+                    });
+                }
+            }
+        }
+
+        // build the model
+        let views: Vec<MdBlockView> = paints
+            .iter()
+            .map(|p| MdBlockView {
+                index: 0, // set below
+                x: len(p.x),
+                y: len(p.y),
+                width: len(p.w),
+                height: len(p.h),
+                kind: SharedString::from(p.kind.as_str()),
+                active: p.active,
+                runs: ModelRc::new(VecModel::from(p.runs.clone())),
+                decos: ModelRc::new(VecModel::from(p.decos.clone())),
+                source_start: p.source_start as i32,
+                source_end: p.source_end as i32,
+            })
+            .collect();
+        let mut views = views;
+        for (i, v) in views.iter_mut().enumerate() {
+            v.index = i as i32;
+        }
+
+        // active block overlay
+        let ab = active_bi.min(parsed.blocks.len() - 1);
+        let block = &parsed.blocks[ab];
+        let mut atext = src[block.range.clone()].to_string();
+        if atext.ends_with('\n') {
+            atext.pop();
+        }
+        let p = &paints[ab];
+
+        self.syncing = true;
+        ui.set_blocks(ModelRc::new(VecModel::from(views)));
+        ui.set_caret(caret_out.clone());
+        ui.set_selection_rects(ModelRc::new(VecModel::from(sel_rects)));
+        ui.set_content_height(len(content_height));
+        ui.set_active_block(ab as i32);
+        ui.set_active_x(len(p.x));
+        ui.set_active_y(len(p.y));
+        ui.set_active_width(len(p.w));
+        ui.set_active_height(len(p.h.max(18.0)));
+        ui.set_active_text(SharedString::from(atext.as_str()));
+        let bstart = block.range.start;
+        ui.invoke_editor_set_overlay_selection(
+            (sel.anchor.saturating_sub(bstart)) as i32,
+            (sel.head.saturating_sub(bstart)) as i32,
+        );
+        ui.set_document(SharedString::from(src.as_str()));
+        ui.set_cursor_position(sel.head as i32);
+        ui.set_anchor_position(sel.anchor as i32);
+        // status: Ln/Col
+        let line = src[..caret.min(src.len())].matches('\n').count() + 1;
+        let col = {
+            let ls = src[..caret.min(src.len())].rfind('\n').map(|i| i + 1).unwrap_or(0);
+            caret - ls + 1
+        };
+        let kind_name = match &block.kind {
+            BlockKind::Heading { level } => format!("H{level}"),
+            BlockKind::ListItem { .. } => "list".into(),
+            BlockKind::CodeBlock { .. } => "code".into(),
+            BlockKind::Table { .. } => "table".into(),
+            BlockKind::Rule { .. } => "rule".into(),
+            BlockKind::Html => "html".into(),
+            BlockKind::Blank => "blank".into(),
+            BlockKind::Paragraph => "paragraph".into(),
+        };
+        ui.set_status(SharedString::from(format!("Ln {line}, Col {col} · {kind_name}")));
+        self.last_overlay_text = atext;
+        self.syncing = false;
+
+        // ensure caret visible
+        self.ensure_caret_visible(ui, caret_out.y as f32, caret_out.height as f32);
+    }
+
+    fn ensure_caret_visible(&self, ui: &AppWindow, caret_y: f32, caret_h: f32) {
+        let vp_y = ui.get_viewport_y() as f32;
+        let flick_h = (ui.window().size().height as f32 / ui.window().scale_factor()) - 34.0;
+        let mut new_vp = vp_y;
+        if caret_y < vp_y {
+            new_vp = caret_y - 8.0;
+        } else if caret_y + caret_h > vp_y + flick_h {
+            new_vp = caret_y + caret_h - flick_h + 8.0;
+        }
+        if (new_vp - vp_y).abs() > 0.5 {
+            ui.set_viewport_y(len(new_vp.max(0.0)));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Input routing: widget events -> core ops
+    // ------------------------------------------------------------------
+
+    pub fn handle_key(&mut self, ev: &KeyEvent, ui: &AppWindow) -> EventResult {
+        // In Slint 1.19 a KeyEvent carries the key as `text` (special keys are
+        // private-use-area chars); compare via Key -> char.
+        let key_char: Option<char> = ev.text.chars().next();
+        let is = |k: Key| key_char == Some(char::from(k));
+        let ctrl = ev.modifiers.control;
+        let shift = ev.modifiers.shift;
+        let alt = ev.modifiers.alt;
+        let text = ev.text.to_string();
+
+        // Ctrl/Cmd shortcuts
+        if ctrl && !alt {
+            let name = if is(Key::B) {
+                Some("bold")
+            } else if is(Key::I) {
+                Some("italic")
+            } else if is(Key::Z) {
+                Some("undo")
+            } else if is(Key::Y) {
+                Some("redo")
+            } else if is(Key::A) {
+                Some("select-all")
+            } else if is(Key::K) {
+                Some("link")
+            } else if is(Key::S) {
+                Some("save")
+            } else if is(Key::Digit0) {
+                Some("para")
+            } else if is(Key::Digit1) {
+                Some("h1")
+            } else if is(Key::Digit2) {
+                Some("h2")
+            } else if is(Key::Digit3) {
+                Some("h3")
+            } else if shift && is(Key::X) {
+                Some("strike")
+            } else if shift && is(Key::Digit7) {
+                Some("ordered")
+            } else if shift && is(Key::Digit8) {
+                Some("bullet")
+            } else if shift && is(Key::Digit9) {
+                Some("task")
+            } else if shift && is(Key::Q) {
+                Some("quote")
+            } else if text == "`" {
+                Some("code")
+            } else {
+                None
+            };
+            if let Some(name) = name {
+                self.action(name, ui);
+                return EventResult::Accept;
+            }
+            // let clipboard keys through to the overlay (TextInput handles them)
+            if is(Key::C) || is(Key::V) || is(Key::X) {
+                return EventResult::Reject;
+            }
+            return EventResult::Accept; // swallow other ctrl combos
+        }
+
+        if is(Key::Backspace) {
+            if ctrl {
+                self.ed.move_word_left(false);
+            }
+            self.ed.backspace();
+        } else if is(Key::Delete) {
+            if ctrl {
+                self.ed.move_word_right(false);
+            }
+            self.ed.delete_forward();
+        } else if is(Key::Return) {
+            self.ed.newline();
+        } else if is(Key::Tab) {
+            if slint_markdown_core::ops::in_table(&self.ed.ctx, self.ed.sel.head).is_some() {
+                self.ed.table_tab(shift);
+            } else {
+                self.ed.indent(shift);
+            }
+        } else if is(Key::LeftArrow) {
+            if ctrl {
+                self.ed.move_word_left(shift);
+            } else {
+                self.ed.move_left(shift);
+            }
+        } else if is(Key::RightArrow) {
+            if ctrl {
+                self.ed.move_word_right(shift);
+            } else {
+                self.ed.move_right(shift);
+            }
+        } else if is(Key::UpArrow) {
+            self.vertical(true, shift);
+        } else if is(Key::DownArrow) {
+            self.vertical(false, shift);
+        } else if is(Key::Home) {
+            let src = self.ed.source();
+            let parsed = self.ed.ctx.parsed.clone();
+            let font = self.font.clone();
+            let width = self.content_width;
+            let caret = self.ed.sel.head;
+            let mut sel = self.ed.sel;
+            let wf = |b: &Block| block_layout_w(width, b);
+            self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
+                slint_markdown_core::layout::move_visual_line_start(&layouts, &parsed.blocks, &mut sel, shift);
+            });
+            self.ed.sel = sel;
+        } else if is(Key::End) {
+            let src = self.ed.source();
+            let parsed = self.ed.ctx.parsed.clone();
+            let font = self.font.clone();
+            let width = self.content_width;
+            let caret = self.ed.sel.head;
+            let mut sel = self.ed.sel;
+            let wf = |b: &Block| block_layout_w(width, b);
+            self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
+                slint_markdown_core::layout::move_visual_line_end(&layouts, &parsed.blocks, &mut sel, shift);
+            });
+            self.ed.sel = sel;
+        } else if is(Key::PageUp) {
+            self.ed.move_doc_start();
+        } else if is(Key::PageDown) {
+            self.ed.move_doc_end();
+        } else if is(Key::Escape) {
+            ui.set_source_mode(!ui.get_source_mode());
+        } else if !text.is_empty() && !ctrl && !alt {
+            self.ed.insert_text(&text);
+        } else {
+            return EventResult::Reject;
+        }
+        self.reproject(ui);
+        ui.invoke_editor_focus();
+        EventResult::Accept
+    }
+
+    fn vertical(&mut self, up: bool, shift: bool) {
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let font = self.font.clone();
+        let width = self.content_width;
+        let caret = self.ed.sel.head;
+        let mut sel = self.ed.sel;
+        let wf = |b: &Block| block_layout_w(width, b);
+            self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
+            slint_markdown_core::layout::move_vertical(&layouts, &parsed.blocks, &src, &mut sel, up, shift);
+        });
+        self.ed.sel = sel;
+    }
+
+    /// The overlay TextInput changed its own text (IME commit, paste, cut,
+    /// drag-drop): diff against the expected block text and apply the minimal
+    /// edit to the core document.
+    pub fn handle_edited(&mut self, new_text: &str, ui: &AppWindow) {
+        if self.syncing {
+            return;
+        }
+        let old = self.last_overlay_text.clone();
+        if new_text == old {
+            return;
+        }
+        // common prefix/suffix diff
+        let ob = old.as_bytes();
+        let nb = new_text.as_bytes();
+        let mut p = 0;
+        while p < ob.len() && p < nb.len() && ob[p] == nb[p] {
+            p += 1;
+        }
+        let mut s = 0;
+        while s < ob.len() - p && s < nb.len() - p && ob[ob.len() - 1 - s] == nb[nb.len() - 1 - s] {
+            s += 1;
+        }
+        let old_mid = &old[p..old.len() - s];
+        let new_mid = &new_text[p..new_text.len() - s];
+        // apply to core at the active block
+        let bstart = {
+            let bi = self.ed.ctx.parsed.block_index_for_offset(self.ed.sel.head);
+            self.ed.ctx.parsed.blocks[bi].range.start
+        };
+        let at = bstart + p;
+        self.ed.apply(Some(slint_markdown_core::undo::keys::INSERT), |d, sel, _ctx| {
+            if !old_mid.is_empty() {
+                d.delete(at..at + old_mid.len());
+                sel.collapse(at);
+            }
+            if !new_mid.is_empty() {
+                d.insert(at, new_mid);
+                sel.collapse(at + new_mid.len());
+            }
+        });
+        self.reproject(ui);
+        ui.invoke_editor_focus();
+    }
+
+    /// The overlay's byte-offset selection changed (e.g. after IME): sync core.
+    pub fn handle_overlay_cursor(&mut self, ui: &AppWindow) {
+        if self.syncing {
+            return;
+        }
+        let c = ui.get_overlay_cursor() as usize;
+        let a = ui.get_overlay_anchor() as usize;
+        let ab = ui.get_active_block().max(0) as usize;
+        let bstart = self.ed.ctx.parsed.blocks.get(ab).map(|b| b.range.start).unwrap_or(0);
+        let head = bstart + c;
+        let anchor = bstart + a;
+        if head != self.ed.sel.head || anchor != self.ed.sel.anchor {
+            self.ed.sel = Selection::range(anchor, head);
+            self.reproject(ui);
+        }
+    }
+
+    pub fn click(&mut self, block_index: i32, x: f32, y: f32, ui: &AppWindow) {
+        // x,y are relative to the block delegate (= layout-local coords)
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let font = self.font.clone();
+        let bi = block_index as usize;
+        if bi >= parsed.blocks.len() {
+            return;
+        }
+        let block = parsed.blocks[bi].clone();
+        let layout_w = block_layout_w(self.content_width, &block);
+        let off = self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+            bl.hit(x, y, block.range.start)
+        });
+        self.ed.sel = Selection::caret(off);
+        self.reproject(ui);
+        ui.invoke_editor_focus();
+    }
+
+    pub fn drag(&mut self, block_index: i32, x: f32, y: f32, ui: &AppWindow) {
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let bi = block_index as usize;
+        if bi >= parsed.blocks.len() {
+            return;
+        }
+        let block = parsed.blocks[bi].clone();
+        let font = self.font.clone();
+        let layout_w = block_layout_w(self.content_width, &block);
+        let off = self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+            bl.hit(x, y, block.range.start)
+        });
+        self.ed.sel.head = off;
+        self.reproject(ui);
+    }
+
+    pub fn action(&mut self, name: &str, ui: &AppWindow) {
+        match name {
+            "bold" => self.ed.toggle_strong(),
+            "italic" => self.ed.toggle_emphasis(),
+            "strike" => self.ed.toggle_strikethrough(),
+            "code" => self.ed.toggle_inline_code(),
+            "link" => self.ed.toggle_link("https://"),
+            "h1" => self.ed.set_heading(1),
+            "h2" => self.ed.set_heading(2),
+            "h3" => self.ed.set_heading(3),
+            "para" => self.ed.set_heading(0),
+            "bullet" => self.ed.toggle_bullet_list(),
+            "ordered" => self.ed.toggle_ordered_list(),
+            "task" => self.ed.toggle_task_list(),
+            "quote" => self.ed.toggle_quote(),
+            "rule" => self.ed.insert_rule(),
+            "fence" => self.ed.insert_code_fence(""),
+            "table" => self.ed.insert_table(2, 3),
+            "undo" => {
+                self.ed.undo();
+            }
+            "redo" => {
+                self.ed.redo();
+            }
+            "source-mode" => {
+                ui.set_source_mode(!ui.get_source_mode());
+            }
+            "save" => {
+                ui.invoke_editor_save_requested();
+            }
+            "select-all" => self.ed.select_all(),
+            _ => {}
+        }
+        self.reproject(ui);
+        ui.invoke_editor_focus();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Block painting
+// ---------------------------------------------------------------------------
+
+fn paint_block(
+    block: &Block,
+    bl: &slint_markdown_core::layout::BlockLayout,
+    block_x: f32,
+    block_y: f32,
+    layout_w: f32,
+    active: bool,
+    font: &FontSpec,
+) -> BlockPaint {
+    let bstart = block.range.start;
+    let mut runs: Vec<MdRun> = Vec::new();
+    for r in paint_runs_styled(bl, block) {
+        let st = &r.style;
+        let color = if st.link.is_some() {
+            col(20, 90, 200)
+        } else if st.image.is_some() {
+            col(130, 60, 170)
+        } else if st.code || st.math {
+            col(180, 40, 90)
+        } else {
+            col(26, 26, 26)
+        };
+        runs.push(MdRun {
+            text: SharedString::from(r.text.as_str()),
+            x: len(block_x + r.x),
+            y: len(block_y + r.y),
+            width: len(r.w),
+            height: len(r.h.max(1.0)),
+            font_size: len(bl.font.size),
+            font_weight: if st.bold { 700 } else { 400 },
+            font_italic: st.italic,
+            color,
+            mono: r.mono,
+            strike: st.strike,
+            underline: st.link.is_some(),
+            src_start: bl.to_src(r.disp_range.start, bstart) as i32,
+            src_end: bl.to_src(r.disp_range.end, bstart) as i32,
+        });
+    }
+
+    let mut decos: Vec<MdDeco> = Vec::new();
+
+    // block-level decorations
+    match &block.kind {
+        BlockKind::CodeBlock { lang, .. } => {
+            decos.push(MdDeco {
+                kind: SharedString::from("bg"),
+                x: len(block_x - 6.0),
+                y: len(block_y - 2.0),
+                width: len(layout_w + 12.0),
+                height: len(bl.height + 6.0),
+                text: SharedString::new(),
+                color: col(0, 0, 0),
+                bg: col(246, 246, 248),
+                font_size: len(font.size),
+                font_weight: 400,
+                mono: false,
+            });
+            if !lang.is_empty() {
+                decos.push(MdDeco {
+                    kind: SharedString::from("text"),
+                    x: len(block_x + layout_w - 8.0 - lang.len() as f32 * 7.0),
+                    y: len(block_y - 1.0),
+                    width: len(lang.len() as f32 * 7.0 + 8.0),
+                    height: len(font.line_height),
+                    text: SharedString::from(lang.as_str()),
+                    color: col(130, 130, 140),
+                    bg: Brush::default(),
+                    font_size: len(font.size * 0.8),
+                    font_weight: 400,
+                    mono: true,
+                });
+            }
+        }
+        BlockKind::Rule { marker } => {
+            let disp = bl.to_disp(marker.start, bstart);
+            let (x, y, _, h) = bl.caret_rect(marker.start, bstart);
+            let _ = disp;
+            decos.push(MdDeco {
+                kind: SharedString::from("line"),
+                x: len(block_x),
+                y: len(block_y + y + h / 2.0),
+                width: len(layout_w),
+                height: len(1.0),
+                text: SharedString::new(),
+                color: col(180, 180, 180),
+                bg: Brush::default(),
+                font_size: len(font.size),
+                font_weight: 400,
+                mono: false,
+            });
+            let _ = x;
+        }
+        BlockKind::ListItem { kind, marker, index } => {
+            // Bullet/number/checkbox in the left gutter. When the marker text
+            // itself is visible (caret in this item), the run already shows
+            // "- " / "1. " / "[ ]", so no deco is drawn to avoid doubling.
+            let marker_concealed =
+                bl.conceal.iter().any(|c| c.start <= marker.start && marker.end <= c.end);
+            if marker_concealed {
+                let (_, my, _, mh) = bl.caret_rect(marker.start, bstart);
+                // gutter: right-aligned ending 4px left of the block text
+                let label = match kind {
+                    ListKind::Bullet => "•".to_string(),
+                    ListKind::Ordered { .. } => format!("{index}."),
+                    ListKind::Task { checked } => {
+                        let box_w = font.size * 0.9;
+                        decos.push(MdDeco {
+                            kind: SharedString::from("bar"),
+                            x: len(block_x - 4.0 - box_w),
+                            y: len(block_y + my + (mh - box_w) / 2.0),
+                            width: len(box_w),
+                            height: len(box_w),
+                            text: SharedString::new(),
+                            color: col(60, 60, 60),
+                            bg: Brush::default(),
+                            font_size: len(font.size),
+                            font_weight: 400,
+                            mono: false,
+                        });
+                        if *checked { "✓".to_string() } else { String::new() }
+                    }
+                };
+                let w = label.chars().count() as f32 * font.size * 0.62;
+                if !label.is_empty() {
+                    decos.push(MdDeco {
+                        kind: SharedString::from("text"),
+                        x: len(block_x - 4.0 - w),
+                        y: len(block_y + my),
+                        width: len(w + 6.0),
+                        height: len(mh),
+                        text: SharedString::from(label.as_str()),
+                        color: col(60, 60, 60),
+                        bg: Brush::default(),
+                        font_size: len(font.size),
+                        font_weight: 400,
+                        mono: false,
+                    });
+                }
+            }
+        }
+        BlockKind::Table { .. } => {
+            // horizontal lines at row boundaries + vertical lines at column starts
+            let lines = &block.lines;
+            for l in lines.iter().skip(1) {
+                let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
+                decos.push(MdDeco {
+                    kind: SharedString::from("line"),
+                    x: len(block_x),
+                    y: len(block_y + ly + lh),
+                    width: len(layout_w),
+                    height: len(1.0),
+                    text: SharedString::new(),
+                    color: col(216, 216, 216),
+                    bg: Brush::default(),
+                    font_size: len(font.size),
+                    font_weight: 400,
+                    mono: false,
+                });
+            }
+        }
+        _ => {}
+    }
+
+    // quote bars (one per container level)
+    for qi in 0..block.containers.iter().filter(|c| **c == Container::Quote).count() {
+        decos.push(MdDeco {
+            kind: SharedString::from("bar"),
+            x: len(PAD_LEFT + qi as f32 * INDENT_PX - 8.0),
+            y: len(block_y),
+            width: len(3.0),
+            height: len(bl.height),
+            text: SharedString::new(),
+            color: col(200, 200, 200),
+            bg: col(200, 200, 200),
+            font_size: len(font.size),
+            font_weight: 400,
+            mono: false,
+        });
+    }
+
+    // code-span backgrounds
+    for r in &runs {
+        if r.mono && !r.text.is_empty() {
+            // detect code style via color? better: recompute — use src range check
+        }
+    }
+    // code span bg from inline spans
+    for sp in &block.inlines {
+        if sp.style.code || sp.style.math {
+            let (x, y, _, h) = bl.caret_rect(sp.range.start, bstart);
+            let (x2, _, _, _) = bl.caret_rect(sp.range.end, bstart);
+            decos.push(MdDeco {
+                kind: SharedString::from("bg"),
+                x: len(block_x + x - 2.0),
+                y: len(block_y + y),
+                width: len((x2 - x) + 4.0),
+                height: len(h),
+                text: SharedString::new(),
+                color: col(0, 0, 0),
+                bg: col(240, 240, 243),
+                font_size: len(font.size),
+                font_weight: 400,
+                mono: false,
+            });
+        }
+    }
+
+    BlockPaint {
+        x: block_x,
+        y: block_y,
+        w: layout_w,
+        h: bl.height,
+        kind: format!("{:?}", block.kind).split('(').next().unwrap_or("").to_string(),
+        active,
+        runs,
+        decos,
+        source_start: block.range.start,
+        source_end: block.range.end,
+    }
+}
+
+/// Re-parse helper for the glue.
+pub fn reparse(src: &str) -> ParsedDoc {
+    parse(src)
+}

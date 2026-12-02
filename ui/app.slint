@@ -1,45 +1,74 @@
-// app.slint — the whole bench UI.
-//
-// Left: a multiline TextEdit holding the Markdown SOURCE (the single source
-// of truth). Right: a StyledText preview; in Slint >= 1.19 a StyledText
-// markdown-parses its `text` at runtime, and `@markdown("...")` converts a
-// runtime string into styled-text.
-//
-// This split source/preview pair is the smallest possible harness for
-// Markdown development work: editing logic lands in Rust against the source
-// string, rendering logic lands in the projection on the right.
+// app.slint — the bench application window. It embeds the MarkdownEditor
+// widget and forwards its API to Rust (the controller lives in
+// src/editor_view.rs and drives the document through slint-markdown-core).
 
-import { TextEdit } from "std-widgets.slint";
+import { MarkdownEditor, MdBlockView, MdRun, MdDeco, MdCaret, MdSelRect } from "widgets/markdown_editor.slint";
+
+export { MarkdownEditor, MdBlockView, MdRun, MdDeco, MdCaret, MdSelRect } from "widgets/markdown_editor.slint";
 
 export component AppWindow inherits Window {
-    title: "Slint Markdown Bench";
-    width: 960px;
-    height: 640px;
+    title: "Slint Markdown — native WYSIWYG bench";
+    width: 920px;
+    height: 660px;
 
-    in-out property <string> source:
-        "# Markdown bench\n\nEdit the **source** on the left; the *preview* on the right is styled.\n\n- lists\n- work\n\n`inline code` and [links](https://slint.dev) too.\n";
+    in-out property <string> document: "# Slint Markdown\n\nA **native WYSIWYG** Markdown editor in *Rust + Slint* — no WebView.\n\n## Features\n\n- source-first editing, byte-exact undo\n- `inline code`, ~~strikethrough~~, [links](https://slint.dev)\n- lists, quotes, tables, code fences\n\n## Try it\n\n1. click anywhere and type\n2. select text, press Ctrl+B\n3. Enter in a list continues it\n\n- [ ] a task\n- [x] done\n\n> a quote\n> with two lines\n\n```rust\nfn main() { println!(\"hi\"); }\n```\n\n| col a | col b |\n|-------|------:|\n| 1     | 2     |\n| 3     | 4     |\n\n---\n";
 
-    HorizontalLayout {
-        padding: 8px;
-        spacing: 8px;
+    // ---- forwarded MarkdownEditor API ----
+    in-out property <[MdBlockView]> blocks <=> editor.blocks;
+    in-out property <MdCaret> caret <=> editor.caret;
+    in-out property <[MdSelRect]> selection-rects <=> editor.selection-rects;
+    in-out property <length> content-height <=> editor.content-height;
+    in-out property <int> active-block <=> editor.active-block;
+    in-out property <length> active-x <=> editor.active-x;
+    in-out property <length> active-y <=> editor.active-y;
+    in-out property <length> active-width <=> editor.active-width;
+    in-out property <length> active-height <=> editor.active-height;
+    in-out property <string> active-text <=> editor.active-text;
+    in-out property <string> status <=> editor.status;
+    in-out property <length> viewport-y <=> editor.viewport-y;
+    in-out property <int> overlay-cursor <=> editor.overlay-cursor;
+    in-out property <int> overlay-anchor <=> editor.overlay-anchor;
+    in-out property <int> cursor-position <=> editor.cursor-position;
+    in-out property <int> anchor-position <=> editor.anchor-position;
+    in-out property <bool> source-mode <=> editor.source-mode;
+    in-out property <length> editor-font-size <=> editor.font-size;
 
-        TextEdit {
-            horizontal-stretch: 1;
-            text <=> root.source;
-        }
+    callback editor-block-clicked(index: int, x: length, y: length);
+    callback editor-block-dragged(index: int, x: length, y: length);
+    callback editor-overlay-edited(text: string);
+    callback editor-overlay-key-pressed(event: KeyEvent) -> EventResult;
+    callback editor-overlay-cursor-changed();
+    callback editor-action(name: string);
+    callback editor-content-width-changed(width: length);
+    callback editor-save-requested();
+    callback document-synced();
 
-        Rectangle {
-            horizontal-stretch: 1;
-            border-color: #888;
-            border-width: 1px;
-            clip: true;
+    changed document => { root.document-synced(); }
 
-            StyledText {
-                x: 8px;
-                y: 8px;
-                width: parent.width - 16px;
-                text: @markdown("{root.source}");
-            }
-        }
+    public function editor-focus() { editor.focus-editor(); }
+    public function editor-set-overlay-selection(anchor: int, focus: int) {
+        editor.set-overlay-selection(anchor, focus);
+    }
+    public function editor-press-key(text: string, key-name: string, shift: bool, ctrl: bool, alt: bool) -> EventResult {
+        return editor.debug-key(text, key-name, shift, ctrl, alt);
+    }
+    public function editor-type(text: string) {
+        editor.debug-key(text, "", false, false, false);
+    }
+    public function editor-click-block(index: int, x: length, y: length) {
+        editor.block-clicked(index, x, y);
+    }
+
+    editor := MarkdownEditor {
+        source <=> root.document;
+        font-size: 14px;
+        block-clicked(i, x, y) => { root.editor-block-clicked(i, x, y); }
+        block-dragged(i, x, y) => { root.editor-block-dragged(i, x, y); }
+        overlay-edited(t) => { root.editor-overlay-edited(t); }
+        overlay-key-pressed(ev) => { return root.editor-overlay-key-pressed(ev); }
+        overlay-cursor-changed() => { root.editor-overlay-cursor-changed(); }
+        action(n) => { root.editor-action(n); }
+        content-width-changed(w) => { root.editor-content-width-changed(w); }
+        save-requested() => { root.editor-save-requested(); }
     }
 }

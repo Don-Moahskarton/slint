@@ -10,7 +10,6 @@ use crate::model::*;
 use crate::model::ParsedDoc;
 use crate::parse::{parse, split_lines};
 use crate::table::{self, TableGrid};
-use std::ops::Range;
 
 /// Op context: a snapshot of the source + parse used to make decisions.
 /// Callers refresh it after mutations: `ctx.refresh(&doc)`.
@@ -114,7 +113,7 @@ pub fn move_word_right(doc: &mut Doc, sel: &mut Selection, select: bool) {
     }
 }
 
-pub fn move_line_start(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
+pub fn move_line_start(_doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
     let off = sel.head;
     let (_, block) = ctx.block_at(off);
     let li = block.line_index_at(off);
@@ -126,7 +125,7 @@ pub fn move_line_start(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: 
     }
 }
 
-pub fn move_line_end(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
+pub fn move_line_end(_doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
     let off = sel.head;
     let (_, block) = ctx.block_at(off);
     let li = block.line_index_at(off);
@@ -492,7 +491,7 @@ pub fn toggle_inline_code(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
 /// Toggle a link around the selection with `url`. Unwraps if the selection
 /// is exactly a link's text.
 pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCtx) {
-    let src = ctx.src.clone();
+    let _src = ctx.src.clone();
     let (s, e) = (sel.start(), sel.end());
     if s != e {
         let (_, block) = ctx.block_at(s);
@@ -575,15 +574,6 @@ fn selected_lines(ctx: &OpCtx, sel: &Selection) -> Vec<ByteRange> {
     out.sort_by_key(|l| l.start);
     out.dedup_by(|a, b| a.start == b.start);
     out
-}
-
-trait RangeExt {
-    fn intersects(&self, other: &Range<usize>) -> bool;
-}
-impl RangeExt for Range<usize> {
-    fn intersects(&self, other: &Range<usize>) -> bool {
-        self.start < other.end && other.start < self.end
-    }
 }
 
 /// Set the heading level of all selected lines (0 = remove heading).
@@ -953,7 +943,7 @@ pub fn table_remove_column(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, 
 
 /// Insert a new table (rows x cols) at the caret's line.
 pub fn insert_table(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, rows: usize, cols: usize) {
-    let mut grid = TableGrid {
+    let grid = TableGrid {
         block_range: 0..0,
         alignments: vec![ColumnAlign::None; cols],
         rows: (0..=rows)

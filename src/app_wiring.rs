@@ -1,0 +1,110 @@
+//! Wiring between the AppWindow (Slint) and the Controller (core): the same
+//! wiring is used by the interactive app and the headless harnesses.
+
+use crate::editor_view::Controller;
+use crate::AppWindow;
+use slint::private_unstable_api::re_exports::EventResult;
+use slint::ComponentHandle;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
+    let app: AppWindow = app.clone_strong();
+    let scale = app.window().scale_factor();
+    let width = app.window().size().width as f32 / scale - 2.0;
+    let controller = Rc::new(RefCell::new(Controller::new(&app.get_document().to_string(), width)));
+
+    controller.borrow_mut().reproject(&app);
+
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_block_clicked(move |index, x, y| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.click(index, x, y, &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_block_dragged(move |index, x, y| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.drag(index, x, y, &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_overlay_edited(move |text| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.handle_edited(&text.to_string(), &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_overlay_key_pressed(move |ev| match c.try_borrow_mut() {
+            Ok(mut c) => c.handle_key(&ev, &app2),
+            Err(_) => EventResult::Reject,
+        });
+    }
+    // NOTE: overlay-cursor-changed is intentionally NOT wired to the model.
+    // Every caret/selection change is driven through handle_key / clicks /
+    // handle_edited, which reproject and re-sync the overlay explicitly; the
+    // overlay's own cursor-position notifications are echoes of that sync (and
+    // arrive as transient anchor/cursor pairs), so applying them would corrupt
+    // the selection.
+
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_action(move |name| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.action(&name.to_string(), &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_content_width_changed(move |w| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.set_width(w);
+                c.reproject(&app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        app.on_editor_save_requested(move || {
+            if let Ok(c) = c.try_borrow() {
+                let doc = c.ed.source();
+                println!("[save] {} bytes", doc.len());
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_document_synced(move || {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                let doc = app2.get_document().to_string();
+                if doc != c.ed.source() {
+                    c.ed = slint_markdown_core::Editor::new(&doc);
+                    c.reproject(&app2);
+                }
+            }
+        });
+    }
+
+    controller
+}
+
+pub fn run() -> Result<(), slint::PlatformError> {
+    let app = AppWindow::new()?;
+    let _controller = wire(&app);
+    app.run()
+}

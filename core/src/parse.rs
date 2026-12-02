@@ -53,6 +53,7 @@ fn markers_of(outer: &Range<usize>, children: &[Range<usize>]) -> Vec<ByteRange>
     out
 }
 
+#[allow(dead_code)]
 enum OpenTag {
     Strong(Range<usize>, Vec<Range<usize>>),
     Emphasis(Range<usize>, Vec<Range<usize>>),
@@ -555,7 +556,6 @@ impl<'a> ParserState<'a> {
                 style.footnote = Some(range.clone());
                 self.push_inline_span(range.clone(), style);
             }
-            _ => {}
         }
     }
 

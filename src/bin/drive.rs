@@ -1,0 +1,263 @@
+//! drive — scripted interaction driver for the bench app, headless.
+//!
+//! Runs a line-based script against the real UI handlers and renders
+//! screenshots at `shot` commands:
+//!
+//!   shot <path>                 render PNG now
+//!   type <text>                 type text through the real key-event path
+//!   key <name> [shift] [ctrl]   press a key (backspace, return, tab, left,
+//!                               right, up, down, home, end, escape, ...)
+//!   click <block> <x> <y>       mouse click inside a block (block-relative)
+//!   action <name>               toolbar action (bold, italic, h1, bullet, ...)
+//!   source                      print the markdown source
+//!   expect <substr>             assert source contains substr (else exit 1)
+//!   setcaret <byte>             set caret
+//!   sleep <ms>                  pump timers
+//!
+//! usage: drive [--script file] [--shot-dir dir]
+//!    default script drives a demo session; --script reads commands from file.
+
+use slint::platform::{Key, WindowEvent};
+use slint::SharedString;
+use slint::Model;
+use slint::ComponentHandle;
+use slint_markdown_bench::app_wiring;
+use slint_markdown_bench::headless;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+fn key_char(name: &str) -> Option<Key> {
+    Some(match name {
+        "backspace" => Key::Backspace,
+        "delete" => Key::Delete,
+        "return" | "enter" => Key::Return,
+        "tab" => Key::Tab,
+        "left" => Key::LeftArrow,
+        "right" => Key::RightArrow,
+        "up" => Key::UpArrow,
+        "down" => Key::DownArrow,
+        "home" => Key::Home,
+        "end" => Key::End,
+        "escape" => Key::Escape,
+        "pageup" => Key::PageUp,
+        "pagedown" => Key::PageDown,
+        "space" => Key::Space,
+        other => {
+            let mut chars = other.chars();
+            match (chars.next(), chars.next()) {
+                (Some(c), None) if c.is_ascii_alphabetic() => {
+                    return Some(match c.to_ascii_uppercase() {
+                        'A' => Key::A, 'B' => Key::B, 'C' => Key::C, 'D' => Key::D, 'E' => Key::E,
+                        'F' => Key::F, 'G' => Key::G, 'H' => Key::H, 'I' => Key::I, 'J' => Key::J,
+                        'K' => Key::K, 'L' => Key::L, 'M' => Key::M, 'N' => Key::N, 'O' => Key::O,
+                        'P' => Key::P, 'Q' => Key::Q, 'R' => Key::R, 'S' => Key::S, 'T' => Key::T,
+                        'U' => Key::U, 'V' => Key::V, 'W' => Key::W, 'X' => Key::X, 'Y' => Key::Y,
+                        'Z' => Key::Z, _ => return None,
+                    })
+                }
+                (Some('0'), None) => Key::Digit0,
+                (Some('1'), None) => Key::Digit1,
+                (Some('2'), None) => Key::Digit2,
+                (Some('3'), None) => Key::Digit3,
+                (Some('7'), None) => Key::Digit7,
+                (Some('8'), None) => Key::Digit8,
+                (Some('9'), None) => Key::Digit9,
+                _ => return None,
+            }
+        }
+    })
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let script_file = args.iter().position(|a| a == "--script").and_then(|i| args.get(i + 1)).cloned();
+    let shot_dir = args
+        .iter()
+        .position(|a| a == "--shot-dir")
+        .and_then(|i| args.get(i + 1))
+        .cloned()
+        .unwrap_or_else(|| "shots".to_string());
+
+    let script = match &script_file {
+        Some(f) => std::fs::read_to_string(f).unwrap(),
+        None => default_script(),
+    };
+
+    let shared = headless::install();
+    let app = slint_markdown_bench::AppWindow::new().unwrap();
+    app.window().set_size(slint::WindowSize::Logical(slint::LogicalSize::new(920.0, 660.0)));
+    app.show().unwrap();
+    headless::pump();
+    let controller: Rc<RefCell<slint_markdown_bench::editor_view::Controller>> = app_wiring::wire(&app);
+    headless::pump();
+    app.invoke_editor_focus();
+    headless::pump();
+
+    let mut shot_n = 0;
+    for line in script.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let cmd = parts[0];
+        match cmd {
+            "shot" => {
+                let path = parts.get(1).map(|s| s.to_string()).unwrap_or_else(|| format!("{shot_dir}/drive{shot_n:03}.png"));
+                shot_n += 1;
+                headless::render_png(&shared, &app, &path, 920, 660);
+            }
+            "type" => {
+                // Route each char through the widget's key hook — the same
+                // handler the overlay's key-pressed callback uses (the real
+                // platform dispatch loses the first key to window activation
+                // in the headless backend; `type-real` exercises that path).
+                let text = parts[1..].join(" ");
+                for c in text.chars() {
+                    app.invoke_editor_press_key(slint::SharedString::from(c.to_string()), slint::SharedString::new(), false, false, false);
+                    headless::pump();
+                }
+            }
+            "type-real" => {
+                let text = parts[1..].join(" ");
+                app.invoke_editor_focus();
+                headless::pump();
+                for c in text.chars() {
+                    app.window().dispatch_event(WindowEvent::KeyPressed { text: slint::SharedString::from(c.to_string()) });
+                    headless::pump();
+                }
+            }
+            "key" => {
+                let name = parts.get(1).copied().unwrap_or("return");
+                let shift = parts.iter().any(|p| *p == "shift");
+                let ctrl = parts.iter().any(|p| *p == "ctrl");
+                let alt = parts.iter().any(|p| *p == "alt");
+                // route through the widget's key hook (builds a KeyEvent with
+                // modifiers and calls the same handler the overlay uses)
+                let text: SharedString = key_char(name).map(|k| SharedString::from(k)).unwrap_or_default();
+                app.invoke_editor_press_key(text, slint::SharedString::from(name), shift, ctrl, alt);
+                headless::pump();
+            }
+            "click" => {
+                let block: i32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                let x: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(10.0);
+                let y: f32 = parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(5.0);
+                // find block geometry from the projection
+                let blocks = app.get_blocks();
+                let mut bx = 0.0f32;
+                let mut by = 0.0f32;
+                let mut found = false;
+                for b in blocks.iter() {
+                    let b = b;
+                    if b.index == block {
+                        bx = b.x as f32;
+                        by = b.y as f32;
+                        found = true;
+                        break;
+                    }
+                }
+                if found {
+                    let scroll = app.get_viewport_y() as f32;
+                    let pos = slint::LogicalPosition::new(bx + x, by + y + 34.0 - scroll);
+                    app.window().dispatch_event(WindowEvent::PointerPressed {
+                        position: pos,
+                        button: slint::platform::PointerEventButton::Left,
+                    });
+                    app.window().dispatch_event(WindowEvent::PointerReleased {
+                        position: pos,
+                        button: slint::platform::PointerEventButton::Left,
+                    });
+                    headless::pump();
+                } else {
+                    eprintln!("click: block {block} not found");
+                }
+            }
+            "action" => {
+                let name = parts.get(1).copied().unwrap_or("");
+                controller.borrow_mut().action(name, &app);
+                headless::pump();
+            }
+            "source" => {
+                let c = controller.borrow();
+                println!("--- source (sel {:?}) ---\n{}\n--------------", c.ed.sel, c.ed.source());
+            }
+            "info" => {
+                let win = app.window();
+                println!(
+                    "win size={:?} scale={} logical={:?}",
+                    win.size(),
+                    win.scale_factor(),
+                    win.size().to_logical(win.scale_factor())
+                );
+                println!("controller width={} viewport-y={} content-height={}", controller.borrow().content_width, app.get_viewport_y() as f32, app.get_content_height() as f32);
+            }
+            "blocks" => {
+                for b in app.get_blocks().iter() {
+                    println!(
+                        "block {} kind={} y={:.1} h={:.1} x={:.1} w={:.1} active={} runs={} decos={} src={}..{}",
+                        b.index, b.kind, b.y as f32, b.height as f32, b.x as f32, b.width as f32, b.active,
+                        b.runs.iter().count(), b.decos.iter().count(), b.source_start, b.source_end
+                    );
+                    for r in b.runs.iter() {
+                        println!("    run {:?} at ({:.1},{:.1}) {:.1}x{:.1} bold={} strike={}", r.text, r.x as f32, r.y as f32, r.width as f32, r.height as f32, r.font_weight, r.strike);
+                    }
+                }
+                println!("caret {:?}", app.get_caret());
+            }
+            "expect" => {
+                let needle = parts[1..].join(" ");
+                let src = controller.borrow().ed.source();
+                if !src.contains(&needle) {
+                    eprintln!("EXPECT FAILED: source does not contain {needle:?}\nsource:\n{src}");
+                    std::process::exit(1);
+                } else {
+                    println!("expect ok: {needle:?}");
+                }
+            }
+            "setcaret" => {
+                let at: usize = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                let mut c = controller.borrow_mut();
+                c.ed.sel = slint_markdown_core::doc::Selection::caret(at);
+                c.reproject(&app);
+                headless::pump();
+            }
+            "sleep" => {
+                let ms: u64 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(50);
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                headless::pump();
+            }
+            other => eprintln!("unknown command: {other}"),
+        }
+    }
+    println!("drive done");
+}
+
+fn default_script() -> String {
+    r#"
+# demo session: type, format, list, screenshot at each stage
+shot shots/drive000-initial.png
+type Hello WYSIWYG world
+key ctrl+a
+key ctrl+b
+shot shots/drive001-bold-all.png
+key ctrl+z
+key end
+key return
+type - first item
+key return
+type second item
+shot shots/drive002-list.png
+key return
+type typed more
+key backspace
+key backspace
+key backspace
+key backspace
+key backspace
+shot shots/drive003-after-backspaces.png
+source
+expect - first item
+expect second item
+"#
+    .to_string()
+}

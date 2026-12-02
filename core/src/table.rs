@@ -228,7 +228,7 @@ impl TableGrid {
 pub fn add_row(grid: &mut TableGrid, ri: usize) {
     let ncols = self_ncols(grid);
     let new_row: Vec<Cell> = (0..ncols)
-        .map(|ci| Cell {
+        .map(|_ci| Cell {
             range: 0..0,
             content: 0..0,
             text: String::new(),

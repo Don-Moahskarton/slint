@@ -217,12 +217,12 @@ impl LayoutEngine {
         &mut self,
         src: &str,
         parsed: &ParsedDoc,
-        width: f32,
         font: &FontSpec,
         caret: Option<usize>,
+        width_for: &dyn Fn(&Block) -> f32,
     ) {
-        for i in 0..parsed.blocks.len() {
-            self.layout_block(src, parsed, i, width, font, caret);
+        for (i, b) in parsed.blocks.iter().enumerate() {
+            self.layout_block(src, parsed, i, width_for(b), font, caret);
         }
     }
 
@@ -231,12 +231,12 @@ impl LayoutEngine {
         &mut self,
         src: &str,
         parsed: &ParsedDoc,
-        width: f32,
         font: &FontSpec,
         caret: Option<usize>,
+        width_for: &dyn Fn(&Block) -> f32,
         f: impl FnOnce(Vec<&BlockLayout>) -> R,
     ) -> R {
-        self.layout_all(src, parsed, width, font, caret);
+        self.layout_all(src, parsed, font, caret, width_for);
         let mut v: Vec<&BlockLayout> = Vec::with_capacity(parsed.blocks.len());
         for b in &parsed.blocks {
             if let Some(e) = self.cache.get(&b.range.start) {
@@ -371,7 +371,7 @@ pub fn selection_rects(bl: &BlockLayout, block: &Block, anchor: usize, head: usi
 pub fn block_spacing(kind: &BlockKind, font: &FontSpec) -> (f32, f32) {
     let u = font.line_height;
     match kind {
-        BlockKind::Blank => (u * 0.5, u * 0.5),
+        BlockKind::Blank => (u * 0.1, u * 0.1),
         BlockKind::Heading { level } => {
             let extra = if *level <= 2 { u * 0.6 } else { u * 0.3 };
             (extra, u * 0.25)
@@ -406,10 +406,10 @@ fn build_block_layout(
     font: &FontSpec,
     caret: Option<usize>,
 ) -> BlockLayout {
-    // Display region: block content without the trailing newline.
+    // Display region: block content without trailing newline(s).
     let bstart = block.range.start;
     let mut bend = block.range.end;
-    if bend > bstart && src.as_bytes().get(bend - 1) == Some(&b'\n') {
+    while bend > bstart && src.as_bytes().get(bend - 1) == Some(&b'\n') {
         bend -= 1;
     }
     let content_len = bend - bstart;
@@ -560,7 +560,7 @@ pub fn move_vertical(
 ) {
     let off = sel.head;
     // find current block (half-open: boundary offsets belong to the next block)
-    let mut bi = blocks.iter().position(|b| b.contains_caret(off)).unwrap_or(blocks.len() - 1);
+    let bi = blocks.iter().position(|b| b.contains_caret(off)).unwrap_or(blocks.len() - 1);
     let bl = layouts[bi];
     let bstart = blocks[bi].range.start;
     let disp = bl.to_disp(off, bstart);
