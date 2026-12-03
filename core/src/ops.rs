@@ -903,6 +903,25 @@ pub fn indent_lines(doc: &mut Doc, sel: &mut Selection, outdent: bool, ctx: &mut
 }
 
 /// Renumber the contiguous run of ordered list items containing block `bi`.
+/// Flip the task checkbox (`[ ]` <-> `[x]`) of the list-item line containing
+/// the caret. Driven by clicking the rendered checkbox in the gutter.
+pub fn toggle_task_check(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    let caret = sel.head;
+    let (_, block) = ctx.block_at(caret);
+    if !matches!(block.kind, BlockKind::ListItem { .. }) {
+        return;
+    }
+    let li = block.line_index_at(caret);
+    let Some(line) = block.lines.get(li).cloned() else { return };
+    let le = line_end_no_nl(&ctx.src, &line);
+    let prefix = scan_line_prefix(&ctx.src, line.start, le);
+    let Some((_, ListKind::Task { .. }, Some(task))) = prefix.list_marker() else { return };
+    let cur = &ctx.src[task.clone()];
+    let new = if cur.starts_with("[x]") || cur.starts_with("[X]") { "[ ]" } else { "[x]" };
+    doc.replace(task.clone(), new);
+    ctx.refresh(doc);
+}
+
 pub fn renumber_list(doc: &mut Doc, ctx: &mut OpCtx, bi: usize) {
     // find the run of consecutive ListItem blocks around bi
     if bi >= ctx.parsed.blocks.len() || !ctx.parsed.blocks[bi].kind.is_list_item() {

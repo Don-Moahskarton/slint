@@ -33,7 +33,9 @@ fn split_row_cells(src: &str, line: &ByteRange) -> Vec<ByteRange> {
     let b = src.as_bytes();
     let start = line.start;
     let mut end = line.end;
-    if end > start && b[end - 1] == b'\n' {
+    // strip the trailing newline, CRLF included — a stray '\r' in the last
+    // cell would break re-parsing of the serialized table
+    while end > start && matches!(b[end - 1], b'\n' | b'\r') {
         end -= 1;
     }
     let mut cells = Vec::new();
@@ -65,9 +67,9 @@ fn split_row_cells(src: &str, line: &ByteRange) -> Vec<ByteRange> {
 
 fn make_cell(src: &str, range: ByteRange) -> Cell {
     let raw = &src[range.clone()];
-    let trimmed = raw.trim_matches([' ', '\t']);
+    let trimmed = raw.trim_matches([' ', '\t', '\r']);
     // content range = the trimmed region within the raw cell range
-    let lead = raw.len() - raw.trim_start_matches([' ', '\t']).len();
+    let lead = raw.len() - raw.trim_start_matches([' ', '\t', '\r']).len();
     let content = range.start + lead..range.start + lead + trimmed.len();
     Cell { range, content, text: trimmed.to_string() }
 }
@@ -194,7 +196,7 @@ pub fn serialize_table(grid: &TableGrid) -> String {
 
 /// Escape pipe characters in cell text so it round-trips.
 pub fn escape_cell_text(text: &str) -> String {
-    text.replace('|', "\\|").replace('\n', " ")
+    text.replace('|', "\\|").replace(['\n', '\r'], " ")
 }
 
 /// Find the cell containing byte offset `off` in the grid.

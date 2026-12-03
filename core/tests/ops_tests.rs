@@ -685,3 +685,50 @@ fn toggle_image_wrap_and_unwrap() {
     assert_eq!(s4, "x ![pic](a.png) y");
     assert_eq!(sel4, Selection::range(4, 7));
 }
+
+#[test]
+fn toggle_task_check_flips_box() {
+    let src = "- [ ] todo\n- [x] done\n";
+    let (s, _) = run(src, 3, |e| e.toggle_task_check());
+    assert_eq!(s, "- [x] todo\n- [x] done\n");
+    let (s2, _) = run(&s, 12, |e| e.toggle_task_check());
+    assert_eq!(s2, "- [x] todo\n- [ ] done\n");
+    // not a task line: no-op
+    let (s3, _) = run("plain\n", 2, |e| e.toggle_task_check());
+    assert_eq!(s3, "plain\n");
+}
+#[test]
+fn table_row_then_col_delete() {
+    let src = "| Name | Age | City |\n|:-----|----:|------|\n| Ann  |  31 | Oslo |\n| Bo   |   4 | Rome |\n";
+    let mut ed = Editor::new(src);
+    let bo = ed.source().find("Bo").unwrap();
+    ed.sel = Selection::caret(bo);
+    ed.table_remove_row();
+    assert!(!ed.source().contains("Rome") && ed.source().contains("Oslo"));
+    // remove column 1 (Age) via the header cell
+    let age = ed.source().find("Age").unwrap();
+    ed.sel = Selection::caret(age);
+    ed.table_remove_column();
+    assert!(!ed.source().contains("Age") && ed.source().contains("Oslo"));
+}
+
+#[test]
+fn table_ops_roundtrip_crlf() {
+    // CRLF sources: a stray '\r' in a cell would make the serialized table
+    // unparseable (the whole block degrades to a paragraph)
+    let src = "| Name | Age | City |\r\n|:-----|----:|------|\r\n| Ann  |  31 | Oslo |\r\n| Bo   |   4 | Rome |\r\n";
+    let mut ed = Editor::new(src);
+    let bo = ed.source().find("Bo").unwrap();
+    ed.sel = Selection::caret(bo);
+    ed.table_remove_row();
+    let s = ed.source();
+    assert!(!s.contains('\r') || s.matches('\r').count() == s.matches("\r\n").count(), "no lone CR after round-trip: {s:?}");
+    assert!(
+        slint_markdown_core::parse::parse(&s).blocks.iter().any(|b| matches!(b.kind, slint_markdown_core::model::BlockKind::Table { .. })),
+        "still parses as a table: {s:?}"
+    );
+    let age = s.find("Age").unwrap();
+    ed.sel = Selection::caret(age);
+    ed.table_remove_column();
+    assert!(!ed.source().contains("Age"));
+}

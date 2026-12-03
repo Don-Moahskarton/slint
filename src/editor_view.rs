@@ -18,7 +18,7 @@ use slint::platform::Key;
 use slint::ComponentHandle;
 use slint::{Brush, Color, ModelRc, SharedString, VecModel};
 
-use crate::{AppWindow, MdBlockView, MdCaret, MdDeco, MdRun, MdSelRect};
+use crate::{AppWindow, MdBlockView, MdBtn, MdCaret, MdDeco, MdRun, MdSelRect};
 
 pub const PAD_LEFT: f32 = 12.0;
 pub const PAD_RIGHT: f32 = 12.0;
@@ -35,6 +35,7 @@ struct BlockPaint {
     active: bool,
     runs: Vec<MdRun>,
     decos: Vec<MdDeco>,
+    btns: Vec<MdBtn>,
     source_start: usize,
     source_end: usize,
 }
@@ -143,6 +144,16 @@ impl Controller {
             let layout_w = block_layout_w(width, block);
             let bl_caret = self.eng.with_block(&src, &parsed, ab, layout_w, &font, Some(caret), |bl| {
                 let p = &paints[ab];
+                // tables are painted as a grid: place the caret in grid coordinates
+                if let BlockKind::Table { .. } = &block.kind {
+                    if let Some(grid) = slint_markdown_core::table::parse_table(&src, block) {
+                        let (col_w, col_x, _) = grid_columns(&grid, &font);
+                        let pad = font.size * 0.55 * 2.0;
+                        if let Some((tx, ty, th)) = table_x_at(block, bl, &grid, &col_w, &col_x, pad, &font, caret, block.range.start) {
+                            return (p.x + tx, p.y + ty, 1.5, th);
+                        }
+                    }
+                }
                 let (cx, cy, cw, ch) = bl.caret_rect(caret, block.range.start);
                 (p.x + cx, p.y + cy, cw.max(1.5), ch)
             });
@@ -157,6 +168,48 @@ impl Controller {
             for (i, b) in parsed.blocks.iter().enumerate() {
                 if sel.end() > b.range.start && sel.start() < b.range.end {
                     let layout_w = block_layout_w(width, b);
+                    // tables: selection rects in grid coordinates
+                    if let BlockKind::Table { .. } = &b.kind {
+                        if let Some(grid) = slint_markdown_core::table::parse_table(&src, b) {
+                            let (col_w, col_x, total_w) = grid_columns(&grid, &font);
+                            let pad = font.size * 0.55 * 2.0;
+                            self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
+                                let mut ri = 0usize;
+                                for l in &b.lines {
+                                    if l.start == grid.delimiter.start {
+                                        continue;
+                                    }
+                                    let (_, ly, _, lh) = bl.caret_rect(l.start, b.range.start);
+                                    let covers = sel.start() <= l.start && sel.end() >= l.end;
+                                    if covers || (sel.end() > l.start && sel.start() < l.end) {
+                                        let x0 = if sel.start() <= l.start {
+                                            0.0
+                                        } else {
+                                            table_x_at(b, bl, &grid, &col_w, &col_x, pad, &font, sel.start(), b.range.start)
+                                                .map(|t| t.0)
+                                                .unwrap_or(0.0)
+                                        };
+                                        let x1 = if sel.end() >= l.end {
+                                            total_w
+                                        } else {
+                                            table_x_at(b, bl, &grid, &col_w, &col_x, pad, &font, sel.end(), b.range.start)
+                                                .map(|t| t.0)
+                                                .unwrap_or(total_w)
+                                        };
+                                        sel_rects.push(MdSelRect {
+                                            x: len(paints[i].x + x0),
+                                            y: len(paints[i].y + ly),
+                                            width: len((x1 - x0).max(2.0)),
+                                            height: len(lh),
+                                        });
+                                    }
+                                    ri += 1;
+                                }
+                                let _ = ri;
+                            });
+                            continue;
+                        }
+                    }
                     self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
                         for (x, yy, w, h) in selection_rects(bl, b, sel.anchor, sel.head) {
                             sel_rects.push(MdSelRect {
@@ -184,6 +237,7 @@ impl Controller {
                 active: p.active,
                 runs: ModelRc::new(VecModel::from(p.runs.clone())),
                 decos: ModelRc::new(VecModel::from(p.decos.clone())),
+                btns: ModelRc::new(VecModel::from(p.btns.clone())),
                 source_start: p.source_start as i32,
                 source_end: p.source_end as i32,
             })
@@ -555,10 +609,115 @@ impl Controller {
         }
         let block = parsed.blocks[bi].clone();
         let layout_w = block_layout_w(self.content_width, &block);
-        let off = self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
-            bl.hit(x, y, block.range.start)
-        });
+        // clicking a rendered task checkbox toggles it (interactive checkbox)
+        if matches!(block.kind, BlockKind::ListItem { .. }) {
+            let check_hit = self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+                for l in &block.lines {
+                    let le = if l.end > l.start && src.as_bytes().get(l.end - 1) == Some(&b'\n') { l.end - 1 } else { l.end };
+                    let prefix = scan_line_prefix(&src, l.start, le);
+                    if let Some((mrange, ListKind::Task { .. }, _)) = prefix.list_marker() {
+                        let (mx, my, _, mh) = bl.caret_rect(mrange.start, block.range.start);
+                        let box_w = font.size * 0.9;
+                        let bx = mx - box_w - 3.0;
+                        let by = my + (mh - box_w) / 2.0;
+                        if x >= bx - 4.0 && x <= mx + 2.0 && y >= by - 3.0 && y <= by + box_w + 3.0 {
+                            return Some(mrange.start);
+                        }
+                    }
+                }
+                None
+            });
+            if let Some(off) = check_hit {
+                self.ed.sel = Selection::caret(off);
+                self.ed.toggle_task_check();
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return;
+            }
+        }
+        // table blocks are painted as a grid: hit-test in grid coordinates
+        let off = if matches!(block.kind, BlockKind::Table { .. }) {
+            self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+                if let Some(grid) = slint_markdown_core::table::parse_table(&src, &block) {
+                    let (col_w, col_x, _) = grid_columns(&grid, &font);
+                    let pad = font.size * 0.55 * 2.0;
+                    if let Some(h) = table_hit(&block, bl, &grid, &col_w, &col_x, pad, &font, x, y, block.range.start) {
+                        return h;
+                    }
+                }
+                bl.hit(x, y, block.range.start)
+            })
+        } else {
+            self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+                bl.hit(x, y, block.range.start)
+            })
+        };
         self.ed.sel = Selection::caret(off);
+        self.reproject(ui);
+        ui.invoke_editor_focus();
+    }
+
+    /// Click on an overlaid control (table row/column buttons).
+    pub fn deco_click(&mut self, block_index: i32, payload: &str, ui: &AppWindow) {
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        // the buttons only exist on the ACTIVE table, so if the passed index no
+        // longer points at a table (edits shift block indices), fall back to
+        // the caret's block
+        let mut bi = block_index as usize;
+        if bi >= parsed.blocks.len() || !matches!(parsed.blocks[bi].kind, BlockKind::Table { .. }) {
+            // edits shift block indices: fall back to the caret's block if it
+            // is a table, else the table block nearest the clicked index
+            let cb = parsed.block_index_for_offset(self.ed.sel.head);
+            if matches!(parsed.blocks.get(cb).map(|b| &b.kind), Some(BlockKind::Table { .. })) {
+                bi = cb;
+            } else if let Some(orig) = parsed.blocks.get(block_index as usize) {
+                let orig_start = orig.range.start;
+                if let Some(t) = parsed
+                    .blocks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| matches!(b.kind, BlockKind::Table { .. }))
+                    .min_by_key(|(_, b)| (b.range.start as i64 - orig_start as i64).abs())
+                    .map(|(i, _)| i)
+                {
+                    bi = t;
+                }
+            }
+        }
+        if bi >= parsed.blocks.len() {
+            return;
+        }
+        let block = parsed.blocks[bi].clone();
+        if !matches!(block.kind, BlockKind::Table { .. }) {
+            return;
+        }
+        let Some(grid) = slint_markdown_core::table::parse_table(&src, &block) else { return };
+        if let Some((op, arg)) = payload.split_once(':') {
+            if let Ok(v) = arg.parse::<usize>() {
+                match op {
+                    "row-del" => {
+                        if let Some(cell) = grid.rows.get(v).and_then(|r| r.first()) {
+                            self.ed.sel = Selection::caret(cell.content.start);
+                            self.ed.table_remove_row();
+                        }
+                    }
+                    "col-del" => {
+                        if let Some(cell) = grid.rows.first().and_then(|r| r.get(v)) {
+                            self.ed.sel = Selection::caret(cell.content.start);
+                            self.ed.table_remove_column();
+                        }
+                    }
+                    _ => return,
+                }
+            }
+        } else {
+            match payload {
+                "row-add" => self.ed.table_add_row(),
+                "col-add" => self.ed.table_add_column(),
+                _ => return,
+            }
+        }
         self.reproject(ui);
         ui.invoke_editor_focus();
     }
@@ -595,6 +754,15 @@ impl Controller {
                 return doc_end; // dragged below the last block
             };
             let block = &parsed.blocks[bi];
+            if matches!(block.kind, BlockKind::Table { .. }) {
+                if let Some(grid) = slint_markdown_core::table::parse_table(&src, block) {
+                    let (col_w, col_x, _) = grid_columns(&grid, &font);
+                    let pad = font.size * 0.55 * 2.0;
+                    if let Some(h) = table_hit(block, layouts[bi], &grid, &col_w, &col_x, pad, &font, lx, ly, block.range.start) {
+                        return h;
+                    }
+                }
+            }
             layouts[bi].hit(lx, ly, block.range.start)
         });
         self.ed.sel.head = off;
@@ -661,6 +829,115 @@ impl Controller {
 // Block painting
 // ---------------------------------------------------------------------------
 
+/// Column geometry for the grid rendering of a table: (col widths, col x
+/// offsets, total width), in block-local coordinates.
+fn grid_columns(grid: &slint_markdown_core::table::TableGrid, font: &FontSpec) -> (Vec<f32>, Vec<f32>, f32) {
+    let char_w = font.size * 0.55;
+    let pad = char_w * 2.0;
+    let ncols = grid.ncols();
+    let mut col_w = vec![0f32; ncols];
+    for row in &grid.rows {
+        for (ci, cell) in row.iter().enumerate() {
+            col_w[ci] = col_w[ci].max(cell.text.trim().chars().count() as f32 * char_w + pad);
+        }
+    }
+    let mut col_x = vec![0f32; ncols];
+    let mut acc = 0.0f32;
+    for ci in 0..ncols {
+        col_x[ci] = acc;
+        acc += col_w[ci];
+    }
+    (col_w, col_x, acc)
+}
+
+/// The block line that grid row `ri` renders on (row 0 = header = lines[0];
+/// the delimiter occupies lines[1], so body row ri>=1 is lines[ri+1]).
+fn table_row_line(block: &Block, ri: usize) -> Option<ByteRange> {
+    let idx = if ri == 0 { 0 } else { ri + 1 };
+    block.lines.get(idx).cloned()
+}
+
+fn table_align_off(grid: &slint_markdown_core::table::TableGrid, ci: usize, cell_text: &str, cw: f32, char_w: f32) -> f32 {
+    let tw = cell_text.chars().count() as f32 * char_w;
+    match grid.alignments.get(ci) {
+        Some(ColumnAlign::Right) => (cw - tw).max(0.0),
+        Some(ColumnAlign::Center) => ((cw - tw) / 2.0).max(0.0),
+        _ => 0.0,
+    }
+}
+
+/// Block-local (x, y, h) of a source offset in grid coordinates — used for
+/// the painted caret when the caret is inside a table.
+fn table_x_at(
+    block: &Block,
+    bl: &slint_markdown_core::layout::BlockLayout,
+    grid: &slint_markdown_core::table::TableGrid,
+    col_w: &[f32],
+    col_x: &[f32],
+    pad: f32,
+    font: &FontSpec,
+    off: usize,
+    bstart: usize,
+) -> Option<(f32, f32, f32)> {
+    let (ri, ci) = slint_markdown_core::table::cell_at(grid, off)?;
+    let cx = *col_x.get(ci)?;
+    let cw = *col_w.get(ci)?;
+    let line = table_row_line(block, ri)?;
+    let (_, ly, _, lh) = bl.caret_rect(line.start, bstart);
+    let cell = grid.rows.get(ri)?.get(ci)?;
+    let (bx, _, _, _) = bl.caret_rect(cell.content.start, bstart);
+    let (ox, _, _, _) = bl.caret_rect(off, bstart);
+    let char_w = font.size * 0.55;
+    let align_off = table_align_off(grid, ci, cell.text.trim(), cw - pad, char_w);
+    Some((cx + pad / 2.0 + align_off + (ox - bx), ly, lh))
+}
+
+/// Map a block-local grid-coordinate point (x, y) to a source offset.
+fn table_hit(
+    block: &Block,
+    bl: &slint_markdown_core::layout::BlockLayout,
+    grid: &slint_markdown_core::table::TableGrid,
+    col_w: &[f32],
+    col_x: &[f32],
+    pad: f32,
+    font: &FontSpec,
+    x: f32,
+    y: f32,
+    bstart: usize,
+) -> Option<usize> {
+    // find the grid row by y (skipping the concealed delimiter line)
+    let mut ri = 0usize;
+    let mut found = None;
+    for l in &block.lines {
+        if l.start == grid.delimiter.start {
+            continue;
+        }
+        let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
+        if y >= ly && y <= ly + lh {
+            found = Some(ri);
+            break;
+        }
+        ri += 1;
+    }
+    let ri = found?;
+    // find the column by x
+    let ncols = col_x.len();
+    let mut ci = ncols.saturating_sub(1);
+    for c in 0..ncols {
+        if x < col_x[c] + col_w[c] {
+            ci = c;
+            break;
+        }
+    }
+    let cell = grid.rows.get(ri)?.get(ci)?;
+    let char_w = font.size * 0.55;
+    let align_off = table_align_off(grid, ci, cell.text.trim(), col_w[ci] - pad, char_w);
+    let cell_disp_x = col_x[ci] + pad / 2.0 + align_off;
+    let (bx, _, _, _) = bl.caret_rect(cell.content.start, bstart);
+    let target = bx + (x - cell_disp_x);
+    Some(bl.hit(target.max(0.0), y, bstart))
+}
+
 fn paint_block(
     src: &str,
     block: &Block,
@@ -703,6 +980,7 @@ fn paint_block(
     }
 
     let mut decos: Vec<MdDeco> = Vec::new();
+    let mut btns: Vec<MdBtn> = Vec::new();
 
     // block-level decorations
     match &block.kind {
@@ -844,154 +1122,62 @@ fn paint_block(
             }
         }
         BlockKind::Table { delimiter, .. } => {
-            // caret in the table block -> raw-edit mode (pipes on the caret's
-            // line stay visible); otherwise the aligned grid rendering
-            if !active {
-                // Grid mode (caret outside the table): pipes are concealed and
-                // each cell is painted at its computed column position, so the
-                // grid lines align with the cells by construction.
-                if let Some(grid) = slint_markdown_core::table::parse_table(src, block) {
-                    let char_w = font.size * 0.55;
-                    let pad = char_w * 2.0;
-                    let ncols = grid.ncols();
-                    let mut col_w = vec![0f32; ncols];
-                    for row in &grid.rows {
-                        for (ci, cell) in row.iter().enumerate() {
-                            col_w[ci] = col_w[ci].max(cell.text.trim().chars().count() as f32 * char_w + pad);
-                        }
-                    }
-                    let mut col_x = vec![0f32; ncols];
-                    let mut acc = 0.0f32;
-                    for ci in 0..ncols {
-                        col_x[ci] = acc;
-                        acc += col_w[ci];
-                    }
-                    let total_w = acc;
+            // The table is ALWAYS rendered as an aligned grid: pipes and the
+            // delimiter row are always concealed, even with the caret inside
+            // a cell (single-surface WYSIWYG — no raw pipes ever). When the
+            // block is active, row/column controls are overlaid on the grid.
+            if let Some(grid) = slint_markdown_core::table::parse_table(src, block) {
+                let (col_w, col_x, total_w) = grid_columns(&grid, font);
+                let char_w = font.size * 0.55;
+                let pad = char_w * 2.0;
+                let ncols = grid.ncols();
 
-                    runs.clear();
-                    let mut ri = 0usize;
-                    for l in &block.lines {
-                        if l.start == delimiter.start {
-                            continue; // delimiter row is concealed
-                        }
-                        let Some(row) = grid.rows.get(ri) else { break };
-                        let is_header = ri == 0;
-                        ri += 1;
-                        let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
-                        for (ci, cell) in row.iter().enumerate() {
-                            let text = cell.text.trim();
-                            if text.is_empty() {
-                                continue;
-                            }
-                            let tw = text.chars().count() as f32 * char_w;
-                            let cw = col_w[ci] - pad;
-                            let off = match grid.alignments.get(ci) {
-                                Some(ColumnAlign::Right) => (cw - tw).max(0.0),
-                                Some(ColumnAlign::Center) => ((cw - tw) / 2.0).max(0.0),
-                                _ => 0.0,
-                            };
-                            runs.push(MdRun {
-                                text: SharedString::from(text),
-                                x: len(block_x + col_x[ci] + pad / 2.0 + off),
-                                y: len(block_y + ly),
-                                width: len(tw + 8.0),
-                                height: len(lh),
-                                font_size: len(font.size),
-                                font_weight: if is_header { 700 } else { 400 }, // row 0 is the header
-                                font_italic: false,
-                                color: col(26, 26, 26),
-                                mono: false,
-                                strike: false,
-                                underline: false,
-                                src_start: cell.content.start as i32,
-                                src_end: cell.content.end as i32,
-                            });
-                        }
+                runs.clear();
+                let mut ri = 0usize;
+                for l in &block.lines {
+                    if l.start == delimiter.start {
+                        continue; // delimiter row is concealed
                     }
-                    // vertical grid lines at column boundaries
-                    for ci in 0..=ncols {
-                        let gx = if ci < ncols { col_x[ci] } else { total_w };
-                        decos.push(MdDeco {
-                            kind: SharedString::from("line"),
-                            x: len(block_x + gx),
-                            y: len(block_y),
-                            width: len(1.0),
-                            height: len(bl.height),
-                            text: SharedString::new(),
-                            color: col(216, 216, 216),
-                            bg: Brush::default(),
-                            font_size: len(font.size),
-                            font_weight: 400,
-                            mono: false,
-                        });
-                    }
-                    // horizontal lines at the top of every line (top border +
-                    // one separator per line boundary)
-                    for l in &block.lines {
-                        let (_, ly, _, _) = bl.caret_rect(l.start, bstart);
-                        decos.push(MdDeco {
-                            kind: SharedString::from("line"),
-                            x: len(block_x),
+                    let Some(row) = grid.rows.get(ri) else { break };
+                    let is_header = ri == 0;
+                    ri += 1;
+                    let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
+                    for (ci, cell) in row.iter().enumerate() {
+                        let text = cell.text.trim();
+                        if text.is_empty() {
+                            continue;
+                        }
+                        let tw = text.chars().count() as f32 * char_w;
+                        let cw = col_w[ci] - pad;
+                        let off = match grid.alignments.get(ci) {
+                            Some(ColumnAlign::Right) => (cw - tw).max(0.0),
+                            Some(ColumnAlign::Center) => ((cw - tw) / 2.0).max(0.0),
+                            _ => 0.0,
+                        };
+                        runs.push(MdRun {
+                            text: SharedString::from(text),
+                            x: len(block_x + col_x[ci] + pad / 2.0 + off),
                             y: len(block_y + ly),
-                            width: len(total_w),
-                            height: len(1.0),
-                            text: SharedString::new(),
-                            color: col(190, 190, 190),
-                            bg: Brush::default(),
+                            width: len(tw + 8.0),
+                            height: len(lh),
                             font_size: len(font.size),
-                            font_weight: 400,
+                            font_weight: if is_header { 700 } else { 400 }, // row 0 is the header
+                            font_italic: false,
+                            color: col(26, 26, 26),
                             mono: false,
+                            strike: false,
+                            underline: false,
+                            src_start: cell.content.start as i32,
+                            src_end: cell.content.end as i32,
                         });
                     }
                 }
-            } else {
-                // caret inside the table: the caret's row keeps its raw pipes;
-                // draw the grid at the VISIBLE pipe x positions, plus a
-                // horizontal line at the top of every line (incl. top border)
-                let lines = &block.lines;
-                for l in lines.iter() {
-                    let (_, ly, _, _) = bl.caret_rect(l.start, bstart);
+                // vertical grid lines at column boundaries
+                for ci in 0..=ncols {
+                    let gx = if ci < ncols { col_x[ci] } else { total_w };
                     decos.push(MdDeco {
                         kind: SharedString::from("line"),
-                        x: len(block_x),
-                        y: len(block_y + ly),
-                        width: len(layout_w),
-                        height: len(1.0),
-                        text: SharedString::new(),
-                        color: col(216, 216, 216),
-                        bg: Brush::default(),
-                        font_size: len(font.size),
-                        font_weight: 400,
-                        mono: false,
-                    });
-                }
-                let mut col_xs: Vec<f32> = Vec::new();
-                for l in lines {
-                    let bytes = src.as_bytes();
-                    let mut i = l.start;
-                    while i < l.end {
-                        if bytes[i] == b'|' {
-                            let mut bs = 0;
-                            let mut j = i;
-                            while j > l.start && bytes[j - 1] == b'\\' {
-                                bs += 1;
-                                j -= 1;
-                            }
-                            let concealed = bl.conceal.iter().any(|c| c.start == i);
-                            if bs % 2 == 0 && !concealed {
-                                let (x, _, _, _) = bl.caret_rect(i, bstart);
-                                if !col_xs.iter().any(|&cx| (cx - x).abs() < 2.0) {
-                                    col_xs.push(x);
-                                }
-                            }
-                        }
-                        i += 1;
-                    }
-                }
-                for x in col_xs {
-                    decos.push(MdDeco {
-                        kind: SharedString::from("line"),
-                        x: len(block_x + x - 0.5),
+                        x: len(block_x + gx),
                         y: len(block_y),
                         width: len(1.0),
                         height: len(bl.height),
@@ -1001,6 +1187,75 @@ fn paint_block(
                         font_size: len(font.size),
                         font_weight: 400,
                         mono: false,
+                    });
+                }
+                // horizontal lines at the top of every line (top border + separators)
+                for l in &block.lines {
+                    let (_, ly, _, _) = bl.caret_rect(l.start, bstart);
+                    decos.push(MdDeco {
+                        kind: SharedString::from("line"),
+                        x: len(block_x),
+                        y: len(block_y + ly),
+                        width: len(total_w),
+                        height: len(1.0),
+                        text: SharedString::new(),
+                        color: col(190, 190, 190),
+                        bg: Brush::default(),
+                        font_size: len(font.size),
+                        font_weight: 400,
+                        mono: false,
+                    });
+                }
+                // overlaid row/column controls, only while the caret is in this table
+                if active {
+                    let bsz = 16.0f32;
+                    let row_btn_x = block_x + total_w + 4.0;
+                    for ri in 0..grid.rows.len() {
+                        let Some(l) = table_row_line(block, ri) else { continue };
+                        let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
+                        btns.push(MdBtn {
+                            x: len(row_btn_x),
+                            y: len(block_y + ly + (lh - bsz) / 2.0),
+                            width: len(bsz),
+                            height: len(bsz),
+                            label: SharedString::from("×"),
+                            payload: SharedString::from(format!("row-del:{ri}")),
+                        });
+                    }
+                    // column delete buttons along the top edge (or the bottom
+                    // edge when there is no room above the block)
+                    let col_btn_y = if block_y - bsz - 3.0 >= 2.0 {
+                        block_y - bsz - 3.0
+                    } else {
+                        block_y + bl.height + 3.0
+                    };
+                    for ci in 0..ncols {
+                        btns.push(MdBtn {
+                            x: len(block_x + col_x[ci] + col_w[ci] / 2.0 - bsz / 2.0),
+                            y: len(col_btn_y),
+                            width: len(bsz),
+                            height: len(bsz),
+                            label: SharedString::from("×"),
+                            payload: SharedString::from(format!("col-del:{ci}")),
+                        });
+                    }
+                    // add row / add column at the bottom-right corner
+                    let add_y = block_y + bl.height + 3.0;
+                    btns.push(MdBtn {
+                        x: len(row_btn_x),
+                        y: len(add_y),
+                        width: len(bsz),
+                        height: len(bsz),
+                        label: SharedString::from("+R"),
+                        payload: SharedString::from("row-add"),
+                    });
+                    btns.push(MdBtn {
+                        x: len(row_btn_x + bsz + 3.0),
+                        y: len(add_y),
+                        width: len(bsz),
+                        height: len(bsz),
+                        label: SharedString::from("+C"),
+                        payload: SharedString::from("col-add"),
                     });
                 }
             }
@@ -1061,6 +1316,7 @@ fn paint_block(
         active,
         runs,
         decos,
+        btns,
         source_start: block.range.start,
         source_end: block.range.end,
     }

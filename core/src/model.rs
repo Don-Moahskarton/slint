@@ -516,91 +516,59 @@ impl ParsedDoc {
 /// rendering and reappear when the caret enters the construct. Block prefix
 /// tokens (quotes, list markers, heading hashes, fences) are revealed on the
 /// caret's own line only.
-pub fn conceal_ranges(block: &Block, src: &str, caret: Option<usize>) -> Vec<ByteRange> {
+/// Ranges of source bytes that are hidden from the display. The view is
+/// FULLY rendered at all times — even on the caret's own line — so no marker
+/// is ever revealed: block prefixes (heading `#`, list `- `/`1. `/`[ ]`,
+/// quote `>`, fences), the rule marker, the table delimiter and pipes, the
+/// setext underline, and all inline markers (`**`, `` ` ``, `[](url)` …) are
+/// always concealed. The only exception is Indent (leading spaces), which
+/// renders as the visible nesting indentation of list/quote lines.
+/// `caret` is kept for API compatibility but no longer affects conceal.
+pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<ByteRange> {
     let mut out: Vec<ByteRange> = Vec::new();
-    let in_block = caret.map(|c| block.contains_caret(c)).unwrap_or(false);
-    let caret_line = caret.map(|c| block.line_index_at(c));
 
     // Block-level prefix tokens, per line.
-    for (i, line) in block.lines.iter().enumerate() {
+    for line in &block.lines {
         let line_end = if line.end > line.start && src.as_bytes().get(line.end - 1) == Some(&b'\n') {
             line.end - 1
         } else {
             line.end
         };
         let prefix = scan_line_prefix(src, line.start, line_end);
-        let reveal = in_block && caret_line == Some(i);
-        if !reveal {
-            for t in &prefix.tokens {
-                // Indent (leading spaces) is never concealed: it renders as
-                // the visible indentation of nested list items / quoted lines
-                if !matches!(t, PrefixToken::Indent(_)) {
-                    out.push(t.range());
-                }
+        for t in &prefix.tokens {
+            if !matches!(t, PrefixToken::Indent(_)) {
+                out.push(t.range());
             }
         }
     }
 
-    // Special block kinds: fences and the rule marker are concealed unless
-    // the caret is anywhere in the block (then they are revealed, and any
-    // per-line conceal of them is dropped). The table delimiter follows the
-    // per-line rule instead: concealed unless the caret is on that line.
-    let special: Vec<ByteRange> = match &block.kind {
+    // Special block kinds: fences, rule marker, table delimiter.
+    match &block.kind {
         BlockKind::CodeBlock { open_fence, close_fence, .. } => {
-            let mut v = vec![open_fence.clone()];
+            out.push(open_fence.clone());
             if let Some(cf) = close_fence {
-                v.push(cf.clone());
+                out.push(cf.clone());
             }
-            v
         }
-        BlockKind::Rule { marker } => vec![marker.clone()],
-        _ => Vec::new(),
-    };
-    if in_block {
-        out.retain(|r| !special.iter().any(|s| s.start <= r.start && r.end <= s.end));
-    } else {
-        for s in &special {
-            out.push(s.clone());
-        }
-    }
-    if let BlockKind::Table { delimiter, .. } = &block.kind {
-        let dline = block.line_index_at(delimiter.start);
-        if !(in_block && caret_line == Some(dline)) {
-            out.push(delimiter.clone());
-        }
+        BlockKind::Rule { marker } => out.push(marker.clone()),
+        BlockKind::Table { delimiter, .. } => out.push(delimiter.clone()),
+        _ => {}
     }
     // Setext headings: the block range spans the title line plus the
-    // underline line (`===` / `---`). Conceal everything from the end of the
-    // title text to the block end (the underline never renders as raw text);
-    // when the caret is on the underline line, reveal just that line's text.
+    // underline line (`===` / `---`) — conceal from the end of the title
+    // text to the block end so the underline never renders as raw text.
     if matches!(block.kind, BlockKind::Heading { .. }) && block.lines.len() > 1 {
-        let strip_nl = |l: &ByteRange| {
-            let mut e = l.end;
-            while e > l.start && matches!(src.as_bytes().get(e - 1), Some(b'\n') | Some(b'\r')) {
-                e -= 1;
-            }
-            e
-        };
-        let title_end = strip_nl(&block.lines[0]);
-        match caret_line {
-            Some(ci) if ci > 0 && in_block => {
-                // reveal the caret's underline line text; hide the rest
-                out.push(title_end..block.lines[ci].start);
-                let cle = strip_nl(&block.lines[ci]);
-                out.push(cle..block.range.end);
-            }
-            _ => {
-                out.push(title_end..block.range.end);
-            }
+        let first = &block.lines[0];
+        let mut title_end = first.end;
+        while title_end > first.start && matches!(src.as_bytes().get(title_end - 1), Some(b'\n') | Some(b'\r')) {
+            title_end -= 1;
         }
+        out.push(title_end..block.range.end);
     }
 
-    // Inline markers: reveal iff the caret is inside the construct.
+    // Inline markers: always concealed.
     for m in &block.markers {
-        let reveal = caret.map(|c| m.construct.start <= c && c <= m.construct.end).unwrap_or(false);
-        if !reveal {
-            out.push(m.range.clone());
-        }
+        out.push(m.range.clone());
     }
 
     out.sort_by_key(|r| r.start);

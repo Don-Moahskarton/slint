@@ -182,30 +182,30 @@ fn conceal_all_when_caret_outside() {
 }
 
 #[test]
-fn conceal_reveals_construct_containing_caret() {
+fn conceal_always_even_on_caret_line() {
+    // the view is fully rendered even on the line being edited: inline
+    // markers are concealed regardless of caret position
     let src = "**b** plain **c**\n";
     let doc = parse(src);
     let p = &doc.blocks[0];
     let bold_start = src.find("**b**").unwrap();
     let c = conceal_ranges(p, src, Some(bold_start + 3)); // inside first strong
-    assert_eq!(c.len(), 2, "only the other construct's markers concealed");
+    assert_eq!(c.len(), 4, "all markers concealed even with caret inside a construct");
     let c2 = conceal_ranges(p, src, None);
     assert_eq!(c2.len(), 4);
 }
 
 #[test]
-fn conceal_block_prefix_only_on_caret_line() {
+fn conceal_block_prefix_on_every_line() {
     let src = "> a\n> b\n";
     let doc = parse(src);
     let p = &doc.blocks[0];
     let line2 = src.find("b").unwrap();
     let c = conceal_ranges(p, src, Some(line2));
-    // only the caret line's ">" revealed
-    assert_eq!(c.len(), 1);
-    assert_eq!(&src[c[0].clone()], "> ");
+    assert_eq!(c.len(), 2, "both quote markers concealed, incl. the caret line's");
+    assert!(c.iter().all(|r| &src[r.clone()] == "> "));
     let c0 = conceal_ranges(p, src, Some(2));
-    assert_eq!(c0.len(), 1);
-    assert_eq!(&src[c0[0].clone()], "> ");
+    assert_eq!(c0.len(), 2);
 }
 
 #[test]
@@ -243,21 +243,19 @@ fn setext_underline_is_concealed() {
     // caret outside/on title: underline concealed
     let c = conceal_ranges(b, src, Some(0));
     assert!(c.iter().any(|r| src[r.clone()].contains("====")), "underline concealed: {:?}", c.iter().map(|r| &src[r.clone()]).collect::<Vec<_>>());
-    // caret on the underline line: revealed
+    // caret on the underline line: still concealed (fully rendered always)
     let c2 = conceal_ranges(b, src, Some(7));
-    assert!(!c2.iter().any(|r| src[r.clone()].contains("====")), "underline revealed on its line");
+    assert!(c2.iter().any(|r| src[r.clone()].contains("====")), "underline concealed even on its own line");
 }
 
 #[test]
-fn table_delimiter_concealed_unless_caret_on_it() {
+fn table_delimiter_always_concealed() {
     let src = "| a |\n|---|\n| 1 |\n";
     let doc = parse(src);
     let b = &doc.blocks.iter().find(|b| matches!(b.kind, BlockKind::Table { .. })).expect("table block");
     let d = match &b.kind { BlockKind::Table { delimiter, .. } => delimiter.clone(), _ => unreachable!() };
-    // caret in a body row: delimiter concealed
     let c = conceal_ranges(b, src, Some(src.len() - 2));
-    assert!(c.iter().any(|r| r.start <= d.start && d.end <= r.end), "delimiter concealed when caret elsewhere");
-    // caret on the delimiter line: revealed
+    assert!(c.iter().any(|r| r.start <= d.start && d.end <= r.end), "delimiter concealed when caret in a row");
     let c2 = conceal_ranges(b, src, Some(d.start + 1));
-    assert!(!c2.iter().any(|r| r.start <= d.start && d.end <= r.end), "delimiter revealed on its own line");
+    assert!(c2.iter().any(|r| r.start <= d.start && d.end <= r.end), "delimiter concealed even with caret on it");
 }

@@ -7,16 +7,17 @@ use slint_markdown_core::parse::parse;
 use std::time::Instant;
 
 #[test]
-fn display_text_conceals_markers_when_caret_outside() {
+fn display_text_conceals_markers_even_on_caret_line() {
     let src = "hello **world**!\n";
     let parsed = parse(src);
     let mut eng = LayoutEngine::new();
     let font = FontSpec::sans(14.0);
     let dt = eng.with_block(src, &parsed, 0, 400.0, &font, None, |bl| bl.display_text.clone());
     assert_eq!(dt, "hello world!");
+    // fully rendered even while editing inside the construct
     let caret = src.find("world").unwrap() + 2;
     let dt2 = eng.with_block(src, &parsed, 0, 400.0, &font, Some(caret), |bl| bl.display_text.clone());
-    assert_eq!(dt2, "hello **world**!");
+    assert_eq!(dt2, "hello world!");
 }
 
 #[test]

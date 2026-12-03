@@ -51,6 +51,15 @@ pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
+        app.on_editor_deco_clicked(move |index, payload| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.deco_click(index, &payload.to_string(), &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
         app.on_editor_overlay_edited(move |text| {
             if let Ok(mut c) = c.try_borrow_mut() {
                 c.handle_edited(&text.to_string(), &app2);

@@ -36,6 +36,13 @@ export struct MdDeco {
     font-size: length, font-weight: int, mono: bool,
 }
 
+export struct MdBtn {
+    // an overlaid clickable control (e.g. table row/column buttons);
+    // content-absolute coordinates; `payload` is routed back to Rust
+    x: length, y: length, width: length, height: length,
+    label: string, payload: string,
+}
+
 export struct MdBlockView {
     index: int,
     x: length, y: length, width: length, height: length,
@@ -43,6 +50,7 @@ export struct MdBlockView {
     active: bool,
     runs: [MdRun],
     decos: [MdDeco],
+    btns: [MdBtn],
     source-start: int, source-end: int,
 }
 
@@ -115,6 +123,7 @@ export component MarkdownEditor inherits Rectangle {
     // cross block boundaries and still hit-test correctly on the Rust side
     callback block-dragged(index: int, x: length, y: length);
     callback block-double-clicked(index: int, x: length, y: length);
+    callback deco-clicked(index: int, payload: string);
     callback overlay-edited(text: string);
     callback overlay-key-pressed(event: KeyEvent) -> EventResult;
     callback overlay-cursor-changed();
@@ -284,6 +293,14 @@ export component MarkdownEditor inherits Rectangle {
                             }
                         }
                     }
+
+                    // gutter hit area (left of the block): covers the rendered
+                    // bullet / number / checkbox, so clicking the checkbox
+                    // toggles it; coords are converted back to block-local
+                    gutter-ta := TouchArea {
+                        x: -24px; y: 0; width: 24px; height: parent.height;
+                        clicked => { root.block-clicked(b.index, self.mouse-x - 24px, self.mouse-y); }
+                    }
                 }
 
                 // selection highlight: above the active-block band, under
@@ -312,6 +329,20 @@ export component MarkdownEditor inherits Rectangle {
                         text: d.text; color: d.color;
                         font-size: d.font-size; font-weight: d.font-weight;
                         font-family: d.mono ? "monospace" : root.font-family;
+                    }
+                    // overlaid clickable controls (table row/col buttons)
+                    for btn in b.btns: Rectangle {
+                        x: btn.x; y: btn.y; width: btn.width; height: btn.height;
+                        background: ta2.has-hover ? #e8e8e8 : #f4f4f6;
+                        border-width: 1px; border-color: #c8c8c8; border-radius: 3px;
+                        Text {
+                            x: parent.width / 2 - self.width / 2;
+                            y: parent.height / 2 - self.height / 2;
+                            text: btn.label; font-size: 11px; color: #444;
+                        }
+                        ta2 := TouchArea {
+                            clicked => { root.deco-clicked(b.index, btn.payload); }
+                        }
                     }
                 }
 

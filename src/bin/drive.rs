@@ -194,6 +194,23 @@ fn main() {
                 controller.borrow_mut().action(name, &app);
                 headless::pump();
             }
+            "nexpect" => {
+                let needle = parts[1..].join(" ");
+                let src = controller.borrow().ed.source();
+                if src.contains(&needle) {
+                    eprintln!("NEXPECT FAILED: source unexpectedly contains {needle:?}\nsource:\n{src}");
+                    std::process::exit(1);
+                } else {
+                    println!("nexpect ok: {needle:?}");
+                }
+            }
+            "decoclick" => {
+                // decoclick <block> <payload> — click an overlaid control (table buttons)
+                let block: i32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                let payload = parts.get(2).copied().unwrap_or("");
+                controller.borrow_mut().deco_click(block, payload, &app);
+                headless::pump();
+            }
             "source" => {
                 let c = controller.borrow();
                 println!("--- source (sel {:?}) ---\n{}\n--------------", c.ed.sel, c.ed.source());

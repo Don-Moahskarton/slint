@@ -197,6 +197,9 @@ impl Editor {
             ops::toggle_list(d, s, model::ListKind::Task { checked: false }, c)
         });
     }
+    pub fn toggle_task_check(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::toggle_task_check(d, s, c));
+    }
     pub fn toggle_quote(&mut self) {
         self.apply(Some(undo::keys::NONE), |d, s, c| ops::toggle_quote(d, s, c));
     }

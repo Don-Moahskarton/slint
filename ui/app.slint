@@ -33,6 +33,7 @@ export component AppWindow inherits Window {
     callback editor-block-clicked(index: int, x: length, y: length);
     callback editor-block-dragged(index: int, x: length, y: length);
     callback editor-block-double-clicked(index: int, x: length, y: length);
+    callback editor-deco-clicked(index: int, payload: string);
     callback editor-overlay-edited(text: string);
     callback editor-overlay-key-pressed(event: KeyEvent) -> EventResult;
     callback editor-overlay-cursor-changed();
@@ -66,6 +67,7 @@ export component AppWindow inherits Window {
         block-clicked(i, x, y) => { root.editor-block-clicked(i, x, y); }
         block-dragged(i, x, y) => { root.editor-block-dragged(i, x, y); }
         block-double-clicked(i, x, y) => { root.editor-block-double-clicked(i, x, y); }
+        deco-clicked(i, p) => { root.editor-deco-clicked(i, p); }
         overlay-edited(t) => { root.editor-overlay-edited(t); }
         overlay-key-pressed(ev) => { return root.editor-overlay-key-pressed(ev); }
         overlay-cursor-changed() => { root.editor-overlay-cursor-changed(); }
