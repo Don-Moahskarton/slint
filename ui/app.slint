@@ -2,7 +2,7 @@
 // widget and forwards its API to Rust (the controller lives in
 // src/editor_view.rs and drives the document through slint-markdown-core).
 
-import { MarkdownEditor, MdBlockView, MdRun, MdDeco, MdCaret, MdSelRect } from "widgets/markdown_editor.slint";
+import { MarkdownEditor, MdBlockView, MdRun, MdDeco, MdCaret, MdSelRect, MdTheme } from "widgets/markdown_editor.slint";
 
 
 
@@ -29,6 +29,11 @@ export component AppWindow inherits Window {
     in-out property <int> cursor-position <=> editor.cursor-position;
     in-out property <int> anchor-position <=> editor.anchor-position;
     in-out property <length> editor-font-size <=> editor.font-size;
+    in-out property <string> editor-font-family <=> editor.font-family;
+    in-out property <string> editor-mono-font-family <=> editor.mono-font-family;
+    in-out property <bool> dark <=> editor.dark;
+    in-out property <MdTheme> editor-theme <=> editor.theme;
+    callback editor-theme-changed();
 
     callback editor-content-pressed(x: length, y: length);
     callback editor-content-dragged(x: length, y: length);
@@ -74,6 +79,7 @@ export component AppWindow inherits Window {
         overlay-cursor-changed() => { root.editor-overlay-cursor-changed(); }
         action(n) => { root.editor-action(n); }
         content-width-changed(w) => { root.editor-content-width-changed(w); }
+        theme-changed() => { root.editor-theme-changed(); }
         scrolled(dy) => { root.editor-scrolled(dy); }
         save-requested() => { root.editor-save-requested(); }
     }

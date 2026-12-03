@@ -40,11 +40,72 @@ struct BlockPaint {
     source_end: usize,
 }
 
+/// Paint palette mirrored from the widget's `MdTheme` (re-read on every
+/// reproject, so theme switches repaint immediately).
+#[derive(Clone)]
+struct Palette {
+    text: Brush,
+    heading: Brush,
+    link: Brush,
+    image: Brush,
+    code: Brush,
+    code_bg: Brush,
+    fence_bg: Brush,
+    fence_lang: Brush,
+    quote_bar: Brush,
+    grid: Brush,
+    rule: Brush,
+    bullet: Brush,
+    checkbox: Brush,
+    checkbox_check: Brush,
+}
+
+impl Palette {
+    fn light() -> Self {
+        Palette {
+            text: col(26, 26, 26),
+            heading: col(17, 17, 17),
+            link: col(20, 80, 200),
+            image: col(130, 80, 223),
+            code: col(176, 42, 90),
+            code_bg: col(240, 240, 243),
+            fence_bg: col(246, 246, 248),
+            fence_lang: col(130, 130, 140),
+            quote_bar: col(200, 200, 200),
+            grid: col(216, 216, 216),
+            rule: col(180, 180, 180),
+            bullet: col(60, 60, 60),
+            checkbox: col(60, 60, 60),
+            checkbox_check: col(255, 255, 255),
+        }
+    }
+    fn from_ui(ui: &AppWindow) -> Self {
+        let t = ui.get_editor_theme();
+        Palette {
+            text: t.text,
+            heading: t.heading,
+            link: t.link,
+            image: t.image,
+            code: t.code_text,
+            code_bg: t.code_bg,
+            fence_bg: t.fence_bg,
+            fence_lang: t.fence_lang,
+            quote_bar: t.quote_bar,
+            grid: t.grid,
+            rule: t.rule,
+            bullet: t.bullet,
+            checkbox: t.checkbox,
+            checkbox_check: t.checkbox_check,
+        }
+    }
+}
+
 pub struct Controller {
     pub ed: Editor,
     pub eng: LayoutEngine,
     pub font: FontSpec,
     pub content_width: f32,
+    pal: Palette,
     /// guard against feedback loops when syncing the overlay TextInput
     syncing: bool,
     /// last known overlay text (to diff on `edited`)
@@ -95,6 +156,7 @@ impl Controller {
             last_overlay_text: String::new(),
             pending_save: std::cell::Cell::new(false),
             last_press: None,
+            pal: Palette::light(),
         }
     }
 
@@ -110,6 +172,8 @@ impl Controller {
     // ------------------------------------------------------------------
 
     pub fn reproject(&mut self, ui: &AppWindow) {
+        let pal = Palette::from_ui(ui);
+        self.pal = pal.clone();
         let src = self.ed.source();
         let parsed = self.ed.ctx.parsed.clone();
         let caret = self.ed.sel.head;
@@ -128,7 +192,7 @@ impl Controller {
             let mut h = 0.0f32;
             let paint = self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
                 h = bl.height;
-                paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font)
+                paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal)
             });
             let mut paint = paint;
             paint.h = h;
@@ -1027,19 +1091,20 @@ fn paint_block(
     layout_w: f32,
     active: bool,
     font: &FontSpec,
+    pal: &Palette,
 ) -> BlockPaint {
     let bstart = block.range.start;
     let mut runs: Vec<MdRun> = Vec::new();
     for r in paint_runs_styled(bl, block) {
         let st = &r.style;
         let color = if st.link.is_some() {
-            col(20, 90, 200)
+            pal.link.clone()
         } else if st.image.is_some() {
-            col(130, 60, 170)
+            pal.image.clone()
         } else if st.code || st.math {
-            col(180, 40, 90)
+            pal.code.clone()
         } else {
-            col(26, 26, 26)
+            if matches!(block.kind, BlockKind::Heading { .. }) { pal.heading.clone() } else { pal.text.clone() }
         };
         runs.push(MdRun {
             text: SharedString::from(r.text.as_str()),
@@ -1076,7 +1141,7 @@ fn paint_block(
                     height: len(bl.height + 6.0),
                     text: SharedString::new(),
                     color: col(0, 0, 0),
-                    bg: col(246, 246, 248),
+                    bg: pal.fence_bg.clone(),
                     font_size: len(font.size),
                     font_weight: 400,
                     mono: false,
@@ -1093,7 +1158,7 @@ fn paint_block(
                     width: len(lang.len() as f32 * 7.0 + 8.0),
                     height: len(font.line_height),
                     text: SharedString::from(lang.as_str()),
-                    color: col(130, 130, 140),
+                    color: pal.fence_lang.clone(),
                     bg: Brush::default(),
                     font_size: len(font.size * 0.8),
                     font_weight: 400,
@@ -1113,7 +1178,7 @@ fn paint_block(
                     width: len(layout_w),
                     height: len(1.0),
                     text: SharedString::new(),
-                    color: col(180, 180, 180),
+                    color: pal.rule.clone(),
                     bg: Brush::default(),
                     font_size: len(font.size),
                     font_weight: 400,
@@ -1157,9 +1222,9 @@ fn paint_block(
                         let box_w = font.size * 0.9;
                         // checked: filled box + check mark; unchecked: hollow box
                         let (kind, bg) = if task_checked {
-                            ("bar", col(60, 60, 60))
+                            ("bar", pal.checkbox.clone())
                         } else {
-                            ("box", col(255, 255, 255))
+                            ("box", pal.checkbox.clone())
                         };
                         decos.push(MdDeco {
                             kind: SharedString::from(kind),
@@ -1168,7 +1233,7 @@ fn paint_block(
                             width: len(box_w),
                             height: len(box_w),
                             text: SharedString::new(),
-                            color: col(60, 60, 60),
+                            color: pal.checkbox.clone(),
                             bg, // "bar" decos paint with bg; "box" paints white with a border
                             font_size: len(font.size),
                             font_weight: 400,
@@ -1180,9 +1245,9 @@ fn paint_block(
                 let w = label.chars().count() as f32 * font.size * 0.62;
                 // the check mark sits on the filled box: paint it white
                 let label_color = if matches!(kind, ListKind::Task { .. }) && task_checked {
-                    col(255, 255, 255)
+                    pal.checkbox_check.clone()
                 } else {
-                    col(60, 60, 60)
+                    pal.bullet.clone()
                 };
                 if !label.is_empty() {
                     decos.push(MdDeco {
@@ -1243,7 +1308,7 @@ fn paint_block(
                             font_size: len(font.size),
                             font_weight: if is_header { 700 } else { 400 }, // row 0 is the header
                             font_italic: false,
-                            color: col(26, 26, 26),
+                            color: if matches!(block.kind, BlockKind::Heading { .. }) { pal.heading.clone() } else { pal.text.clone() },
                             mono: false,
                             strike: false,
                             underline: false,
@@ -1262,7 +1327,7 @@ fn paint_block(
                         width: len(1.0),
                         height: len(bl.height),
                         text: SharedString::new(),
-                        color: col(216, 216, 216),
+                        color: pal.grid.clone(),
                         bg: Brush::default(),
                         font_size: len(font.size),
                         font_weight: 400,
@@ -1279,7 +1344,7 @@ fn paint_block(
                         width: len(total_w),
                         height: len(1.0),
                         text: SharedString::new(),
-                        color: col(190, 190, 190),
+                        color: pal.grid.clone(),
                         bg: Brush::default(),
                         font_size: len(font.size),
                         font_weight: 400,
@@ -1352,8 +1417,8 @@ fn paint_block(
             width: len(3.0),
             height: len(bl.height),
             text: SharedString::new(),
-            color: col(200, 200, 200),
-            bg: col(200, 200, 200),
+            color: pal.quote_bar.clone(),
+            bg: pal.quote_bar.clone(),
             font_size: len(font.size),
             font_weight: 400,
             mono: false,
@@ -1379,7 +1444,7 @@ fn paint_block(
                 height: len(h),
                 text: SharedString::new(),
                 color: col(0, 0, 0),
-                bg: col(240, 240, 243),
+                bg: pal.code_bg.clone(),
                 font_size: len(font.size),
                 font_weight: 400,
                 mono: false,

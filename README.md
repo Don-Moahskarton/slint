@@ -13,7 +13,12 @@ codebase and needs nothing installed system-wide.
 
 A desktop bench app (`ui/app.slint`) embedding the `MarkdownEditor` widget
 (`ui/widgets/markdown_editor.slint`) — a self-contained component that could
-be dropped into Slint's widget library as a strict addition:
+be dropped into Slint's widget library as a strict addition. Styling is fully
+configurable via the widget's `MdTheme` struct (a color for every markdown
+element and the whole surface) plus `font-size` / `font-family` /
+`mono-font-family`; light and dark presets ship in `MdThemes` and the
+toolbar's `dark`/`light` button (or the `dark` property) switches between
+them:
 
 - **Source-first core** (`core/`, crate `slint-markdown-core`, zero Slint
   types): the Markdown string is the only document; every edit is a pure

@@ -301,6 +301,13 @@ fn main() {
                 let c = controller.borrow();
                 println!("dblclick2: sel anchor={} head={} text={:?}", c.ed.sel.anchor, c.ed.sel.head, &c.ed.source()[c.ed.sel.start()..c.ed.sel.end()]);
             }
+            "dark" => {
+                // dark [on|off]: switch the editor theme preset
+                let on = parts.get(1).map(|s| *s == "on" || *s == "1" || *s == "true").unwrap_or(true);
+                app.set_dark(on);
+                headless::pump();
+                headless::pump();
+            }
             "togglecheck" => {
                 // togglecheck: flip the task checkbox on the caret's line
                 controller.borrow_mut().ed.toggle_task_check();

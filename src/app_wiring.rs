@@ -110,6 +110,15 @@ pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
+        app.on_editor_theme_changed(move || {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.reproject(&app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
         app.on_editor_scrolled(move |dy| {
             if let Ok(mut c) = c.try_borrow_mut() {
                 c.scroll(dy as f32, &app2);

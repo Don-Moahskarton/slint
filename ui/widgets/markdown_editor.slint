@@ -62,7 +62,51 @@ export struct MdSelRect {
     x: length, y: length, width: length, height: length,
 }
 
+
+/// Full styling configuration for the editor: fonts plus a color for every
+/// markdown-styled element and the whole render surface / chrome. Two presets
+/// (light/dark) are provided in `MdThemes`; set `dark` to switch, or assign
+/// `theme` directly for a custom look.
+export struct MdTheme {
+    // render surface
+    page-bg: brush, text: brush, heading: brush, muted: brush,
+    // inline styles
+    link: brush, image: brush, code-text: brush, code-bg: brush,
+    // block decorations
+    quote-bar: brush, fence-bg: brush, fence-lang: brush,
+    grid: brush, rule: brush, bullet: brush,
+    checkbox: brush, checkbox-check: brush,
+    // chrome
+    selection: brush, caret: brush, active-band: brush,
+    toolbar-bg: brush, toolbar-border: brush, toolbar-hover: brush,
+    toolbar-active: brush, toolbar-text: brush,
+}
+
+global MdThemes {
+    in property <MdTheme> light: {
+        page-bg: white, text: #1a1a1a, heading: #111111, muted: #888888,
+        link: #1450c8, image: #8250df, code-text: #b02a5a, code-bg: #f0f0f3,
+        quote-bar: #c8c8c8, fence-bg: #f6f6f8, fence-lang: #82828c,
+        grid: #d8d8d8, rule: #b4b4b4, bullet: #3c3c3c,
+        checkbox: #3c3c3c, checkbox-check: white,
+        selection: #3b82f655, caret: #222222, active-band: #f4f7ff,
+        toolbar-bg: #fafafa, toolbar-border: #e0e0e0, toolbar-hover: #e8e8e8,
+        toolbar-active: #cfe0ff, toolbar-text: #222222,
+    };
+    in property <MdTheme> dark: {
+        page-bg: #1e1e22, text: #d8d8de, heading: #f0f0f5, muted: #8a8a94,
+        link: #7aa2ff, image: #c39bff, code-text: #ff7a9c, code-bg: #2a2a31,
+        quote-bar: #55555f, fence-bg: #26262c, fence-lang: #9a9aa5,
+        grid: #44444e, rule: #55555f, bullet: #c8c8d0,
+        checkbox: #c8c8d0, checkbox-check: #1e1e22,
+        selection: #3b82f644, caret: #e8e8ee, active-band: #2c3550,
+        toolbar-bg: #26262c, toolbar-border: #3a3a44, toolbar-hover: #34343e,
+        toolbar-active: #3d4a6b, toolbar-text: #d8d8de,
+    };
+}
+
 component ToolbarButton inherits Rectangle {
+    in property <MdTheme> th: MdThemes.light;
     in property <string> label;
     in property <string> tip;
     in property <bool> active;
@@ -70,25 +114,30 @@ component ToolbarButton inherits Rectangle {
     height: 26px;
     width: lbl.width + 14px;
     border-radius: 4px;
-    background: ta.pressed ? #d0d0d0 : (ta.has-hover ? #e8e8e8 : (root.active ? #cfe0ff : transparent));
+    background: ta.pressed ? root.th.toolbar-hover : (ta.has-hover ? root.th.toolbar-hover : (root.active ? root.th.toolbar-active : transparent));
     lbl := Text {
         x: 7px; y: parent.height / 2 - self.height / 2;
         text: root.label;
         font-size: 12px;
-        color: #222;
+        color: root.th.toolbar-text;
     }
     ta := TouchArea {
         clicked => { root.clicked(); }
     }
 }
-
 export component MarkdownEditor inherits Rectangle {
     in-out property <string> source: "";
     in-out property <int> cursor-position: 0;   // byte offset of caret (head)
     in-out property <int> anchor-position: 0;   // byte offset of selection anchor
     in property <length> font-size: 14px;
     in property <string> font-family: "";
+    in property <string> mono-font-family: "monospace";
     in property <bool> read-only: false;
+    // styling: pick a preset via `dark`, or assign a custom `theme`
+    in-out property <bool> dark: false;
+    in-out property <MdTheme> theme: root.dark ? MdThemes.dark : MdThemes.light;
+    changed theme => { root.theme-changed(); }
+    callback theme-changed();
 
     // projection (set from Rust)
     in-out property <[MdBlockView]> blocks: [];
@@ -110,15 +159,7 @@ export component MarkdownEditor inherits Rectangle {
     // the overlay TextInput's byte-offset selection, mirrored for Rust
     in-out property <int> overlay-cursor: 0;
     in-out property <int> overlay-anchor: 0;
-    in property <color> text-color: #1a1a1a;
-    in property <color> muted-color: #777;
-    in property <color> accent-color: #3b6fd4;
-    in property <color> selection-color: #3b82f655;
-    in property <color> caret-color: #222;
-    in property <color> code-bg: #f0f0f3;
-    in property <color> quote-bar: #c8c8c8;
-    in property <color> fence-bg: #f6f6f8;
-    in property <color> grid-color: #d8d8d8;
+
 
     // input routing (wired from Rust)
     // content-absolute pointer input (one layer over all blocks)
@@ -180,36 +221,38 @@ export component MarkdownEditor inherits Rectangle {
     toolbar := Rectangle {
         x: 0; y: 0; width: parent.width;
         height: 34px;
-            background: #fafafa;
-            border-color: #e0e0e0;
+            background: root.theme.toolbar-bg;
+            border-color: root.theme.toolbar-border;
             border-width: 0px;
-            bottom-border := Rectangle { y: parent.height - 1px; height: 1px; background: #e0e0e0; }
+            bottom-border := Rectangle { y: parent.height - 1px; height: 1px; background: root.theme.toolbar-border; }
 
             HorizontalLayout {
                 x: 6px; y: 4px; height: 26px; spacing: 2px;
-                ToolbarButton { label: "B"; tip: "Bold (Ctrl+B)"; clicked => { root.action("bold"); } }
-                ToolbarButton { label: "I"; tip: "Italic (Ctrl+I)"; clicked => { root.action("italic"); } }
-                ToolbarButton { label: "S"; tip: "Strikethrough (Ctrl+Shift+X)"; clicked => { root.action("strike"); } }
-                ToolbarButton { label: "</>"; tip: "Inline code (Ctrl+`)"; clicked => { root.action("code"); } }
-                ToolbarButton { label: "link"; tip: "Link (Ctrl+K)"; clicked => { root.action("link"); } }
-                ToolbarButton { label: "img"; tip: "Image (Ctrl+Shift+I)"; clicked => { root.action("image"); } }
-                Rectangle { width: 1px; height: 18px; background: #ddd; }
-                ToolbarButton { label: "H1"; clicked => { root.action("h1"); } }
-                ToolbarButton { label: "H2"; clicked => { root.action("h2"); } }
-                ToolbarButton { label: "H3"; clicked => { root.action("h3"); } }
-                ToolbarButton { label: "P"; tip: "Paragraph (Ctrl+0)"; clicked => { root.action("para"); } }
-                ToolbarButton { label: "H+"; tip: "Cycle heading level (para -> H1 -> ... -> H6)"; clicked => { root.action("cycleh"); } }
-                Rectangle { width: 1px; height: 18px; background: #ddd; }
-                ToolbarButton { label: "•"; tip: "Bullet list (Ctrl+Shift+8)"; clicked => { root.action("bullet"); } }
-                ToolbarButton { label: "1."; tip: "Ordered list (Ctrl+Shift+7)"; clicked => { root.action("ordered"); } }
-                ToolbarButton { label: "[ ]"; tip: "Task list (Ctrl+Shift+9)"; clicked => { root.action("task"); } }
-                ToolbarButton { label: "\""; tip: "Quote (Ctrl+Shift+Q)"; clicked => { root.action("quote"); } }
-                ToolbarButton { label: "---"; tip: "Horizontal rule"; clicked => { root.action("rule"); } }
-                ToolbarButton { label: "```"; tip: "Code fence"; clicked => { root.action("fence"); } }
-                ToolbarButton { label: "tbl"; tip: "Insert table (3x3)"; clicked => { root.action("table"); } }
-                Rectangle { width: 1px; height: 18px; background: #ddd; }
-                ToolbarButton { label: "undo"; tip: "Undo (Ctrl+Z)"; clicked => { root.action("undo"); } }
-                ToolbarButton { label: "redo"; tip: "Redo (Ctrl+Y / Ctrl+Shift+Z)"; clicked => { root.action("redo"); } }
+                ToolbarButton { th: root.theme; label: "B"; tip: "Bold (Ctrl+B)"; clicked => { root.action("bold"); } }
+                ToolbarButton { th: root.theme; label: "I"; tip: "Italic (Ctrl+I)"; clicked => { root.action("italic"); } }
+                ToolbarButton { th: root.theme; label: "S"; tip: "Strikethrough (Ctrl+Shift+X)"; clicked => { root.action("strike"); } }
+                ToolbarButton { th: root.theme; label: "</>"; tip: "Inline code (Ctrl+`)"; clicked => { root.action("code"); } }
+                ToolbarButton { th: root.theme; label: "link"; tip: "Link (Ctrl+K)"; clicked => { root.action("link"); } }
+                ToolbarButton { th: root.theme; label: "img"; tip: "Image (Ctrl+Shift+I)"; clicked => { root.action("image"); } }
+                Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
+                ToolbarButton { th: root.theme; label: "H1"; clicked => { root.action("h1"); } }
+                ToolbarButton { th: root.theme; label: "H2"; clicked => { root.action("h2"); } }
+                ToolbarButton { th: root.theme; label: "H3"; clicked => { root.action("h3"); } }
+                ToolbarButton { th: root.theme; label: "P"; tip: "Paragraph (Ctrl+0)"; clicked => { root.action("para"); } }
+                ToolbarButton { th: root.theme; label: "H+"; tip: "Cycle heading level (para -> H1 -> ... -> H6)"; clicked => { root.action("cycleh"); } }
+                Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
+                ToolbarButton { th: root.theme; label: "•"; tip: "Bullet list (Ctrl+Shift+8)"; clicked => { root.action("bullet"); } }
+                ToolbarButton { th: root.theme; label: "1."; tip: "Ordered list (Ctrl+Shift+7)"; clicked => { root.action("ordered"); } }
+                ToolbarButton { th: root.theme; label: "[ ]"; tip: "Task list (Ctrl+Shift+9)"; clicked => { root.action("task"); } }
+                ToolbarButton { th: root.theme; label: "\""; tip: "Quote (Ctrl+Shift+Q)"; clicked => { root.action("quote"); } }
+                ToolbarButton { th: root.theme; label: "---"; tip: "Horizontal rule"; clicked => { root.action("rule"); } }
+                ToolbarButton { th: root.theme; label: "```"; tip: "Code fence"; clicked => { root.action("fence"); } }
+                ToolbarButton { th: root.theme; label: "tbl"; tip: "Insert table (3x3)"; clicked => { root.action("table"); } }
+                Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
+                ToolbarButton { th: root.theme; label: "undo"; tip: "Undo (Ctrl+Z)"; clicked => { root.action("undo"); } }
+                ToolbarButton { th: root.theme; label: "redo"; tip: "Redo (Ctrl+Y / Ctrl+Shift+Z)"; clicked => { root.action("redo"); } }
+                Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
+                ToolbarButton { th: root.theme; label: root.dark ? "light" : "dark"; tip: "Toggle light/dark theme"; clicked => { root.dark = !root.dark; } }
             }
 
             status-lbl := Text {
@@ -218,7 +261,7 @@ export component MarkdownEditor inherits Rectangle {
                 visible: parent.width > 700px;
                 text: root.status;
                 font-size: 11px;
-                color: #888;
+                color: root.theme.muted;
             }
         }
 
@@ -229,7 +272,7 @@ export component MarkdownEditor inherits Rectangle {
         x: 0; y: toolbar.height; width: parent.width;
         height: parent.height - toolbar.height;
         clip: true;
-            background: white;
+            background: root.theme.page-bg;
             changed width => { root.content-width-changed(self.width); }
 
             // wheel scrolling: sits under the block hit-areas; they don't
@@ -246,7 +289,7 @@ export component MarkdownEditor inherits Rectangle {
                 y: -root.viewport-y;
                 width: viewport.width;
                 height: max(viewport.height, root.content-height);
-                background: white;
+                background: root.theme.page-bg;
 
                 // transparent input overlay for the active block (OverType):
                 // inherits keys/IME/clipboard from the platform; its own text,
@@ -283,7 +326,7 @@ export component MarkdownEditor inherits Rectangle {
                 // are placed at the top level of the content below.
                 for b in root.blocks: Rectangle {
                     x: b.x; y: b.y; width: b.width; height: b.height;
-                    background: b.active ? #f4f7ff : transparent;
+                    background: b.active ? root.theme.active-band : transparent;
                 }
 
                 // Single input layer over ALL blocks (content-absolute coords):
@@ -313,7 +356,7 @@ export component MarkdownEditor inherits Rectangle {
                 for s in root.selection-rects: Rectangle {
                     visible: true;
                     x: s.x; y: s.y; width: s.width; height: s.height;
-                    background: root.selection-color;
+                    background: root.theme.selection;
                 }
 
                 // decorations (content-absolute): bg bands, bars, lines, labels
@@ -323,7 +366,7 @@ export component MarkdownEditor inherits Rectangle {
                     for d in b.decos: Rectangle {
                         visible: d.kind == "bg" || d.kind == "bar" || d.kind == "line" || d.kind == "box";
                         x: d.x; y: d.y; width: d.width; height: d.height;
-                        background: d.kind == "line" ? d.color : (d.kind == "box" ? white : d.bg);
+                        background: d.kind == "line" ? d.color : (d.kind == "box" ? root.theme.page-bg : d.bg);
                         border-width: d.kind == "box" ? 1.5px : 0px;
                         border-color: d.color;
                         border-radius: d.kind == "bg" ? 3px : 2px;
@@ -333,17 +376,17 @@ export component MarkdownEditor inherits Rectangle {
                         x: d.x; y: d.y; width: d.width; height: d.height;
                         text: d.text; color: d.color;
                         font-size: d.font-size; font-weight: d.font-weight;
-                        font-family: d.mono ? "monospace" : root.font-family;
+                        font-family: d.mono ? root.mono-font-family : root.font-family;
                     }
                     // overlaid clickable controls (table row/col buttons)
                     for btn in b.btns: Rectangle {
                         x: btn.x; y: btn.y; width: btn.width; height: btn.height;
-                        background: ta2.has-hover ? #e8e8e8 : #f4f4f6;
-                        border-width: 1px; border-color: #c8c8c8; border-radius: 3px;
+                        background: ta2.has-hover ? root.theme.toolbar-hover : root.theme.toolbar-bg;
+                        border-width: 1px; border-color: root.theme.toolbar-border; border-radius: 3px;
                         Text {
                             x: parent.width / 2 - self.width / 2;
                             y: parent.height / 2 - self.height / 2;
-                            text: btn.label; font-size: 11px; color: #444;
+                            text: btn.label; font-size: 11px; color: root.theme.toolbar-text;
                         }
                         ta2 := TouchArea {
                             clicked => { root.deco-clicked(b.index, btn.payload); }
@@ -362,7 +405,7 @@ export component MarkdownEditor inherits Rectangle {
                         font-size: r.font-size;
                         font-weight: r.font-weight;
                         font-italic: r.font-italic;
-                        font-family: r.mono ? "monospace" : root.font-family;
+                        font-family: r.mono ? root.mono-font-family : root.font-family;
                         if r.strike: Rectangle {
                             x: 0; y: r.height / 2 - 0.5px;
                             width: parent.width; height: 1px; background: r.color;
@@ -378,7 +421,7 @@ export component MarkdownEditor inherits Rectangle {
                 Rectangle {
                     x: root.caret.x; y: root.caret.y;
                     width: 2px; height: root.caret.height;
-                    background: root.caret-color;
+                    background: root.theme.caret;
                     visible: root.caret.visible && root.caret-blink;
                 }
 

@@ -484,6 +484,22 @@ fn build_block_layout(
     // delimiter etc.) stay hidden. Code blocks and tables are exempt: their
     // line structure is significant and must render line by line.
     let soften = !matches!(block.kind, BlockKind::CodeBlock { .. } | BlockKind::Table { .. });
+    // A newline is a soft break only when the NEXT line is a lazy continuation
+    // (no prefix marker of its own): if the next line starts a new list item,
+    // quote, heading or fence, the line structure is significant and the
+    // newline stays a visual line break.
+    let next_line_has_marker = |nl_end: usize| -> bool {
+        if nl_end >= bend {
+            return false;
+        }
+        let mut e = nl_end;
+        let b = src.as_bytes();
+        while e < bend && b[e] != b'\n' {
+            e += 1;
+        }
+        let prefix = scan_line_prefix(src, nl_end, e);
+        prefix.tokens.iter().any(|t| !matches!(t, PrefixToken::Indent(_)))
+    };
     let is_hard_break = |i: usize| -> bool {
         let mut j = i;
         let mut spaces = 0;
@@ -513,7 +529,7 @@ fn build_block_layout(
                 if ch == "\r" && i + 1 < bend && bytes[i + 1] == b'\n' {
                     nl_len += 1;
                 }
-                if !soften || is_hard_break(i) {
+                if !soften || is_hard_break(i) || next_line_has_marker(i + nl_len) {
                     // keep the line break in the display text
                     for k in 0..nl_len {
                         src_to_disp[i + k - bstart] = display_text.len();
