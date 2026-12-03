@@ -176,6 +176,9 @@ impl Editor {
         let url = url.to_string();
         self.apply(Some(undo::keys::NONE), |d, s, c| ops::toggle_link(d, s, &url, c));
     }
+    pub fn toggle_image(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::toggle_image(d, s, c));
+    }
     pub fn set_heading(&mut self, level: u8) {
         self.apply(Some(undo::keys::NONE), |d, s, c| ops::set_heading(d, s, level, c));
     }

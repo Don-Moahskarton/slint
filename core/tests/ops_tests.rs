@@ -621,3 +621,67 @@ fn line_start_home_end_use_caret_line() {
     });
     assert_eq!(sel2, Selection::caret(5), "end on 'cd' line goes to 5 (before newline), not into next line");
 }
+
+// ---- regressions: nested-list Enter, table pipe guard, list renumber on merge ----
+
+#[test]
+fn enter_in_nested_list_keeps_indent() {
+    // caret at end of the nested item: the new line must get the same indent
+    let src = "- a\n  - b\n";
+    let (s, sel) = run(src, src.len() - 1, |e| e.newline());
+    assert_eq!(s, "- a\n  - b\n  - \n");
+    assert_eq!(sel, Selection::caret(14));
+}
+
+#[test]
+fn enter_in_nested_quote_list_keeps_full_prefix() {
+    let src = "> - a\n";
+    let (s, _sel) = run(src, src.len() - 1, |e| e.newline());
+    assert_eq!(s, "> - a\n> - \n");
+}
+
+#[test]
+fn backspace_cannot_delete_table_pipe() {
+    let src = "| a | b |\n|---|---|\n| c | d |\n";
+    // caret right after the first pipe (offset 1)
+    let (s, sel) = run(src, 1, |e| e.backspace());
+    assert_eq!(s, src, "separator pipe must not be deleted");
+    assert_eq!(sel, Selection::caret(1));
+    // delete-forward right before the first pipe (offset 0)
+    let (s2, sel2) = run(src, 0, |e| e.delete_forward());
+    assert_eq!(s2, src);
+    assert_eq!(sel2, Selection::caret(0));
+    // but a pipe INSIDE cell text (escaped or plain) far from separators is fine:
+    // caret after 'a' deletes 'a' normally
+    let (s3, _) = run(src, 3, |e| e.backspace());
+    assert_eq!(s3, "|  | b |\n|---|---|\n| c | d |\n");
+}
+
+#[test]
+fn backspace_merges_ordered_items_and_renumbers() {
+    // merge "2. b" into "1. a" by backspace at its line start; the following
+    // item must renumber from 2
+    let src = "1. a\n2. b\n3. c\n";
+    let (s, _sel) = run(src, 5, |e| e.backspace());
+    assert_eq!(s, "1. a2. b\n2. c\n", "remaining item renumbers to 2");
+}
+
+#[test]
+fn toggle_image_wrap_and_unwrap() {
+    // wrap selection
+    let (s, sel) = run_sel("see the cat now", 8, 11, |e| e.toggle_image());
+    assert_eq!(s, "see the ![cat](img.png) now");
+    assert_eq!(sel, Selection::range(10, 13), "alt text selected");
+    // unwrap: select exactly the alt text of the image, toggle again
+    let (s2, sel2) = run_sel(&s, 10, 13, |e| e.toggle_image());
+    assert_eq!(s2, "see the cat now");
+    assert_eq!(sel2, Selection::caret(11));
+    // empty selection inserts an empty image, caret in the alt
+    let (s3, sel3) = run("abc", 3, |e| e.toggle_image());
+    assert_eq!(s3, "abc![](img.png)");
+    assert_eq!(sel3, Selection::caret(5));
+    // caret inside an image selects its alt text
+    let (s4, sel4) = run("x ![pic](a.png) y", 5, |e| e.toggle_image());
+    assert_eq!(s4, "x ![pic](a.png) y");
+    assert_eq!(sel4, Selection::range(4, 7));
+}

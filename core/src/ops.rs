@@ -253,12 +253,16 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 Some((_, ListKind::Task { .. }, _)) => "- [ ] ".to_string(),
                 None => String::new(),
             };
-            // copy quote tokens of this line onto the new line
-            let quotes: String = prefix
-                .quotes()
-                .map(|qr| &ctx.src[qr.clone()])
-                .collect();
-            let insert = format!("{}{}", quotes, marker_text);
+            // copy the whole prefix (indent + quotes) onto the new line, with
+            // the list marker regenerated (ordered items get index+1) — this
+            // keeps nested items nested when Enter is pressed inside them
+            let mut insert = String::new();
+            for t in &prefix.tokens {
+                match t {
+                    PrefixToken::ListMarker { .. } => insert.push_str(&marker_text),
+                    _ => insert.push_str(&ctx.src[t.range()].to_string()),
+                }
+            }
             if !insert.is_empty() {
                 doc.insert(new_line_start, &insert);
                 sel.collapse(new_line_start + insert.len());
@@ -289,10 +293,14 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             doc.insert(at, "\n");
             let new_line_start = at + 1;
             if has_quote {
-                let quotes: String = prefix.quotes().map(|qr| &ctx.src[qr.clone()]).collect();
-                if !quotes.is_empty() {
-                    doc.insert(new_line_start, &quotes);
-                    sel.collapse(new_line_start + quotes.len());
+                // copy the whole prefix (indent + quotes) verbatim
+                let mut insert = String::new();
+                for t in &prefix.tokens {
+                    insert.push_str(&ctx.src[t.range()].to_string());
+                }
+                if !insert.is_empty() {
+                    doc.insert(new_line_start, &insert);
+                    sel.collapse(new_line_start + insert.len());
                     ctx.refresh(doc);
                     return;
                 }
@@ -333,7 +341,13 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         if caret > 0 && ctx.src.as_bytes().get(caret - 1) == Some(&b'\n') {
             doc.delete(caret - 1..caret);
             sel.collapse(caret - 1);
+            let is_item = matches!(block.kind, BlockKind::ListItem { .. });
             ctx.refresh(doc);
+            // merging two list items changes the numbering of the rest
+            if is_item {
+                let bi = ctx.block_at(sel.head).0;
+                renumber_list(doc, ctx, bi);
+            }
             return;
         }
         // previous char is not a newline (shouldn't happen at line start) — fall through to grapheme delete
@@ -389,6 +403,19 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         }
     }
 
+    // inside a table, never delete a real (unescaped) separator pipe
+    if matches!(block.kind, BlockKind::Table { .. }) && caret > line.start && ctx.src.as_bytes().get(caret - 1) == Some(&b'|') {
+        let mut bs = 0;
+        let mut j = caret - 1;
+        while j > line.start && ctx.src.as_bytes().get(j - 1) == Some(&b'\\') {
+            bs += 1;
+            j -= 1;
+        }
+        if bs % 2 == 0 {
+            return;
+        }
+    }
+
     let p = doc.text.prev_grapheme_boundary(caret);
     doc.delete(p..caret);
     sel.collapse(p);
@@ -420,10 +447,28 @@ pub fn delete_forward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         if le < len && ctx.src.as_bytes().get(le) == Some(&b'\n') {
             doc.delete(le..le + 1);
             sel.collapse(caret);
+            let is_item = matches!(block.kind, BlockKind::ListItem { .. });
             ctx.refresh(doc);
+            if is_item {
+                let bi = ctx.block_at(sel.head).0;
+                renumber_list(doc, ctx, bi);
+            }
             return;
         }
     }
+    // inside a table, never delete a real (unescaped) separator pipe
+    if matches!(block.kind, BlockKind::Table { .. }) && ctx.src.as_bytes().get(caret) == Some(&b'|') {
+        let mut bs = 0;
+        let mut j = caret;
+        while j > line.start && ctx.src.as_bytes().get(j - 1) == Some(&b'\\') {
+            bs += 1;
+            j -= 1;
+        }
+        if bs % 2 == 0 {
+            return;
+        }
+    }
+
     let n = doc.text.next_grapheme_boundary(caret);
     doc.delete(caret..n);
     sel.collapse(caret);
@@ -570,6 +615,60 @@ pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCt
         let snippet = format!("[]({})", url);
         doc.insert(s, &snippet);
         *sel = Selection::caret(s + 1);
+    }
+    ctx.refresh(doc);
+}
+
+/// Toggle an image: wrap the selection as `![sel](img.png)`; if the selection
+/// is exactly an image's alt text, unwrap it back to plain text; with a caret
+/// inside an image, select its alt text; otherwise insert an empty image.
+pub fn toggle_image(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    let (s, e) = (sel.start(), sel.end());
+    let alt_of = |block: &Block, m: &MarkerRange| -> (usize, usize) {
+        let inner: Vec<&MarkerRange> = block
+            .markers
+            .iter()
+            .filter(|mm| mm.construct == m.construct && mm.kind == MarkerKind::Image)
+            .collect();
+        let text_start = inner.iter().map(|mm| mm.range.end).min().unwrap_or(m.construct.start);
+        let text_end = inner.iter().map(|mm| mm.range.start).max().unwrap_or(m.construct.end);
+        (text_start, text_end)
+    };
+    if s != e {
+        let (_, block) = ctx.block_at(s);
+        if let Some(m) = block
+            .markers
+            .iter()
+            .find(|m| m.kind == MarkerKind::Image && m.construct.start <= s && m.construct.end >= e)
+        {
+            let (ts, te) = alt_of(block, m);
+            if ts == s && te == e {
+                let alt = ctx.src[s..e].to_string();
+                let c = m.construct.clone();
+                doc.delete(c.clone());
+                doc.insert(c.start, &alt);
+                sel.collapse(c.start + alt.len());
+                ctx.refresh(doc);
+                return;
+            }
+        }
+        let text = ctx.src[s..e].to_string();
+        doc.delete(s..e);
+        doc.insert(s, &format!("![{text}](img.png)"));
+        *sel = Selection::range(s + 2, s + 2 + text.len());
+    } else {
+        let (_, block) = ctx.block_at(s);
+        if let Some(m) = block
+            .markers
+            .iter()
+            .find(|m| m.kind == MarkerKind::Image && m.construct.start <= s && s <= m.construct.end)
+        {
+            let (ts, te) = alt_of(block, m);
+            *sel = Selection::range(ts, te);
+        } else {
+            doc.insert(s, "![](img.png)");
+            *sel = Selection::caret(s + 2);
+        }
     }
     ctx.refresh(doc);
 }

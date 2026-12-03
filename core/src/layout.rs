@@ -454,12 +454,13 @@ fn build_block_layout(
 
     let mut conceal = conceal_ranges(block, src, caret);
     // Table pipes are concealed (the view renders a grid with cells at
-    // computed column positions) unless the caret is inside the table, where
-    // the raw pipes stay visible for editing.
-    if matches!(block.kind, BlockKind::Table { .. })
-        && !caret.map(|c| block.contains_caret(c)).unwrap_or(false)
-    {
+    // computed column positions) except on the caret's own line, where the
+    // raw pipes stay visible for editing — same reveal rule as every other
+    // marker in the editor.
+    if matches!(block.kind, BlockKind::Table { .. }) {
         let bytes = src.as_bytes();
+        let line_of = |i: usize| block.lines.iter().find(|l| l.start <= i && i < l.end).map(|l| l.start);
+        let caret_line = caret.and_then(line_of);
         let mut i = bstart;
         while i < bend {
             if bytes[i] == b'|' {
@@ -469,7 +470,7 @@ fn build_block_layout(
                     bs += 1;
                     j -= 1;
                 }
-                if bs % 2 == 0 {
+                if bs % 2 == 0 && line_of(i) != caret_line {
                     conceal.push(i..i + 1);
                 }
             }

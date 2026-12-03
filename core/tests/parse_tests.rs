@@ -232,3 +232,32 @@ fn is_safe_url_strips_tabs() {
     assert!(slint_markdown_core::sanitize::is_safe_url("https://example.com"));
     assert!(slint_markdown_core::sanitize::is_safe_url("/relative/path"));
 }
+
+#[test]
+fn setext_underline_is_concealed() {
+    let src = "Title\n=====\n";
+    let doc = parse(src);
+    assert_eq!(kinds(src), vec!["h1"]);
+    let b = &doc.blocks[0];
+    assert_eq!(b.lines.len(), 2, "setext block spans title + underline");
+    // caret outside/on title: underline concealed
+    let c = conceal_ranges(b, src, Some(0));
+    assert!(c.iter().any(|r| src[r.clone()].contains("====")), "underline concealed: {:?}", c.iter().map(|r| &src[r.clone()]).collect::<Vec<_>>());
+    // caret on the underline line: revealed
+    let c2 = conceal_ranges(b, src, Some(7));
+    assert!(!c2.iter().any(|r| src[r.clone()].contains("====")), "underline revealed on its line");
+}
+
+#[test]
+fn table_delimiter_concealed_unless_caret_on_it() {
+    let src = "| a |\n|---|\n| 1 |\n";
+    let doc = parse(src);
+    let b = &doc.blocks.iter().find(|b| matches!(b.kind, BlockKind::Table { .. })).expect("table block");
+    let d = match &b.kind { BlockKind::Table { delimiter, .. } => delimiter.clone(), _ => unreachable!() };
+    // caret in a body row: delimiter concealed
+    let c = conceal_ranges(b, src, Some(src.len() - 2));
+    assert!(c.iter().any(|r| r.start <= d.start && d.end <= r.end), "delimiter concealed when caret elsewhere");
+    // caret on the delimiter line: revealed
+    let c2 = conceal_ranges(b, src, Some(d.start + 1));
+    assert!(!c2.iter().any(|r| r.start <= d.start && d.end <= r.end), "delimiter revealed on its own line");
+}

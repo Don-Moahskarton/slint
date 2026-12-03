@@ -291,6 +291,8 @@ impl Controller {
         if ctrl && !alt {
             let name = if is_ci(Key::B) {
                 Some("bold")
+            } else if shift && is_ci(Key::I) {
+                Some("image")
             } else if is_ci(Key::I) {
                 Some("italic")
             } else if is_ci(Key::Z) {
@@ -342,18 +344,27 @@ impl Controller {
             if is_ci(Key::C) || is_ci(Key::V) || is_ci(Key::X) {
                 return EventResult::Reject;
             }
+            // word-delete: select to the word boundary, then delete the range
+            if is(Key::Backspace) {
+                self.ed.move_word_left(true);
+                self.ed.backspace();
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return EventResult::Accept;
+            }
+            if is(Key::Delete) {
+                self.ed.move_word_right(true);
+                self.ed.delete_forward();
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return EventResult::Accept;
+            }
             return EventResult::Accept; // swallow other ctrl combos
         }
 
         if is(Key::Backspace) {
-            if ctrl {
-                self.ed.move_word_left(false);
-            }
             self.ed.backspace();
         } else if is(Key::Delete) {
-            if ctrl {
-                self.ed.move_word_right(false);
-            }
             self.ed.delete_forward();
         } else if is(Key::Return) {
             self.ed.newline();
@@ -552,21 +563,50 @@ impl Controller {
         ui.invoke_editor_focus();
     }
 
-    pub fn drag(&mut self, block_index: i32, x: f32, y: f32, ui: &AppWindow) {
+    /// Drag selection: x,y are CONTENT-absolute (the widget adds the block
+    /// origin), so the drag can cross block boundaries — we hit-test against
+    /// whichever block contains y (clamped to the document at the extremes).
+    pub fn drag(&mut self, _block_index: i32, x: f32, y: f32, ui: &AppWindow) {
         let src = self.ed.source();
         let parsed = self.ed.ctx.parsed.clone();
-        let bi = block_index as usize;
-        if bi >= parsed.blocks.len() {
-            return;
-        }
-        let block = parsed.blocks[bi].clone();
         let font = self.font.clone();
-        let layout_w = block_layout_w(self.content_width, &block);
-        let off = self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
-            bl.hit(x, y, block.range.start)
+        let width = self.content_width;
+        let caret = self.ed.sel.head;
+        let wf = |b: &Block| block_layout_w(width, b);
+        let doc_end = src.len();
+        let off = self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
+            let mut acc = PAD_TOP;
+            let mut chosen: Option<(usize, f32, f32)> = None; // (block idx, local x, local y)
+            for (i, block) in parsed.blocks.iter().enumerate() {
+                let (top, bottom) = block_spacing(&block.kind, &font);
+                let by = acc + top;
+                let h = layouts.get(i).map(|l| l.height).unwrap_or(0.0);
+                if y >= by && y <= by + h {
+                    chosen = Some((i, x - block_x_for(block), y - by));
+                    break;
+                }
+                if y < by {
+                    chosen = Some((i, x - block_x_for(block), 0.0));
+                    break;
+                }
+                acc = by + h + bottom;
+            }
+            let Some((bi, lx, ly)) = chosen else {
+                return doc_end; // dragged below the last block
+            };
+            let block = &parsed.blocks[bi];
+            layouts[bi].hit(lx, ly, block.range.start)
         });
         self.ed.sel.head = off;
         self.reproject(ui);
+    }
+
+    /// Double-click: place the caret, then select the word under it.
+    pub fn double_click(&mut self, block_index: i32, x: f32, y: f32, ui: &AppWindow) {
+        self.click(block_index, x, y, ui);
+        self.ed.select_word();
+        self.reproject(ui);
+        ui.invoke_editor_focus();
     }
 
     /// Mouse wheel over the viewport: scroll `viewport-y` (clamped).
@@ -585,6 +625,7 @@ impl Controller {
             "strike" => self.ed.toggle_strikethrough(),
             "code" => self.ed.toggle_inline_code(),
             "link" => self.ed.toggle_link("https://"),
+            "image" => self.ed.toggle_image(),
             "h1" => self.ed.set_heading(1),
             "h2" => self.ed.set_heading(2),
             "h3" => self.ed.set_heading(3),
@@ -666,19 +707,23 @@ fn paint_block(
     // block-level decorations
     match &block.kind {
         BlockKind::CodeBlock { lang, .. } => {
-            decos.push(MdDeco {
-                kind: SharedString::from("bg"),
-                x: len(block_x - 6.0),
-                y: len(block_y - 2.0),
-                width: len(layout_w + 12.0),
-                height: len(bl.height + 6.0),
-                text: SharedString::new(),
-                color: col(0, 0, 0),
-                bg: col(246, 246, 248),
-                font_size: len(font.size),
-                font_weight: 400,
-                mono: false,
-            });
+            // when the block is active, skip the fence bg so the active-band
+            // highlight (painted underneath) stays visible, as on other blocks
+            if !active {
+                decos.push(MdDeco {
+                    kind: SharedString::from("bg"),
+                    x: len(block_x - 6.0),
+                    y: len(block_y - 2.0),
+                    width: len(layout_w + 12.0),
+                    height: len(bl.height + 6.0),
+                    text: SharedString::new(),
+                    color: col(0, 0, 0),
+                    bg: col(246, 246, 248),
+                    font_size: len(font.size),
+                    font_weight: 400,
+                    mono: false,
+                });
+            }
             // lang label only when the open fence is concealed (otherwise the
             // revealed ```lang line already shows it)
             let fence_concealed = matches!(&block.kind, BlockKind::CodeBlock { open_fence, .. } if bl.conceal.iter().any(|c| c.start <= open_fence.start && open_fence.end <= c.end));
@@ -799,8 +844,9 @@ fn paint_block(
             }
         }
         BlockKind::Table { delimiter, .. } => {
-            let pipes_concealed = bl.conceal.iter().any(|c| src.get(c.clone()) == Some("|"));
-            if pipes_concealed {
+            // caret in the table block -> raw-edit mode (pipes on the caret's
+            // line stay visible); otherwise the aligned grid rendering
+            if !active {
                 // Grid mode (caret outside the table): pipes are concealed and
                 // each cell is painted at its computed column position, so the
                 // grid lines align with the cells by construction.
@@ -829,6 +875,7 @@ fn paint_block(
                             continue; // delimiter row is concealed
                         }
                         let Some(row) = grid.rows.get(ri) else { break };
+                        let is_header = ri == 0;
                         ri += 1;
                         let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
                         for (ci, cell) in row.iter().enumerate() {
@@ -850,7 +897,7 @@ fn paint_block(
                                 width: len(tw + 8.0),
                                 height: len(lh),
                                 font_size: len(font.size),
-                                font_weight: if ri == 0 { 700 } else { 400 }, // row 0 is the header
+                                font_weight: if is_header { 700 } else { 400 }, // row 0 is the header
                                 font_italic: false,
                                 color: col(26, 26, 26),
                                 mono: false,
@@ -898,15 +945,16 @@ fn paint_block(
                     }
                 }
             } else {
-                // caret inside the table: raw pipes stay visible; draw the grid
-                // at the pipe x positions
+                // caret inside the table: the caret's row keeps its raw pipes;
+                // draw the grid at the VISIBLE pipe x positions, plus a
+                // horizontal line at the top of every line (incl. top border)
                 let lines = &block.lines;
-                for l in lines.iter().skip(1) {
-                    let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
+                for l in lines.iter() {
+                    let (_, ly, _, _) = bl.caret_rect(l.start, bstart);
                     decos.push(MdDeco {
                         kind: SharedString::from("line"),
                         x: len(block_x),
-                        y: len(block_y + ly + lh),
+                        y: len(block_y + ly),
                         width: len(layout_w),
                         height: len(1.0),
                         text: SharedString::new(),
@@ -929,7 +977,8 @@ fn paint_block(
                                 bs += 1;
                                 j -= 1;
                             }
-                            if bs % 2 == 0 {
+                            let concealed = bl.conceal.iter().any(|c| c.start == i);
+                            if bs % 2 == 0 && !concealed {
                                 let (x, _, _, _) = bl.caret_rect(i, bstart);
                                 if !col_xs.iter().any(|&cx| (cx - x).abs() < 2.0) {
                                     col_xs.push(x);

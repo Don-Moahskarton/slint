@@ -541,9 +541,10 @@ pub fn conceal_ranges(block: &Block, src: &str, caret: Option<usize>) -> Vec<Byt
         }
     }
 
-    // Special block kinds: fences, rule marker and table delimiter are
-    // concealed unless the caret is anywhere in the block (then they are
-    // revealed, and any per-line conceal of them is dropped).
+    // Special block kinds: fences and the rule marker are concealed unless
+    // the caret is anywhere in the block (then they are revealed, and any
+    // per-line conceal of them is dropped). The table delimiter follows the
+    // per-line rule instead: concealed unless the caret is on that line.
     let special: Vec<ByteRange> = match &block.kind {
         BlockKind::CodeBlock { open_fence, close_fence, .. } => {
             let mut v = vec![open_fence.clone()];
@@ -553,7 +554,6 @@ pub fn conceal_ranges(block: &Block, src: &str, caret: Option<usize>) -> Vec<Byt
             v
         }
         BlockKind::Rule { marker } => vec![marker.clone()],
-        BlockKind::Table { delimiter, .. } => vec![delimiter.clone()],
         _ => Vec::new(),
     };
     if in_block {
@@ -561,6 +561,37 @@ pub fn conceal_ranges(block: &Block, src: &str, caret: Option<usize>) -> Vec<Byt
     } else {
         for s in &special {
             out.push(s.clone());
+        }
+    }
+    if let BlockKind::Table { delimiter, .. } = &block.kind {
+        let dline = block.line_index_at(delimiter.start);
+        if !(in_block && caret_line == Some(dline)) {
+            out.push(delimiter.clone());
+        }
+    }
+    // Setext headings: the block range spans the title line plus the
+    // underline line (`===` / `---`). Conceal everything from the end of the
+    // title text to the block end (the underline never renders as raw text);
+    // when the caret is on the underline line, reveal just that line's text.
+    if matches!(block.kind, BlockKind::Heading { .. }) && block.lines.len() > 1 {
+        let strip_nl = |l: &ByteRange| {
+            let mut e = l.end;
+            while e > l.start && matches!(src.as_bytes().get(e - 1), Some(b'\n') | Some(b'\r')) {
+                e -= 1;
+            }
+            e
+        };
+        let title_end = strip_nl(&block.lines[0]);
+        match caret_line {
+            Some(ci) if ci > 0 && in_block => {
+                // reveal the caret's underline line text; hide the rest
+                out.push(title_end..block.lines[ci].start);
+                let cle = strip_nl(&block.lines[ci]);
+                out.push(cle..block.range.end);
+            }
+            _ => {
+                out.push(title_end..block.range.end);
+            }
         }
     }
 

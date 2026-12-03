@@ -111,7 +111,10 @@ export component MarkdownEditor inherits Rectangle {
 
     // input routing (wired from Rust)
     callback block-clicked(index: int, x: length, y: length);
+    // drag coords are CONTENT-absolute (mouse + block origin), so a drag can
+    // cross block boundaries and still hit-test correctly on the Rust side
     callback block-dragged(index: int, x: length, y: length);
+    callback block-double-clicked(index: int, x: length, y: length);
     callback overlay-edited(text: string);
     callback overlay-key-pressed(event: KeyEvent) -> EventResult;
     callback overlay-cursor-changed();
@@ -178,6 +181,7 @@ export component MarkdownEditor inherits Rectangle {
                 ToolbarButton { label: "S"; tip: "Strikethrough (Ctrl+Shift+X)"; clicked => { root.action("strike"); } }
                 ToolbarButton { label: "</>"; tip: "Inline code (Ctrl+`)"; clicked => { root.action("code"); } }
                 ToolbarButton { label: "link"; tip: "Link (Ctrl+K)"; clicked => { root.action("link"); } }
+                ToolbarButton { label: "img"; tip: "Image (Ctrl+Shift+I)"; clicked => { root.action("image"); } }
                 Rectangle { width: 1px; height: 18px; background: #ddd; }
                 ToolbarButton { label: "H1"; clicked => { root.action("h1"); } }
                 ToolbarButton { label: "H2"; clicked => { root.action("h2"); } }
@@ -273,9 +277,10 @@ export component MarkdownEditor inherits Rectangle {
                         width: parent.width; height: parent.height;
                         enabled: true;
                         clicked => { root.block-clicked(b.index, self.mouse-x, self.mouse-y); }
+                        double-clicked => { root.block-double-clicked(b.index, self.mouse-x, self.mouse-y); }
                         moved => {
                             if (self.pressed) {
-                                root.block-dragged(b.index, self.mouse-x, self.mouse-y);
+                                root.block-dragged(b.index, self.mouse-x + b.x, self.mouse-y + b.y);
                             }
                         }
                     }
