@@ -107,6 +107,12 @@ fn main() {
                 shot_n += 1;
                 headless::render_png(&shared, &app, &path, 920, 660);
             }
+            "shotraw" => {
+                // render at the CURRENT window size (after a `resize`)
+                let path = parts.get(1).map(|s| s.to_string()).unwrap_or_else(|| format!("{shot_dir}/raw{shot_n:03}.png"));
+                shot_n += 1;
+                headless::render_png_current(&shared, &app, &path);
+            }
             "type" => {
                 // Route each char through the widget's key hook — the same
                 // handler the overlay's key-pressed callback uses (the real
@@ -191,6 +197,17 @@ fn main() {
             "source" => {
                 let c = controller.borrow();
                 println!("--- source (sel {:?}) ---\n{}\n--------------", c.ed.sel, c.ed.source());
+            }
+            "resize" => {
+                let w: u32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(920);
+                let h: u32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(660);
+                app.window().set_size(slint::WindowSize::Logical(slint::LogicalSize::new(w as f32, h as f32)));
+                // real backends dispatch Resized on window resize; emulate it
+                app.window().dispatch_event(WindowEvent::Resized { size: slint::LogicalSize::new(w as f32, h as f32) });
+                headless::redraw(&shared);
+                headless::pump();
+                headless::redraw(&shared);
+                println!("resized to {w}x{h}, win={:?} controller width={}", app.window().size(), controller.borrow().content_width);
             }
             "info" => {
                 let win = app.window();

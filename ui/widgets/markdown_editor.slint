@@ -119,6 +119,7 @@ export component MarkdownEditor inherits Rectangle {
     callback overlay-cursor-changed();
     callback action(name: string);
     callback content-width-changed(width: length);
+    callback scrolled(delta-y: length);   // mouse wheel over the viewport
     callback save-requested();
 
     public function focus-editor() {
@@ -200,6 +201,7 @@ export component MarkdownEditor inherits Rectangle {
             status-lbl := Text {
                 x: parent.width - self.width - 10px;
                 y: parent.height / 2 - self.height / 2;
+                visible: parent.width > 700px;
                 text: root.status;
                 font-size: 11px;
                 color: #888;
@@ -214,6 +216,16 @@ export component MarkdownEditor inherits Rectangle {
             clip: true;
             background: white;
             changed width => { root.content-width-changed(self.width); }
+
+            // wheel scrolling: sits under the block hit-areas; they don't
+            // handle scroll-event, so it bubbles up to here
+            TouchArea {
+                width: parent.width; height: parent.height;
+                scroll-event(e) => {
+                    root.scrolled(e.delta-y);
+                    return accept;
+                }
+            }
 
             content := Rectangle {
                 y: -root.viewport-y;

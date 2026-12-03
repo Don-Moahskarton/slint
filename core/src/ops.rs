@@ -1025,3 +1025,14 @@ pub fn in_table(ctx: &OpCtx, off: usize) -> Option<usize> {
 pub fn all_lines(src: &str) -> Vec<ByteRange> {
     split_lines(src, 0..src.len())
 }
+
+/// Is the caret in the last cell of its table (Tab there appends a row)?
+pub fn in_last_cell(ctx: &OpCtx, off: usize) -> bool {
+    let Some(bi) = in_table(ctx, off) else { return false };
+    let block = &ctx.parsed.blocks[bi];
+    let Some(grid) = table::parse_table(&ctx.src, block) else { return false };
+    if let Some((r, c)) = table::cell_at(&grid, off) {
+        return r + 1 >= grid.rows.len() && c + 1 >= grid.rows[r].len();
+    }
+    false
+}

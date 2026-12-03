@@ -8,8 +8,6 @@ import { MarkdownEditor, MdBlockView, MdRun, MdDeco, MdCaret, MdSelRect } from "
 
 export component AppWindow inherits Window {
     title: "Slint Markdown — native WYSIWYG bench";
-    width: 920px;
-    height: 660px;
 
     in-out property <string> document: "# Slint Markdown\n\nA **native WYSIWYG** Markdown editor in *Rust + Slint* — no WebView.\n\n## Features\n\n- source-first editing, byte-exact undo\n- `inline code`, ~~strikethrough~~, [links](https://slint.dev)\n- lists, quotes, tables, code fences\n\n## Try it\n\n1. click anywhere and type\n2. select text, press Ctrl+B\n3. Enter in a list continues it\n\n- [ ] a task\n- [x] done\n\n> a quote\n> with two lines\n\n```rust\nfn main() { println!(\"hi\"); }\n```\n\n| col a | col b |\n|-------|------:|\n| 1     | 2     |\n| 3     | 4     |\n\n---\n";
 
@@ -39,10 +37,13 @@ export component AppWindow inherits Window {
     callback editor-overlay-cursor-changed();
     callback editor-action(name: string);
     callback editor-content-width-changed(width: length);
+    callback editor-scrolled(delta-y: length);
+    callback editor-window-resized(width: length);
     callback editor-save-requested();
     callback document-synced();
 
     changed document => { root.document-synced(); }
+    changed width => { root.editor-window-resized(self.width); }
 
     public function editor-focus() { editor.focus-editor(); }
     public function editor-set-overlay-selection(anchor: int, focus: int) {
@@ -68,6 +69,7 @@ export component AppWindow inherits Window {
         overlay-cursor-changed() => { root.editor-overlay-cursor-changed(); }
         action(n) => { root.editor-action(n); }
         content-width-changed(w) => { root.editor-content-width-changed(w); }
+        scrolled(dy) => { root.editor-scrolled(dy); }
         save-requested() => { root.editor-save-requested(); }
     }
 }

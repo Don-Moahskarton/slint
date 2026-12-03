@@ -87,6 +87,7 @@ impl Controller {
     pub fn set_width(&mut self, w: f32) {
         if (self.content_width - w).abs() > 1.0 {
             self.content_width = w;
+            self.eng.invalidate(); // width is in the cache key; drop stale entries
         }
     }
 
@@ -261,6 +262,8 @@ impl Controller {
         let shift = ev.modifiers.shift;
         let alt = ev.modifiers.alt;
         let text = ev.text.to_string();
+        // table context: Alt+arrows add/remove rows/cols while the caret is in a table
+        let in_table = slint_markdown_core::ops::in_table(&self.ed.ctx, self.ed.sel.head).is_some();
 
         // Ctrl/Cmd shortcuts
         if ctrl && !alt {
@@ -326,26 +329,42 @@ impl Controller {
             self.ed.newline();
         } else if is(Key::Tab) {
             if slint_markdown_core::ops::in_table(&self.ed.ctx, self.ed.sel.head).is_some() {
-                self.ed.table_tab(shift);
+                if !shift && slint_markdown_core::ops::in_last_cell(&self.ed.ctx, self.ed.sel.head) {
+                    self.ed.table_add_row(); // Tab in the last cell appends a row
+                } else {
+                    self.ed.table_tab(shift);
+                }
             } else {
                 self.ed.indent(shift);
             }
         } else if is(Key::LeftArrow) {
-            if ctrl {
+            if alt {
+                if in_table { self.ed.table_remove_column(); }
+            } else if ctrl {
                 self.ed.move_word_left(shift);
             } else {
                 self.ed.move_left(shift);
             }
         } else if is(Key::RightArrow) {
-            if ctrl {
+            if alt {
+                if in_table { self.ed.table_add_column(); }
+            } else if ctrl {
                 self.ed.move_word_right(shift);
             } else {
                 self.ed.move_right(shift);
             }
         } else if is(Key::UpArrow) {
-            self.vertical(true, shift);
+            if alt && in_table {
+                self.ed.table_remove_row();
+            } else {
+                self.vertical(true, shift);
+            }
         } else if is(Key::DownArrow) {
-            self.vertical(false, shift);
+            if alt && in_table {
+                self.ed.table_add_row();
+            } else {
+                self.vertical(false, shift);
+            }
         } else if is(Key::Home) {
             let src = self.ed.source();
             let parsed = self.ed.ctx.parsed.clone();
@@ -496,6 +515,14 @@ impl Controller {
         });
         self.ed.sel.head = off;
         self.reproject(ui);
+    }
+
+    /// Mouse wheel over the viewport: scroll `viewport-y` (clamped).
+    pub fn scroll(&mut self, delta_y: f32, ui: &AppWindow) {
+        let flick_h = (ui.window().size().height as f32 / ui.window().scale_factor()) - 34.0;
+        let max_scroll = (ui.get_content_height() as f32 - flick_h).max(0.0);
+        let vp = (ui.get_viewport_y() as f32 + delta_y * 48.0).clamp(0.0, max_scroll);
+        ui.set_viewport_y(len(vp));
     }
 
     pub fn action(&mut self, name: &str, ui: &AppWindow) {

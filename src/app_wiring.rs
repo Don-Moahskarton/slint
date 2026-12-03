@@ -11,7 +11,12 @@ use std::rc::Rc;
 pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
     let app: AppWindow = app.clone_strong();
     let scale = app.window().scale_factor();
-    let width = app.window().size().width as f32 / scale - 2.0;
+    let mut width = app.window().size().width as f32 / scale - 2.0;
+    if width < 200.0 {
+        // window not laid out yet (e.g. wired before show): the
+        // content-width-changed callback corrects this on first layout
+        width = 918.0;
+    }
     let controller = Rc::new(RefCell::new(Controller::new(&app.get_document().to_string(), width)));
 
     controller.borrow_mut().reproject(&app);
@@ -79,6 +84,25 @@ pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
     }
     {
         let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_scrolled(move |dy| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.scroll(dy as f32, &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_window_resized(move |w| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.set_width(w as f32 - 2.0);
+                c.reproject(&app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
         app.on_editor_save_requested(move || {
             if let Ok(c) = c.try_borrow() {
                 let doc = c.ed.source();
@@ -105,6 +129,10 @@ pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
 
 pub fn run() -> Result<(), slint::PlatformError> {
     let app = AppWindow::new()?;
+    // size + show BEFORE wiring so the controller's initial content width is
+    // the real window width (otherwise layouts clamp to the 40px minimum)
+    app.window().set_size(slint::WindowSize::Logical(slint::LogicalSize::new(920.0, 660.0)));
+    app.show()?;
     let _controller = wire(&app);
     app.run()
 }

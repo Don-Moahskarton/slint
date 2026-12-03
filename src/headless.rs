@@ -37,12 +37,39 @@ pub fn pump() {
     slint::platform::update_timers_and_animations();
 }
 
+/// Force a draw (runs layout) without writing a file — needed after set_size
+/// in the headless backend, where layout only happens during rendering.
+pub fn redraw(shared: &SharedWindow) {
+    if let Some(win) = shared.0.borrow().clone() {
+        win.request_redraw();
+        let size = win.size();
+        let w = size.width.max(1) as usize;
+        let h = size.height.max(1) as usize;
+        let mut buf = vec![PremultipliedRgbaColor { red: 0, green: 0, blue: 0, alpha: 0 }; w * h];
+        win.draw_if_needed(|renderer| {
+            renderer.render(&mut buf, w);
+        });
+    }
+    pump();
+}
+
+/// Render the app window to a PNG file at its CURRENT size (no resize).
+pub fn render_png_current(shared: &SharedWindow, app: &crate::AppWindow, path: &str) {
+    pump();
+    render_png_inner(shared, app, path);
+}
+
 /// Render the app window to a PNG file.
 pub fn render_png(shared: &SharedWindow, app: &crate::AppWindow, path: &str, width: u32, height: u32) {
     app.window().set_size(WindowSize::Logical(slint::LogicalSize::new(width as f32, height as f32)));
     app.show().unwrap();
     pump();
+    render_png_inner(shared, app, path);
+}
+
+fn render_png_inner(shared: &SharedWindow, app: &crate::AppWindow, path: &str) {
     let win = shared.0.borrow().clone().expect("window created");
+    win.request_redraw();
     let size = win.size();
     let w = size.width.max(1) as usize;
     let h = size.height.max(1) as usize;
