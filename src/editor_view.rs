@@ -877,6 +877,7 @@ impl Controller {
             "h2" => self.ed.set_heading(2),
             "h3" => self.ed.set_heading(3),
             "para" => self.ed.set_heading(0),
+            "cycleh" => self.ed.cycle_heading(),
             "bullet" => self.ed.toggle_bullet_list(),
             "ordered" => self.ed.toggle_ordered_list(),
             "task" => self.ed.toggle_task_list(),

@@ -442,7 +442,7 @@ fn build_block_layout(
     block_index: usize,
     width: f32,
     font: &FontSpec,
-    caret: Option<usize>,
+    _caret: Option<usize>,
 ) -> BlockLayout {
     // Display region: block content without trailing newline(s).
     let bstart = block.range.start;
@@ -452,28 +452,7 @@ fn build_block_layout(
     }
     let content_len = bend - bstart;
 
-    let mut conceal = conceal_ranges(block, src, caret);
-    // Table pipes are always concealed (unescaped ones): the view renders
-    // the table as an aligned grid with cells at computed column positions,
-    // even while the caret is inside a cell.
-    if matches!(block.kind, BlockKind::Table { .. }) {
-        let bytes = src.as_bytes();
-        let mut i = bstart;
-        while i < bend {
-            if bytes[i] == b'|' {
-                let mut bs = 0;
-                let mut j = i;
-                while j > bstart && bytes[j - 1] == b'\\' {
-                    bs += 1;
-                    j -= 1;
-                }
-                if bs % 2 == 0 {
-                    conceal.push(i..i + 1);
-                }
-            }
-            i += 1;
-        }
-    }
+    let conceal = all_conceal_ranges(block, src);
     let mut hidden = vec![false; content_len];
     for r in &conceal {
         let s = r.start.max(bstart).min(bend);
@@ -502,7 +481,9 @@ fn build_block_layout(
     // plain continuation (a space, then natural word wrap), not a line break.
     // Only HARD breaks (two+ trailing spaces or a backslash before the
     // newline) render as an actual line break. Concealed newlines (table
-    // delimiter etc.) stay hidden.
+    // delimiter etc.) stay hidden. Code blocks and tables are exempt: their
+    // line structure is significant and must render line by line.
+    let soften = !matches!(block.kind, BlockKind::CodeBlock { .. } | BlockKind::Table { .. });
     let is_hard_break = |i: usize| -> bool {
         let mut j = i;
         let mut spaces = 0;
@@ -532,7 +513,7 @@ fn build_block_layout(
                 if ch == "\r" && i + 1 < bend && bytes[i + 1] == b'\n' {
                     nl_len += 1;
                 }
-                if is_hard_break(i) {
+                if !soften || is_hard_break(i) {
                     // keep the line break in the display text
                     for k in 0..nl_len {
                         src_to_disp[i + k - bstart] = display_text.len();

@@ -516,6 +516,49 @@ impl ParsedDoc {
 /// rendering and reappear when the caret enters the construct. Block prefix
 /// tokens (quotes, list markers, heading hashes, fences) are revealed on the
 /// caret's own line only.
+/// All concealed ranges for a block: everything from [`conceal_ranges`] plus
+/// the unescaped table pipes (which the layout conceals separately). Used both
+/// by the layout (display build) and by the editing ops, so caret movement
+/// and deletion can skip concealed (invisible) characters.
+pub fn all_conceal_ranges(block: &Block, src: &str) -> Vec<ByteRange> {
+    let mut out = conceal_ranges(block, src, None);
+    if matches!(block.kind, BlockKind::Table { .. }) {
+        let bytes = src.as_bytes();
+        let bstart = block.range.start;
+        let mut bend = block.range.end;
+        while bend > bstart && matches!(bytes.get(bend - 1), Some(b'\n') | Some(b'\r')) {
+            bend -= 1;
+        }
+        let mut i = bstart;
+        while i < bend {
+            if bytes[i] == b'|' {
+                let mut bs = 0;
+                let mut j = i;
+                while j > bstart && bytes[j - 1] == b'\\' {
+                    bs += 1;
+                    j -= 1;
+                }
+                if bs % 2 == 0 {
+                    out.push(i..i + 1);
+                }
+            }
+            i += 1;
+        }
+    }
+    out.sort_by_key(|r| r.start);
+    let mut merged: Vec<ByteRange> = Vec::new();
+    for r in out {
+        if let Some(last) = merged.last_mut() {
+            if r.start <= last.end {
+                last.end = last.end.max(r.end);
+                continue;
+            }
+        }
+        merged.push(r);
+    }
+    merged
+}
+
 /// Ranges of source bytes that are hidden from the display. The view is
 /// FULLY rendered at all times — even on the caret's own line — so no marker
 /// is ever revealed: block prefixes (heading `#`, list `- `/`1. `/`[ ]`,
@@ -527,27 +570,40 @@ impl ParsedDoc {
 pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<ByteRange> {
     let mut out: Vec<ByteRange> = Vec::new();
 
-    // Block-level prefix tokens, per line.
-    for line in &block.lines {
-        let line_end = if line.end > line.start && src.as_bytes().get(line.end - 1) == Some(&b'\n') {
-            line.end - 1
-        } else {
-            line.end
-        };
-        let prefix = scan_line_prefix(src, line.start, line_end);
-        for t in &prefix.tokens {
-            if !matches!(t, PrefixToken::Indent(_)) {
-                out.push(t.range());
+    // Block-level prefix tokens, per line. Code blocks are exempt: their
+    // content lines are literal (a leading "#" is a comment, not a heading).
+    if !matches!(block.kind, BlockKind::CodeBlock { .. }) {
+        for line in &block.lines {
+            let line_end = if line.end > line.start && matches!(src.as_bytes().get(line.end - 1), Some(b'\n') | Some(b'\r')) {
+                line.end - 1
+            } else {
+                line.end
+            };
+            let prefix = scan_line_prefix(src, line.start, line_end);
+            for t in &prefix.tokens {
+                if !matches!(t, PrefixToken::Indent(_)) {
+                    out.push(t.range());
+                }
             }
         }
     }
 
-    // Special block kinds: fences, rule marker, table delimiter.
+    // Special block kinds: fences, rule marker, table delimiter. The fence
+    // conceal ranges extend over the adjacent newline so the concealed fence
+    // lines leave no empty visual line inside the code block.
     match &block.kind {
         BlockKind::CodeBlock { open_fence, close_fence, .. } => {
-            out.push(open_fence.clone());
+            let mut of = open_fence.clone();
+            while of.end < src.len() && matches!(src.as_bytes().get(of.end), Some(b'\n') | Some(b'\r')) {
+                of.end += 1;
+            }
+            out.push(of);
             if let Some(cf) = close_fence {
-                out.push(cf.clone());
+                let mut cf = cf.clone();
+                while cf.start > 0 && matches!(src.as_bytes().get(cf.start - 1), Some(b'\n') | Some(b'\r')) {
+                    cf.start -= 1;
+                }
+                out.push(cf);
             }
         }
         BlockKind::Rule { marker } => out.push(marker.clone()),

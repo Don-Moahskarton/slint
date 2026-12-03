@@ -65,24 +65,71 @@ pub fn replace_selection(doc: &mut Doc, sel: &mut Selection, text: &str) {
 // Movement (horizontal, source-line based; visual moves live in layout.rs)
 // ---------------------------------------------------------------------------
 
-pub fn move_left(doc: &mut Doc, sel: &mut Selection, select: bool) {
+// -- concealed-character skipping -------------------------------------------
+// The view conceals markers (#, -, **, pipes, ...); caret movement and
+// deletion must skip those invisible runs instead of landing on / deleting
+// them one raw character at a time.
+
+fn byte_hidden(ranges: &[ByteRange], i: usize) -> bool {
+    ranges.iter().any(|r| r.start <= i && i < r.end)
+}
+
+fn conceal_at(ctx: &OpCtx, off: usize) -> Vec<ByteRange> {
+    let (_, block) = ctx.block_at(off);
+    all_conceal_ranges(block, &ctx.src)
+}
+
+/// Previous offset whose byte is visible: one grapheme left, but if that
+/// grapheme is concealed, jump to the start of its concealed run.
+fn prev_visible(doc: &Doc, ctx: &OpCtx, off: usize) -> usize {
+    let ranges = conceal_at(ctx, off);
+    let q = doc.text.prev_grapheme_boundary(off);
+    if q >= off {
+        return off; // off == 0
+    }
+    if byte_hidden(&ranges, q) {
+        if let Some(r) = ranges.iter().find(|r| r.start <= q && q < r.end) {
+            return r.start;
+        }
+    }
+    q
+}
+
+/// Next offset whose byte is visible: one grapheme right, but if that
+/// grapheme is concealed, jump to the end of its concealed run.
+fn next_visible(doc: &Doc, ctx: &OpCtx, off: usize) -> usize {
+    let len = doc.text.len();
+    let ranges = conceal_at(ctx, off);
+    let q = doc.text.next_grapheme_boundary(off);
+    if q <= off {
+        return off; // off == len
+    }
+    if byte_hidden(&ranges, q) {
+        if let Some(r) = ranges.iter().find(|r| r.start <= q && q < r.end) {
+            return r.end.min(len);
+        }
+    }
+    q
+}
+
+pub fn move_left(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
     if !select && !sel.is_empty() {
         sel.collapse(sel.start());
         return;
     }
-    let h = doc.text.prev_grapheme_boundary(sel.head);
+    let h = prev_visible(doc, ctx, sel.head);
     sel.head = h;
     if !select {
         sel.anchor = h;
     }
 }
 
-pub fn move_right(doc: &mut Doc, sel: &mut Selection, select: bool) {
+pub fn move_right(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
     if !select && !sel.is_empty() {
         sel.collapse(sel.end());
         return;
     }
-    let h = doc.text.next_grapheme_boundary(sel.head);
+    let h = next_visible(doc, ctx, sel.head);
     sel.head = h;
     if !select {
         sel.anchor = h;
@@ -417,7 +464,14 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         }
     }
 
+    let ranges = conceal_at(ctx, caret);
     let p = doc.text.prev_grapheme_boundary(caret);
+    if byte_hidden(&ranges, p) {
+        // hidden (concealed) characters cannot be deleted: skip the caret
+        // over the invisible run instead
+        sel.collapse(prev_visible(doc, ctx, caret));
+        return;
+    }
     doc.delete(p..caret);
     sel.collapse(p);
     ctx.refresh(doc);
@@ -470,7 +524,14 @@ pub fn delete_forward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         }
     }
 
+    let ranges = conceal_at(ctx, caret);
     let n = doc.text.next_grapheme_boundary(caret);
+    if byte_hidden(&ranges, n) {
+        // hidden (concealed) characters cannot be deleted: skip the caret
+        // past the invisible run instead
+        sel.collapse(next_visible(doc, ctx, caret));
+        return;
+    }
     doc.delete(caret..n);
     sel.collapse(caret);
     ctx.refresh(doc);
@@ -723,6 +784,18 @@ fn selected_lines(ctx: &OpCtx, sel: &Selection) -> Vec<ByteRange> {
 }
 
 /// Set the heading level of all selected lines (0 = remove heading).
+/// Cycle the heading level of the selected lines: paragraph -> H1 -> H2 ->
+/// ... -> H6 -> paragraph. (GUI button for changing the header level.)
+pub fn cycle_heading(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    let lines = selected_lines(ctx, sel);
+    let Some(line) = lines.first() else { return };
+    let le = line_end_no_nl(&ctx.src, line);
+    let prefix = scan_line_prefix(&ctx.src, line.start, le);
+    let cur = prefix.heading().map(|(_, lv)| lv).unwrap_or(0);
+    let next = if cur == 0 { 1 } else if cur >= 6 { 0 } else { cur + 1 };
+    set_heading(doc, sel, next, ctx);
+}
+
 pub fn set_heading(doc: &mut Doc, sel: &mut Selection, level: u8, ctx: &mut OpCtx) {
     assert!((0..=6).contains(&level));
     let lines = selected_lines(ctx, sel);

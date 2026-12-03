@@ -198,6 +198,7 @@ export component MarkdownEditor inherits Rectangle {
                 ToolbarButton { label: "H2"; clicked => { root.action("h2"); } }
                 ToolbarButton { label: "H3"; clicked => { root.action("h3"); } }
                 ToolbarButton { label: "P"; tip: "Paragraph (Ctrl+0)"; clicked => { root.action("para"); } }
+                ToolbarButton { label: "H+"; tip: "Cycle heading level (para -> H1 -> ... -> H6)"; clicked => { root.action("cycleh"); } }
                 Rectangle { width: 1px; height: 18px; background: #ddd; }
                 ToolbarButton { label: "•"; tip: "Bullet list (Ctrl+Shift+8)"; clicked => { root.action("bullet"); } }
                 ToolbarButton { label: "1."; tip: "Ordered list (Ctrl+Shift+7)"; clicked => { root.action("ordered"); } }

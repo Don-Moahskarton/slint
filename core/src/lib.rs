@@ -130,10 +130,10 @@ impl Editor {
     }
 
     pub fn move_left(&mut self, select: bool) {
-        self.apply(None, |d, s, _| ops::move_left(d, s, select));
+        self.apply(None, |d, s, c| ops::move_left(d, s, c, select));
     }
     pub fn move_right(&mut self, select: bool) {
-        self.apply(None, |d, s, _| ops::move_right(d, s, select));
+        self.apply(None, |d, s, c| ops::move_right(d, s, c, select));
     }
     pub fn move_word_left(&mut self, select: bool) {
         self.apply(None, |d, s, _| ops::move_word_left(d, s, select));
@@ -178,6 +178,9 @@ impl Editor {
     }
     pub fn toggle_image(&mut self) {
         self.apply(Some(undo::keys::NONE), |d, s, c| ops::toggle_image(d, s, c));
+    }
+    pub fn cycle_heading(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::cycle_heading(d, s, c));
     }
     pub fn set_heading(&mut self, level: u8) {
         self.apply(Some(undo::keys::NONE), |d, s, c| ops::set_heading(d, s, level, c));

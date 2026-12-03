@@ -301,6 +301,11 @@ fn main() {
                 let c = controller.borrow();
                 println!("dblclick2: sel anchor={} head={} text={:?}", c.ed.sel.anchor, c.ed.sel.head, &c.ed.source()[c.ed.sel.start()..c.ed.sel.end()]);
             }
+            "togglecheck" => {
+                // togglecheck: flip the task checkbox on the caret's line
+                controller.borrow_mut().ed.toggle_task_check();
+                headless::pump();
+            }
             "wheel" => {
                 let dy: f32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0.0);
                 controller.borrow_mut().scroll(dy, &app);

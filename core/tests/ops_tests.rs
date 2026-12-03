@@ -748,3 +748,42 @@ fn select_word_is_whitespace_delimited() {
     let (_s, sel4) = run("foo, bar", 1, |e| e.select_word());
     assert_eq!(sel4, Selection::range(0, 4));
 }
+
+#[test]
+fn cycle_heading_levels() {
+    let src = "text\n";
+    let (s, _) = run(src, 1, |e| e.cycle_heading());
+    assert_eq!(s, "# text\n");
+    let (s, _) = run(&s, 3, |e| e.cycle_heading());
+    assert_eq!(s, "## text\n");
+    let (s, _) = run("###### deep\n", 3, |e| e.cycle_heading());
+    assert_eq!(s, "deep\n", "h6 cycles back to paragraph");
+}
+
+#[test]
+fn caret_skips_concealed_markers() {
+    // "# Title": left from end of "Title" walks T-i-t-l-e then jumps OVER "# "
+    // to offset 0 in one more press (never lands inside the concealed "# ")
+    let src = "# Title\n";
+    let mut ed = Editor::new(src);
+    ed.sel = Selection::caret(7); // end of "Title"
+    for _ in 0..5 { ed.move_left(false); }
+    assert_eq!(ed.sel.head, 2, "after 5 lefts from 7, caret at content start (2), not inside '# '");
+    ed.move_left(false);
+    assert_eq!(ed.sel.head, 0, "next left skips the concealed '# ' entirely");
+    // right from 0 lands at 2 (skips "# ")
+    ed.sel = Selection::caret(0);
+    ed.move_right(false);
+    assert_eq!(ed.sel.head, 2);
+    // backspace right after a concealed inline marker skips, not deletes
+    let src2 = "a **b** c\n";
+    let mut ed2 = Editor::new(src2);
+    // caret at 7 = right after the closing "**" (a **b**| c)
+    ed2.sel = Selection::caret(7);
+    ed2.backspace();
+    assert_eq!(ed2.source(), src2, "concealed ** must not be deleted by backspace");
+    assert_eq!(ed2.sel.head, 5, "caret skipped over the closing ** to just after 'b'");
+    ed2.backspace();
+    assert_eq!(ed2.source(), "a **** c\n", "next backspace deletes the visible 'b', markers kept");
+    assert_eq!(ed2.sel.head, 4);
+}
