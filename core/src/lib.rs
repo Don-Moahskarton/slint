@@ -147,11 +147,11 @@ impl Editor {
     pub fn move_line_end(&mut self, select: bool) {
         self.apply(None, |d, s, c| ops::move_line_end(d, s, c, select));
     }
-    pub fn move_doc_start(&mut self) {
-        self.apply(None, |_, s, _| ops::move_doc_start(s));
+    pub fn move_doc_start(&mut self, select: bool) {
+        self.apply(None, |_, s, _| ops::move_doc_start(s, select));
     }
-    pub fn move_doc_end(&mut self) {
-        self.apply(None, |d, s, _| ops::move_doc_end(d, s));
+    pub fn move_doc_end(&mut self, select: bool) {
+        self.apply(None, |d, s, _| ops::move_doc_end(d, s, select));
     }
     pub fn select_all(&mut self) {
         self.apply(None, |d, s, _| ops::select_all(d, s));

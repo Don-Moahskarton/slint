@@ -19,8 +19,6 @@
 // overlay-cursor-changed (caret/selection sync), action (toolbar),
 // content-width-changed (re-layout on resize).
 
-import { TextEdit } from "std-widgets.slint";
-
 export struct MdRun {
     text: string,
     x: length, y: length, width: length, height: length,
@@ -163,11 +161,11 @@ export component MarkdownEditor inherits Rectangle {
         }
     }
 
-    VerticalLayout {
-        spacing: 0;
-
-        toolbar := Rectangle {
-            height: 34px;
+    // toolbar and viewport are positioned absolutely (no VerticalLayout) so
+    // the viewport height never feeds back into the component height
+    toolbar := Rectangle {
+        x: 0; y: 0; width: parent.width;
+        height: 34px;
             background: #fafafa;
             border-color: #e0e0e0;
             border-width: 0px;
@@ -208,12 +206,13 @@ export component MarkdownEditor inherits Rectangle {
             }
         }
 
-        // viewport: we drive scrolling ourselves via `viewport-y` (the Rust
-        // side calls ensure_caret_visible), so a clipped rectangle is used
-        // instead of a Flickable — no implicit auto-scrolling of the overlay.
-        viewport := Rectangle {
-            height: parent.height - toolbar.height;
-            clip: true;
+    // viewport: we drive scrolling ourselves via `viewport-y` (the Rust
+    // side calls ensure_caret_visible), so a clipped rectangle is used
+    // instead of a Flickable — no implicit auto-scrolling of the overlay.
+    viewport := Rectangle {
+        x: 0; y: toolbar.height; width: parent.width;
+        height: parent.height - toolbar.height;
+        clip: true;
             background: white;
             changed width => { root.content-width-changed(self.width); }
 
@@ -295,10 +294,12 @@ export component MarkdownEditor inherits Rectangle {
                     x: 0; y: 0; width: 0; height: 0;
                     visible: true;
                     for d in b.decos: Rectangle {
-                        visible: d.kind == "bg" || d.kind == "bar" || d.kind == "line";
+                        visible: d.kind == "bg" || d.kind == "bar" || d.kind == "line" || d.kind == "box";
                         x: d.x; y: d.y; width: d.width; height: d.height;
-                        background: d.kind == "line" ? d.color : d.bg;
-                        border-radius: d.kind == "bg" ? 3px : 0px;
+                        background: d.kind == "line" ? d.color : (d.kind == "box" ? white : d.bg);
+                        border-width: d.kind == "box" ? 1.5px : 0px;
+                        border-color: d.color;
+                        border-radius: d.kind == "bg" ? 3px : 2px;
                     }
                     for d in b.decos: Text {
                         visible: d.kind == "text";
@@ -345,7 +346,6 @@ export component MarkdownEditor inherits Rectangle {
                 // (the `source` property is a programmatic load/save API).
             }
         }
-    }
 
     Timer {
         interval: 530ms;

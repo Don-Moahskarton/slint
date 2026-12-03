@@ -532,7 +532,11 @@ pub fn conceal_ranges(block: &Block, src: &str, caret: Option<usize>) -> Vec<Byt
         let reveal = in_block && caret_line == Some(i);
         if !reveal {
             for t in &prefix.tokens {
-                out.push(t.range());
+                // Indent (leading spaces) is never concealed: it renders as
+                // the visible indentation of nested list items / quoted lines
+                if !matches!(t, PrefixToken::Indent(_)) {
+                    out.push(t.range());
+                }
             }
         }
     }

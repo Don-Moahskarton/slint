@@ -167,8 +167,8 @@ fn fuzz_pure_moves_are_byte_stable() {
                 3 => ed.move_word_right(rng.below(2) == 0),
                 4 => ed.move_line_start(rng.below(2) == 0),
                 5 => ed.move_line_end(rng.below(2) == 0),
-                6 => ed.move_doc_start(),
-                _ => ed.move_doc_end(),
+                6 => ed.move_doc_start(false),
+                _ => ed.move_doc_end(false),
             }
             assert_eq!(ed.source(), original, "moves must not change source");
             check_invariants(&ed, "moves");

@@ -308,48 +308,83 @@ pub fn paint_runs_styled(bl: &BlockLayout, block: &Block) -> Vec<RunGeom> {
         let mut x = lm.inline_min_coord;
         for run in line.runs() {
             let r = run.text_range();
-            let text = bl.display_text[r.clone()].to_string();
-            let w = run.advance();
-            // style = merge of spans covering the run's source range
-            let s_src = bl.to_src(r.start, bstart);
-            let e_src = bl.to_src(r.end, bstart);
-            let mut style = Style::default();
+            let run_x = x;
+            let run_w = run.advance();
+            // parley does not split runs on brush-only changes (link/image/
+            // footnote colors), so split the run ourselves at inline-span
+            // boundaries; sub-run widths come from cluster advances
+            let clusters: Vec<(std::ops::Range<usize>, f32)> = run
+                .clusters()
+                .map(|c| (c.text_range(), c.advance()))
+                .collect();
+            let mut bounds: Vec<usize> = vec![r.start, r.end];
             for sp in &block.inlines {
-                if sp.range.start < e_src && sp.range.end > s_src {
-                    style.bold |= sp.style.bold;
-                    style.italic |= sp.style.italic;
-                    style.strike |= sp.style.strike;
-                    style.code |= sp.style.code;
-                    if sp.style.link.is_some() {
-                        style.link = sp.style.link.clone();
-                    }
-                    if sp.style.image.is_some() {
-                        style.image = sp.style.image.clone();
-                    }
-                    if sp.style.footnote.is_some() {
-                        style.footnote = sp.style.footnote.clone();
-                    }
-                    style.math |= sp.style.math;
+                let ds = bl.to_disp(sp.range.start, bstart);
+                let de = bl.to_disp(sp.range.end, bstart);
+                if ds > r.start && ds < r.end {
+                    bounds.push(ds);
+                }
+                if de > r.start && de < r.end {
+                    bounds.push(de);
                 }
             }
-            // heading base style
-            if let BlockKind::Heading { .. } = block.kind {
-                style.bold = style.bold || true;
+            bounds.sort_unstable();
+            bounds.dedup();
+            for w in bounds.windows(2) {
+                let (s, e) = (w[0], w[1]);
+                if e <= s {
+                    continue;
+                }
+                let text = bl.display_text[s..e].to_string();
+                let w = clusters
+                    .iter()
+                    .filter(|(cr, _)| cr.start >= s && cr.end <= e)
+                    .map(|(_, a)| a)
+                    .sum();
+                // style = merge of spans covering the sub-run's source range
+                let s_src = bl.to_src(s, bstart);
+                let e_src = bl.to_src(e, bstart);
+                let mut style = Style::default();
+                for sp in &block.inlines {
+                    if sp.range.start < e_src && sp.range.end > s_src {
+                        style.bold |= sp.style.bold;
+                        style.italic |= sp.style.italic;
+                        style.strike |= sp.style.strike;
+                        style.code |= sp.style.code;
+                        if sp.style.link.is_some() {
+                            style.link = sp.style.link.clone();
+                        }
+                        if sp.style.image.is_some() {
+                            style.image = sp.style.image.clone();
+                        }
+                        if sp.style.footnote.is_some() {
+                            style.footnote = sp.style.footnote.clone();
+                        }
+                        style.math |= sp.style.math;
+                    }
+                }
+                // heading base style
+                if let BlockKind::Heading { .. } = block.kind {
+                    style.bold = true;
+                }
+                if matches!(block.kind, BlockKind::CodeBlock { .. }) {
+                    style.code = true;
+                }
+                out.push(RunGeom {
+                    text,
+                    x,
+                    y,
+                    w,
+                    h,
+                    disp_range: s..e,
+                    style: style.clone(),
+                    mono: bl.font.family == "monospace" || style.code,
+                });
+                x += w;
             }
-            if matches!(block.kind, BlockKind::CodeBlock { .. }) {
-                style.code = true;
-            }
-            out.push(RunGeom {
-                text,
-                x,
-                y,
-                w,
-                h,
-                disp_range: r,
-                style: style.clone(),
-                mono: bl.font.family == "monospace" || style.code,
-            });
-            x += w;
+            // sub-run widths sum to the cluster advances; snap to the exact
+            // run end so rounding never accumulates
+            x = run_x + run_w;
         }
     }
     out
@@ -417,7 +452,30 @@ fn build_block_layout(
     }
     let content_len = bend - bstart;
 
-    let conceal = conceal_ranges(block, src, caret);
+    let mut conceal = conceal_ranges(block, src, caret);
+    // Table pipes are concealed (the view renders a grid with cells at
+    // computed column positions) unless the caret is inside the table, where
+    // the raw pipes stay visible for editing.
+    if matches!(block.kind, BlockKind::Table { .. })
+        && !caret.map(|c| block.contains_caret(c)).unwrap_or(false)
+    {
+        let bytes = src.as_bytes();
+        let mut i = bstart;
+        while i < bend {
+            if bytes[i] == b'|' {
+                let mut bs = 0;
+                let mut j = i;
+                while j > bstart && bytes[j - 1] == b'\\' {
+                    bs += 1;
+                    j -= 1;
+                }
+                if bs % 2 == 0 {
+                    conceal.push(i..i + 1);
+                }
+            }
+            i += 1;
+        }
+    }
     let mut hidden = vec![false; content_len];
     for r in &conceal {
         let s = r.start.max(bstart).min(bend);

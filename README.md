@@ -3,9 +3,8 @@
 A self-contained test bench for developing a **native Markdown editor
 (WYSIWYG) in Rust + Slint** — no WebView, no browser engine, no Electron.
 The editing surface is a **single rich-text view**: the formatted document
-itself, like a word processor — there is no side-by-side preview panel.
-(A full-screen plain-source mode exists as a toggle, `src` button or
-`Esc`; it replaces the rich view, it does not sit next to it.)
+itself, like a word processor — the user never sees raw Markdown, there is
+no plain-text mode, no toggle, and no side-by-side preview panel.
 
 This folder is a standalone project: it shares nothing with any other
 codebase and needs nothing installed system-wide.
@@ -36,8 +35,11 @@ be dropped into Slint's widget library as a strict addition:
   continuation + ordered renumbering, quote continuation, empty-item exit,
   table cell navigation), toolbar ops (bold/italic/strike/code/link,
   H1–H3/paragraph, bullet/ordered/task lists, quote, rule, code fence,
-  table insert, table row/col ops), undo/redo, select-all, source-mode
-  toggle, status bar (line/col + block kind).
+  table insert), undo/redo (coalesced typing runs), select-all, clipboard
+  via the overlay, mouse wheel scrolling, click-to-position + drag selection,
+  live re-wrap on window resize, status bar (line/col + block kind).
+  In tables: Tab/Shift-Tab move between cells, Tab in the last cell appends a
+  row, Enter moves to the next row, Alt+arrows add/remove rows/columns.
 - **Headless harness**: a minimal software-renderer platform
   (`src/headless.rs`) plus `src/bin/screenshot.rs` (golden PNGs),
   `src/bin/drive.rs` (scripted typing/keys/clicks with `expect` assertions),
@@ -117,10 +119,18 @@ The bench resolves **Slint 1.19.1** (see `Cargo.lock`).
 bash build.sh shot shots/out.png [script.txt]
 
 # scripted interaction driver: line-based commands
-#   shot <png> | type <text> | key <name> [shift] [ctrl] | click <block> <x> <y>
-#   action <name> | source | blocks | expect <substr> | setcaret <byte> | sleep <ms> | info
+#   shot <png> | shotraw | type <text> | type-real | key <name> [shift|ctrl|alt] | key ctrl+shift+a
+#   click <block> <x> <y> | action <name> | source | blocks | expect <substr> (literal)
+#   setcaret <byte> | resize <w> <h> | loaddoc <file> | sleep <ms> | info
 bash build.sh drive [script.txt]     # no script = built-in demo session
 ```
+
+## Testable build
+
+`markdown-editor-v3.exe` at the repo root is a release build of the bench
+window (also `target/release/slint-markdown-bench.exe` after
+`cargo build --release`). Close any running copy before rebuilding over it
+(Windows locks running executables).
 
 `drive` runs the real UI handlers on a headless software-renderer window:
 each `type`/`key` goes through the widget's key hook, `click` dispatches real

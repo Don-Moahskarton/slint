@@ -137,13 +137,16 @@ pub fn move_line_end(_doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: b
     }
 }
 
-pub fn move_doc_start(sel: &mut Selection) {
-    sel.collapse(0);
+pub fn move_doc_start(sel: &mut Selection, select: bool) {
+    let at = 0;
+    sel.head = at;
+    if !select { sel.anchor = at; }
 }
 
-pub fn move_doc_end(doc: &mut Doc, sel: &mut Selection) {
+pub fn move_doc_end(doc: &mut Doc, sel: &mut Selection, select: bool) {
     let e = doc.text.len();
-    sel.collapse(e);
+    sel.head = e;
+    if !select { sel.anchor = e; }
 }
 
 pub fn select_all(doc: &mut Doc, sel: &mut Selection) {

@@ -67,7 +67,7 @@ pub fn render_png(shared: &SharedWindow, app: &crate::AppWindow, path: &str, wid
     render_png_inner(shared, app, path);
 }
 
-fn render_png_inner(shared: &SharedWindow, app: &crate::AppWindow, path: &str) {
+fn render_png_inner(shared: &SharedWindow, _app: &crate::AppWindow, path: &str) {
     let win = shared.0.borrow().clone().expect("window created");
     win.request_redraw();
     let size = win.size();

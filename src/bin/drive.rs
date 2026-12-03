@@ -227,7 +227,8 @@ fn main() {
                         b.runs.iter().count(), b.decos.iter().count(), b.source_start, b.source_end
                     );
                     for r in b.runs.iter() {
-                        println!("    run {:?} at ({:.1},{:.1}) {:.1}x{:.1} bold={} strike={}", r.text, r.x as f32, r.y as f32, r.width as f32, r.height as f32, r.font_weight, r.strike);
+                        let c = r.color.color();
+                        println!("    run {:?} at ({:.1},{:.1}) {:.1}x{:.1} bold={} strike={} rgb=({},{},{}) mono={}", r.text, r.x as f32, r.y as f32, r.width as f32, r.height as f32, r.font_weight, r.strike, c.red(), c.green(), c.blue(), r.mono);
                     }
                 }
                 println!("caret {:?}", app.get_caret());

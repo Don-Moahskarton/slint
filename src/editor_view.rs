@@ -48,6 +48,15 @@ pub struct Controller {
     syncing: bool,
     /// last known overlay text (to diff on `edited`)
     last_overlay_text: String,
+    /// set by action("save"); the wiring invokes the callback after dropping
+    /// its RefCell borrow (re-entrant invoke would be dropped)
+    pending_save: std::cell::Cell<bool>,
+}
+
+impl Controller {
+    pub fn take_save_requested(&self) -> bool {
+        self.pending_save.replace(false)
+    }
 }
 
 fn col(r: u8, g: u8, b: u8) -> Brush {
@@ -81,6 +90,7 @@ impl Controller {
             content_width: width,
             syncing: false,
             last_overlay_text: String::new(),
+            pending_save: std::cell::Cell::new(false),
         }
     }
 
@@ -237,7 +247,8 @@ impl Controller {
 
     fn ensure_caret_visible(&self, ui: &AppWindow, caret_y: f32, caret_h: f32) {
         let vp_y = ui.get_viewport_y() as f32;
-        let flick_h = (ui.window().size().height as f32 / ui.window().scale_factor()) - 34.0;
+        let flick_h = self.viewport_height(ui);
+        let max_scroll = (ui.get_content_height() as f32 - flick_h).max(0.0);
         let mut new_vp = vp_y;
         if caret_y < vp_y {
             new_vp = caret_y - 8.0;
@@ -245,7 +256,7 @@ impl Controller {
             new_vp = caret_y + caret_h - flick_h + 8.0;
         }
         if (new_vp - vp_y).abs() > 0.5 {
-            ui.set_viewport_y(len(new_vp.max(0.0)));
+            ui.set_viewport_y(len(new_vp.clamp(0.0, max_scroll)));
         }
     }
 
@@ -258,49 +269,68 @@ impl Controller {
         // private-use-area chars); compare via Key -> char.
         let key_char: Option<char> = ev.text.chars().next();
         let is = |k: Key| key_char == Some(char::from(k));
+        // On real backends (winit) the logical key text is shifted ("X", "*",
+        // "&", "(" …), while char::from(Key::X) is the unshifted char — so
+        // compare letters case-insensitively and accept the shifted symbols
+        // for the digit shortcuts.
+        let is_ci = |k: Key| {
+            key_char.map(|c| c.to_ascii_lowercase()) == Some(char::from(k).to_ascii_lowercase())
+        };
         let ctrl = ev.modifiers.control;
         let shift = ev.modifiers.shift;
         let alt = ev.modifiers.alt;
+        let is_shift_digit = |k: Key, shifted: char| {
+            let want = char::from(k);
+            key_char == Some(want) || (shift && key_char == Some(shifted))
+        };
         let text = ev.text.to_string();
         // table context: Alt+arrows add/remove rows/cols while the caret is in a table
         let in_table = slint_markdown_core::ops::in_table(&self.ed.ctx, self.ed.sel.head).is_some();
 
         // Ctrl/Cmd shortcuts
         if ctrl && !alt {
-            let name = if is(Key::B) {
+            let name = if is_ci(Key::B) {
                 Some("bold")
-            } else if is(Key::I) {
+            } else if is_ci(Key::I) {
                 Some("italic")
-            } else if is(Key::Z) {
-                Some("undo")
-            } else if is(Key::Y) {
+            } else if is_ci(Key::Z) {
+                if shift { Some("redo") } else { Some("undo") }
+            } else if is_ci(Key::Y) {
                 Some("redo")
-            } else if is(Key::A) {
+            } else if is_ci(Key::A) {
                 Some("select-all")
-            } else if is(Key::K) {
+            } else if is_ci(Key::K) {
                 Some("link")
-            } else if is(Key::S) {
+            } else if is_ci(Key::S) {
                 Some("save")
-            } else if is(Key::Digit0) {
+            } else if is(Key::Digit0) || (shift && key_char == Some(')')) {
                 Some("para")
-            } else if is(Key::Digit1) {
+            } else if is(Key::Digit1) || (shift && key_char == Some('!')) {
                 Some("h1")
-            } else if is(Key::Digit2) {
+            } else if is(Key::Digit2) || (shift && key_char == Some('@')) {
                 Some("h2")
-            } else if is(Key::Digit3) {
+            } else if is(Key::Digit3) || (shift && key_char == Some('#')) {
                 Some("h3")
-            } else if shift && is(Key::X) {
+            } else if shift && is_ci(Key::X) {
                 Some("strike")
-            } else if shift && is(Key::Digit7) {
+            } else if shift && is_shift_digit(Key::Digit7, '&') {
                 Some("ordered")
-            } else if shift && is(Key::Digit8) {
+            } else if shift && is_shift_digit(Key::Digit8, '*') {
                 Some("bullet")
-            } else if shift && is(Key::Digit9) {
+            } else if shift && is_shift_digit(Key::Digit9, '(') {
                 Some("task")
-            } else if shift && is(Key::Q) {
+            } else if shift && is_ci(Key::Q) {
                 Some("quote")
             } else if text == "`" {
                 Some("code")
+            } else if is(Key::Home) {
+                self.ed.move_doc_start(shift);
+                self.reproject(ui);
+                return EventResult::Accept;
+            } else if is(Key::End) {
+                self.ed.move_doc_end(shift);
+                self.reproject(ui);
+                return EventResult::Accept;
             } else {
                 None
             };
@@ -309,7 +339,7 @@ impl Controller {
                 return EventResult::Accept;
             }
             // let clipboard keys through to the overlay (TextInput handles them)
-            if is(Key::C) || is(Key::V) || is(Key::X) {
+            if is_ci(Key::C) || is_ci(Key::V) || is_ci(Key::X) {
                 return EventResult::Reject;
             }
             return EventResult::Accept; // swallow other ctrl combos
@@ -390,9 +420,9 @@ impl Controller {
             });
             self.ed.sel = sel;
         } else if is(Key::PageUp) {
-            self.ed.move_doc_start();
+            self.page(true, shift, ui);
         } else if is(Key::PageDown) {
-            self.ed.move_doc_end();
+            self.page(false, shift, ui);
         } else if is(Key::Escape) {
             // no plain-text mode exists; Esc just collapses the selection
             self.ed.sel = Selection::caret(self.ed.sel.head);
@@ -404,6 +434,28 @@ impl Controller {
         self.reproject(ui);
         ui.invoke_editor_focus();
         EventResult::Accept
+    }
+
+    /// PageUp/PageDown: move the caret by one viewport worth of lines.
+    fn page(&mut self, up: bool, shift: bool, ui: &AppWindow) {
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let font = self.font.clone();
+        let width = self.content_width;
+        let caret = self.ed.sel.head;
+        let mut sel = self.ed.sel;
+        let lines = (self.viewport_height(ui) / font.line_height).max(1.0) as usize;
+        let wf = |b: &Block| block_layout_w(width, b);
+        self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
+            for _ in 0..lines {
+                slint_markdown_core::layout::move_vertical(&layouts, &parsed.blocks, &src, &mut sel, up, shift);
+            }
+        });
+        self.ed.sel = sel;
+    }
+
+    fn viewport_height(&self, ui: &AppWindow) -> f32 {
+        (ui.window().size().height as f32 / ui.window().scale_factor()) - 34.0
     }
 
     fn vertical(&mut self, up: bool, shift: bool) {
@@ -519,9 +571,10 @@ impl Controller {
 
     /// Mouse wheel over the viewport: scroll `viewport-y` (clamped).
     pub fn scroll(&mut self, delta_y: f32, ui: &AppWindow) {
-        let flick_h = (ui.window().size().height as f32 / ui.window().scale_factor()) - 34.0;
-        let max_scroll = (ui.get_content_height() as f32 - flick_h).max(0.0);
-        let vp = (ui.get_viewport_y() as f32 + delta_y * 48.0).clamp(0.0, max_scroll);
+        // winit already reports wheel deltas in logical pixels, so use
+        // delta_y directly (no extra multiplier)
+        let max_scroll = (ui.get_content_height() as f32 - self.viewport_height(ui)).max(0.0);
+        let vp = (ui.get_viewport_y() as f32 + delta_y).clamp(0.0, max_scroll);
         ui.set_viewport_y(len(vp));
     }
 
@@ -550,7 +603,10 @@ impl Controller {
                 self.ed.redo();
             }
             "save" => {
-                ui.invoke_editor_save_requested();
+                // cannot invoke the save callback here: action() runs while
+                // the wiring holds the RefCell borrow, so the handler's
+                // try_borrow would fail — defer to after the borrow drops
+                self.pending_save.set(true);
             }
             "select-all" => self.ed.select_all(),
             _ => {}
@@ -591,7 +647,7 @@ fn paint_block(
             text: SharedString::from(r.text.as_str()),
             x: len(block_x + r.x),
             y: len(block_y + r.y),
-            width: len(r.w),
+            width: len(r.w + 8.0), // pad so trailing glyphs are not clipped by the Text bounds
             height: len(r.h.max(1.0)),
             font_size: len(bl.font.size),
             font_weight: if st.bold { 700 } else { 400 },
@@ -696,15 +752,21 @@ fn paint_block(
                     }
                     ListKind::Task { .. } => {
                         let box_w = font.size * 0.9;
+                        // checked: filled box + check mark; unchecked: hollow box
+                        let (kind, bg) = if task_checked {
+                            ("bar", col(60, 60, 60))
+                        } else {
+                            ("box", col(255, 255, 255))
+                        };
                         decos.push(MdDeco {
-                            kind: SharedString::from("bar"),
+                            kind: SharedString::from(kind),
                             x: len(block_x + mx - box_w - 3.0),
                             y: len(block_y + my + (mh - box_w) / 2.0),
                             width: len(box_w),
                             height: len(box_w),
                             text: SharedString::new(),
                             color: col(60, 60, 60),
-                            bg: Brush::default(),
+                            bg, // "bar" decos paint with bg; "box" paints white with a border
                             font_size: len(font.size),
                             font_weight: 400,
                             mono: false,
@@ -713,6 +775,12 @@ fn paint_block(
                     }
                 };
                 let w = label.chars().count() as f32 * font.size * 0.62;
+                // the check mark sits on the filled box: paint it white
+                let label_color = if matches!(kind, ListKind::Task { .. }) && task_checked {
+                    col(255, 255, 255)
+                } else {
+                    col(60, 60, 60)
+                };
                 if !label.is_empty() {
                     decos.push(MdDeco {
                         kind: SharedString::from("text"),
@@ -721,7 +789,7 @@ fn paint_block(
                         width: len(w + 6.0),
                         height: len(mh),
                         text: SharedString::from(label.as_str()),
-                        color: col(60, 60, 60),
+                        color: label_color,
                         bg: Brush::default(),
                         font_size: len(font.size),
                         font_weight: 400,
@@ -730,65 +798,162 @@ fn paint_block(
                 }
             }
         }
-        BlockKind::Table { .. } => {
-            // horizontal lines at row boundaries
-            let lines = &block.lines;
-            for l in lines.iter().skip(1) {
-                let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
-                decos.push(MdDeco {
-                    kind: SharedString::from("line"),
-                    x: len(block_x),
-                    y: len(block_y + ly + lh),
-                    width: len(layout_w),
-                    height: len(1.0),
-                    text: SharedString::new(),
-                    color: col(216, 216, 216),
-                    bg: Brush::default(),
-                    font_size: len(font.size),
-                    font_weight: 400,
-                    mono: false,
-                });
-            }
-            // vertical lines at column boundaries: collect the display x of
-            // every unescaped '|' in the table lines, then draw one vertical
-            // line per unique x across the whole table height
-            let mut col_xs: Vec<f32> = Vec::new();
-            for l in lines {
-                let bytes = src.as_bytes();
-                let mut i = l.start;
-                while i < l.end {
-                    if bytes[i] == b'|' {
-                        // skip escaped pipes
-                        let mut bs = 0;
-                        let mut j = i;
-                        while j > l.start && bytes[j - 1] == b'\\' {
-                            bs += 1;
-                            j -= 1;
-                        }
-                        if bs % 2 == 0 {
-                            let (x, _, _, _) = bl.caret_rect(i, bstart);
-                            if !col_xs.iter().any(|&cx| (cx - x).abs() < 2.0) {
-                                col_xs.push(x);
-                            }
+        BlockKind::Table { delimiter, .. } => {
+            let pipes_concealed = bl.conceal.iter().any(|c| src.get(c.clone()) == Some("|"));
+            if pipes_concealed {
+                // Grid mode (caret outside the table): pipes are concealed and
+                // each cell is painted at its computed column position, so the
+                // grid lines align with the cells by construction.
+                if let Some(grid) = slint_markdown_core::table::parse_table(src, block) {
+                    let char_w = font.size * 0.55;
+                    let pad = char_w * 2.0;
+                    let ncols = grid.ncols();
+                    let mut col_w = vec![0f32; ncols];
+                    for row in &grid.rows {
+                        for (ci, cell) in row.iter().enumerate() {
+                            col_w[ci] = col_w[ci].max(cell.text.trim().chars().count() as f32 * char_w + pad);
                         }
                     }
-                    i += 1;
+                    let mut col_x = vec![0f32; ncols];
+                    let mut acc = 0.0f32;
+                    for ci in 0..ncols {
+                        col_x[ci] = acc;
+                        acc += col_w[ci];
+                    }
+                    let total_w = acc;
+
+                    runs.clear();
+                    let mut ri = 0usize;
+                    for l in &block.lines {
+                        if l.start == delimiter.start {
+                            continue; // delimiter row is concealed
+                        }
+                        let Some(row) = grid.rows.get(ri) else { break };
+                        ri += 1;
+                        let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
+                        for (ci, cell) in row.iter().enumerate() {
+                            let text = cell.text.trim();
+                            if text.is_empty() {
+                                continue;
+                            }
+                            let tw = text.chars().count() as f32 * char_w;
+                            let cw = col_w[ci] - pad;
+                            let off = match grid.alignments.get(ci) {
+                                Some(ColumnAlign::Right) => (cw - tw).max(0.0),
+                                Some(ColumnAlign::Center) => ((cw - tw) / 2.0).max(0.0),
+                                _ => 0.0,
+                            };
+                            runs.push(MdRun {
+                                text: SharedString::from(text),
+                                x: len(block_x + col_x[ci] + pad / 2.0 + off),
+                                y: len(block_y + ly),
+                                width: len(tw + 8.0),
+                                height: len(lh),
+                                font_size: len(font.size),
+                                font_weight: if ri == 0 { 700 } else { 400 }, // row 0 is the header
+                                font_italic: false,
+                                color: col(26, 26, 26),
+                                mono: false,
+                                strike: false,
+                                underline: false,
+                                src_start: cell.content.start as i32,
+                                src_end: cell.content.end as i32,
+                            });
+                        }
+                    }
+                    // vertical grid lines at column boundaries
+                    for ci in 0..=ncols {
+                        let gx = if ci < ncols { col_x[ci] } else { total_w };
+                        decos.push(MdDeco {
+                            kind: SharedString::from("line"),
+                            x: len(block_x + gx),
+                            y: len(block_y),
+                            width: len(1.0),
+                            height: len(bl.height),
+                            text: SharedString::new(),
+                            color: col(216, 216, 216),
+                            bg: Brush::default(),
+                            font_size: len(font.size),
+                            font_weight: 400,
+                            mono: false,
+                        });
+                    }
+                    // horizontal lines at the top of every line (top border +
+                    // one separator per line boundary)
+                    for l in &block.lines {
+                        let (_, ly, _, _) = bl.caret_rect(l.start, bstart);
+                        decos.push(MdDeco {
+                            kind: SharedString::from("line"),
+                            x: len(block_x),
+                            y: len(block_y + ly),
+                            width: len(total_w),
+                            height: len(1.0),
+                            text: SharedString::new(),
+                            color: col(190, 190, 190),
+                            bg: Brush::default(),
+                            font_size: len(font.size),
+                            font_weight: 400,
+                            mono: false,
+                        });
+                    }
                 }
-            }
-            for x in col_xs {
-                decos.push(MdDeco {
-                    kind: SharedString::from("line"),
-                    x: len(block_x + x - 0.5),
-                    y: len(block_y),
-                    width: len(1.0),
-                    height: len(bl.height),
-                    text: SharedString::new(),
-                    color: col(216, 216, 216),
-                    bg: Brush::default(),
-                    font_size: len(font.size),
-                    font_weight: 400,
-                    mono: false,
-                });
+            } else {
+                // caret inside the table: raw pipes stay visible; draw the grid
+                // at the pipe x positions
+                let lines = &block.lines;
+                for l in lines.iter().skip(1) {
+                    let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
+                    decos.push(MdDeco {
+                        kind: SharedString::from("line"),
+                        x: len(block_x),
+                        y: len(block_y + ly + lh),
+                        width: len(layout_w),
+                        height: len(1.0),
+                        text: SharedString::new(),
+                        color: col(216, 216, 216),
+                        bg: Brush::default(),
+                        font_size: len(font.size),
+                        font_weight: 400,
+                        mono: false,
+                    });
+                }
+                let mut col_xs: Vec<f32> = Vec::new();
+                for l in lines {
+                    let bytes = src.as_bytes();
+                    let mut i = l.start;
+                    while i < l.end {
+                        if bytes[i] == b'|' {
+                            let mut bs = 0;
+                            let mut j = i;
+                            while j > l.start && bytes[j - 1] == b'\\' {
+                                bs += 1;
+                                j -= 1;
+                            }
+                            if bs % 2 == 0 {
+                                let (x, _, _, _) = bl.caret_rect(i, bstart);
+                                if !col_xs.iter().any(|&cx| (cx - x).abs() < 2.0) {
+                                    col_xs.push(x);
+                                }
+                            }
+                        }
+                        i += 1;
+                    }
+                }
+                for x in col_xs {
+                    decos.push(MdDeco {
+                        kind: SharedString::from("line"),
+                        x: len(block_x + x - 0.5),
+                        y: len(block_y),
+                        width: len(1.0),
+                        height: len(bl.height),
+                        text: SharedString::new(),
+                        color: col(216, 216, 216),
+                        bg: Brush::default(),
+                        font_size: len(font.size),
+                        font_weight: 400,
+                        mono: false,
+                    });
+                }
             }
         }
         _ => {}

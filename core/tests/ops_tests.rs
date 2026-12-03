@@ -345,7 +345,7 @@ fn moves() {
     assert_eq!(sel, Selection::caret(3));
     let (_, sel) = run("ab\ncd", 0, |e| e.move_line_end(false));
     assert_eq!(sel, Selection::caret(2));
-    let (_, sel) = run("ab\ncd", 0, |e| e.move_doc_end());
+    let (_, sel) = run("ab\ncd", 0, |e| e.move_doc_end(false));
     assert_eq!(sel, Selection::caret(5));
 }
 
@@ -612,7 +612,7 @@ fn thematic_break_scans_as_rule_not_list() {
 
 #[test]
 fn line_start_home_end_use_caret_line() {
-    let (s, sel) = run("ab\ncd\n", 3, |e| {
+    let (_s, sel) = run("ab\ncd\n", 3, |e| {
         e.move_line_start(false);
     });
     assert_eq!(sel, Selection::caret(3), "home at line start of 'cd' stays at 3");

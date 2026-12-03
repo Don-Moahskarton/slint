@@ -67,8 +67,15 @@ pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
         let c = controller.clone();
         let app2 = app.clone_strong();
         app.on_editor_action(move |name| {
+            let mut save = false;
             if let Ok(mut c) = c.try_borrow_mut() {
                 c.action(&name.to_string(), &app2);
+                save = c.take_save_requested();
+            }
+            if save {
+                // invoke AFTER the borrow is dropped: the handler may borrow
+                // the controller again (e.g. to read the source for saving)
+                app2.invoke_editor_save_requested();
             }
         });
     }
