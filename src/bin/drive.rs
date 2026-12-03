@@ -194,6 +194,96 @@ fn main() {
                 controller.borrow_mut().action(name, &app);
                 headless::pump();
             }
+            "drag" => {
+                // drag <block> <x1> <y1> <x2> <y2>: press, move, release (content coords)
+                let block: i32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                let x1: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let y1: f32 = parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let x2: f32 = parts.get(4).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let y2: f32 = parts.get(5).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let blocks = app.get_blocks();
+                let mut bx = 0.0f32;
+                let mut by = 0.0f32;
+                for b in blocks.iter() {
+                    if b.index == block {
+                        bx = b.x as f32;
+                        by = b.y as f32;
+                        break;
+                    }
+                }
+                let scroll = app.get_viewport_y() as f32;
+                let p1 = slint::LogicalPosition::new(bx + x1, by + y1 + 34.0 - scroll);
+                let p2 = slint::LogicalPosition::new(bx + x2, by + y2 + 34.0 - scroll);
+                app.window().dispatch_event(WindowEvent::PointerPressed { position: p1, button: slint::platform::PointerEventButton::Left });
+                headless::pump();
+                app.window().dispatch_event(WindowEvent::PointerMoved { position: p2 });
+                headless::pump();
+                app.window().dispatch_event(WindowEvent::PointerReleased { position: p2, button: slint::platform::PointerEventButton::Left });
+                headless::pump();
+                let c = controller.borrow();
+                println!("after drag: sel anchor={} head={}", c.ed.sel.anchor, c.ed.sel.head);
+            }
+            "dblclick" => {
+                // dblclick <block> <x> <y>: two press/release cycles at one point
+                let block: i32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                let x: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(10.0);
+                let y: f32 = parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(5.0);
+                let blocks = app.get_blocks();
+                let mut bx = 0.0f32;
+                let mut by = 0.0f32;
+                for b in blocks.iter() {
+                    if b.index == block {
+                        bx = b.x as f32;
+                        by = b.y as f32;
+                        break;
+                    }
+                }
+                let scroll = app.get_viewport_y() as f32;
+                let p = slint::LogicalPosition::new(bx + x, by + y + 34.0 - scroll);
+                for _ in 0..2 {
+                    app.window().dispatch_event(WindowEvent::PointerPressed { position: p, button: slint::platform::PointerEventButton::Left });
+                    headless::pump();
+                    app.window().dispatch_event(WindowEvent::PointerReleased { position: p, button: slint::platform::PointerEventButton::Left });
+                    headless::pump();
+                }
+                let c = controller.borrow();
+                println!("after dblclick: sel anchor={} head={} text={:?}", c.ed.sel.anchor, c.ed.sel.head, &c.ed.source()[c.ed.sel.start()..c.ed.sel.end()]);
+            }
+            "press" => {
+                // press <block> <x> <y>: route a press through the same callback as pointer-down
+                let block: i32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                let x: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let y: f32 = parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                controller.borrow_mut().click(block, x, y, &app);
+                headless::pump();
+                let c = controller.borrow();
+                println!("press: sel anchor={} head={}", c.ed.sel.anchor, c.ed.sel.head);
+            }
+            "move" => {
+                // move <block> <cx> <cy>: drag to CONTENT-absolute coords
+                let block: i32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                let cx: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let cy: f32 = parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                controller.borrow_mut().drag(block, cx, cy, &app);
+                headless::pump();
+                let c = controller.borrow();
+                println!("move: sel anchor={} head={}", c.ed.sel.anchor, c.ed.sel.head);
+            }
+            "dblclick2" => {
+                let block: i32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                let x: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(10.0);
+                let y: f32 = parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(5.0);
+                controller.borrow_mut().double_click(block, x, y, &app);
+                headless::pump();
+                let c = controller.borrow();
+                println!("dblclick2: sel anchor={} head={} text={:?}", c.ed.sel.anchor, c.ed.sel.head, &c.ed.source()[c.ed.sel.start()..c.ed.sel.end()]);
+            }
+            "wheel" => {
+                let dy: f32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                controller.borrow_mut().scroll(dy, &app);
+                headless::pump();
+                println!("wheel {dy}: viewport-y={}", app.get_viewport_y());
+            }
             "nexpect" => {
                 let needle = parts[1..].join(" ");
                 let src = controller.borrow().ed.source();

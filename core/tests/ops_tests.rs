@@ -732,3 +732,19 @@ fn table_ops_roundtrip_crlf() {
     ed.table_remove_column();
     assert!(!ed.source().contains("Age"));
 }
+
+#[test]
+fn select_word_is_whitespace_delimited() {
+    // caret inside "world": selects exactly "world" (up to whitespace both sides)
+    let (_s, sel) = run("hello world foo", 8, |e| e.select_word());
+    assert_eq!(sel, Selection::range(6, 11));
+    // caret inside "foo" at its end
+    let (_s, sel2) = run("hello world foo", 14, |e| e.select_word());
+    assert_eq!(sel2, Selection::range(12, 15));
+    // caret on the space right after "hello": selects "hello" (left word)
+    let (_s, sel3) = run("hello world", 5, |e| e.select_word());
+    assert_eq!(sel3, Selection::range(0, 5));
+    // punctuation is part of the run (whitespace-delimited, not alnum)
+    let (_s, sel4) = run("foo, bar", 1, |e| e.select_word());
+    assert_eq!(sel4, Selection::range(0, 4));
+}

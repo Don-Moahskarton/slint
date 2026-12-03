@@ -779,10 +779,11 @@ impl Controller {
 
     /// Mouse wheel over the viewport: scroll `viewport-y` (clamped).
     pub fn scroll(&mut self, delta_y: f32, ui: &AppWindow) {
-        // winit already reports wheel deltas in logical pixels, so use
-        // delta_y directly (no extra multiplier)
+        // winit reports wheel deltas in logical pixels with POSITIVE delta_y
+        // for wheel-up (scroll towards the document start), so viewport-y
+        // moves opposite to the wheel: wheel up -> see earlier content
         let max_scroll = (ui.get_content_height() as f32 - self.viewport_height(ui)).max(0.0);
-        let vp = (ui.get_viewport_y() as f32 + delta_y).clamp(0.0, max_scroll);
+        let vp = (ui.get_viewport_y() as f32 - delta_y).clamp(0.0, max_scroll);
         ui.set_viewport_y(len(vp));
     }
 

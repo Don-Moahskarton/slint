@@ -104,6 +104,9 @@ export component MarkdownEditor inherits Rectangle {
     in-out property <bool> caret-blink: true;
     in-out property <string> status: "";
     in-out property <length> viewport-y: 0px;
+    // pointer position at the last press, to distinguish click from drag
+    property <length> press-x: 0px;
+    property <length> press-y: 0px;
     // the overlay TextInput's byte-offset selection, mirrored for Rust
     in-out property <int> overlay-cursor: 0;
     in-out property <int> overlay-anchor: 0;
@@ -285,7 +288,17 @@ export component MarkdownEditor inherits Rectangle {
                     ta := TouchArea {
                         width: parent.width; height: parent.height;
                         enabled: true;
-                        clicked => { root.block-clicked(b.index, self.mouse-x, self.mouse-y); }
+                        // place the caret on PRESS (not on release): a drag
+                        // then extends the selection via moved, and releasing
+                        // after a drag must not reset the caret (no clicked
+                        // handler for that reason)
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                root.press-x = self.mouse-x;
+                                root.press-y = self.mouse-y;
+                                root.block-clicked(b.index, self.mouse-x, self.mouse-y);
+                            }
+                        }
                         double-clicked => { root.block-double-clicked(b.index, self.mouse-x, self.mouse-y); }
                         moved => {
                             if (self.pressed) {

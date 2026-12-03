@@ -155,7 +155,8 @@ pub fn select_all(doc: &mut Doc, sel: &mut Selection) {
 }
 
 pub fn select_word(doc: &mut Doc, sel: &mut Selection) {
-    if let Some(w) = doc.text.word_range_at(sel.head) {
+    // double-click semantics: select up to the next whitespace on each side
+    if let Some(w) = doc.text.ws_word_range_at(sel.head) {
         *sel = Selection::range(w.start, w.end);
     }
 }

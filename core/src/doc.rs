@@ -209,6 +209,42 @@ impl Document {
         }
     }
 
+    /// Whitespace-delimited "word" at `off` (for double-click select): the
+    /// maximal run of non-whitespace characters around the offset — extends
+    /// left and right up to the next whitespace character on each side.
+    pub fn ws_word_range_at(&self, off: usize) -> Option<Range<usize>> {
+        let s = self.rope.to_string();
+        let off = off.min(s.len());
+        if !s.is_char_boundary(off) {
+            return None;
+        }
+        let is_ws = |c: char| c.is_whitespace();
+        let c_at = s[off..].chars().next();
+        let c_before = s[..off].chars().next_back();
+        if c_at.map(is_ws).unwrap_or(true) && c_before.map(is_ws).unwrap_or(true) {
+            return None; // caret on whitespace (or at a doc edge): nothing to select
+        }
+        let mut lo = off;
+        for (i, c) in s[..off].char_indices().rev() {
+            if is_ws(c) {
+                break;
+            }
+            lo = i;
+        }
+        let mut hi = off;
+        for (i, c) in s[off..].char_indices() {
+            if is_ws(c) {
+                break;
+            }
+            hi = off + i + c.len_utf8();
+        }
+        if lo < hi {
+            Some(lo..hi)
+        } else {
+            None
+        }
+    }
+
     fn prev_char_boundary(&self, s: &str, off: usize) -> usize {
         let mut b = off.saturating_sub(1);
         while b > 0 && !s.is_char_boundary(b) {
