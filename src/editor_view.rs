@@ -662,23 +662,43 @@ fn paint_block(
                 });
             }
         }
-        BlockKind::ListItem { kind, marker, index } => {
-            // Bullet/number/checkbox in the left gutter. When the marker text
-            // itself is visible (caret in this item), the run already shows
-            // "- " / "1. " / "[ ]", so no deco is drawn to avoid doubling.
-            let marker_concealed =
-                bl.conceal.iter().any(|c| c.start <= marker.start && marker.end <= c.end);
-            if marker_concealed {
-                let (_, my, _, mh) = bl.caret_rect(marker.start, bstart);
-                // gutter: right-aligned ending 4px left of the block text
-                let label = match kind {
+        BlockKind::ListItem { .. } => {
+            // One bullet/number/checkbox per marked line in the left gutter
+            // (nested items are lines inside the parent item block). When a
+            // marker is visible (caret on that line), the run already shows
+            // "- " / "1. " / "[ ]", so no deco is drawn for that line.
+            for l in &block.lines {
+                let le = if l.end > l.start && src.as_bytes().get(l.end - 1) == Some(&b'\n') {
+                    l.end - 1
+                } else {
+                    l.end
+                };
+                let prefix = scan_line_prefix(src, l.start, le);
+                let Some((mrange, kind, task)) = prefix.list_marker() else { continue };
+                let concealed = bl.conceal.iter().any(|c| c.start <= mrange.start && mrange.end <= c.end);
+                if !concealed {
+                    continue;
+                }
+                let (mx, my, _, mh) = bl.caret_rect(mrange.start, bstart);
+                let task_checked = task
+                    .as_ref()
+                    .map(|t| {
+                        let s = &src[t.start..t.end];
+                        s.starts_with("[x]") || s.starts_with("[X]")
+                    })
+                    .unwrap_or(false);
+                let label = match &kind {
                     ListKind::Bullet => "•".to_string(),
-                    ListKind::Ordered { .. } => format!("{index}."),
-                    ListKind::Task { checked } => {
+                    ListKind::Ordered { .. } => {
+                        // use the number written in the source marker
+                        let digits: String = src[mrange.clone()].chars().take_while(|c| c.is_ascii_digit()).collect();
+                        format!("{}.", digits)
+                    }
+                    ListKind::Task { .. } => {
                         let box_w = font.size * 0.9;
                         decos.push(MdDeco {
                             kind: SharedString::from("bar"),
-                            x: len(block_x - 4.0 - box_w),
+                            x: len(block_x + mx - box_w - 3.0),
                             y: len(block_y + my + (mh - box_w) / 2.0),
                             width: len(box_w),
                             height: len(box_w),
@@ -689,14 +709,14 @@ fn paint_block(
                             font_weight: 400,
                             mono: false,
                         });
-                        if *checked { "✓".to_string() } else { String::new() }
+                        if task_checked { "✓".to_string() } else { String::new() }
                     }
                 };
                 let w = label.chars().count() as f32 * font.size * 0.62;
                 if !label.is_empty() {
                     decos.push(MdDeco {
                         kind: SharedString::from("text"),
-                        x: len(block_x - 4.0 - w),
+                        x: len(block_x + mx - w - 4.0),
                         y: len(block_y + my),
                         width: len(w + 6.0),
                         height: len(mh),

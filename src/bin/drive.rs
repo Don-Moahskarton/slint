@@ -242,6 +242,15 @@ fn main() {
                     println!("expect ok: {needle:?}");
                 }
             }
+            "loaddoc" => {
+                let path = parts.get(1).expect("loaddoc <path>");
+                let content = std::fs::read_to_string(path).unwrap();
+                let mut c = controller.borrow_mut();
+                c.ed = slint_markdown_core::Editor::new(&content);
+                c.reproject(&app);
+                headless::pump();
+                println!("loaded {} bytes from {path}", content.len());
+            }
             "setcaret" => {
                 let at: usize = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
                 let mut c = controller.borrow_mut();
