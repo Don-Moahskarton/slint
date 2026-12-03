@@ -148,7 +148,10 @@ impl LayoutEngine {
         caret: Option<usize>,
     ) -> &BlockLayout {
         let block = &parsed.blocks[block_index];
-        let caret_key = caret; // conceal rules depend on the exact caret (line & construct)
+        // Only the block containing the caret has caret-dependent conceal, so
+        // key the cache per-block: other blocks share the None key and stay
+        // cached across keystrokes (only edited/active blocks re-layout).
+        let caret_key = caret.filter(|c| block.contains_caret(*c));
         let block_text = &src[block.range.clone()];
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         use std::hash::{Hash, Hasher};

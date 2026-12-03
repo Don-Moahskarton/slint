@@ -97,7 +97,6 @@ impl Controller {
     pub fn reproject(&mut self, ui: &AppWindow) {
         let src = self.ed.source();
         let parsed = self.ed.ctx.parsed.clone();
-        self.eng.invalidate();
         let caret = self.ed.sel.head;
         let font = self.font.clone();
         let width = self.content_width;
