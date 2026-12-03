@@ -447,7 +447,7 @@ fn build_block_layout(
     // Display region: block content without trailing newline(s).
     let bstart = block.range.start;
     let mut bend = block.range.end;
-    while bend > bstart && src.as_bytes().get(bend - 1) == Some(&b'\n') {
+    while bend > bstart && matches!(src.as_bytes().get(bend - 1), Some(b'\n') | Some(b'\r')) {
         bend -= 1;
     }
     let content_len = bend - bstart;
@@ -498,12 +498,59 @@ fn build_block_layout(
     let mut disp_to_src: Vec<usize> = Vec::with_capacity(content_len + 1);
     let mut src_to_disp: Vec<usize> = vec![0; content_len + 1];
     let bytes = src.as_bytes();
+    // A newline inside a block is a SOFT break in Markdown: it renders as a
+    // plain continuation (a space, then natural word wrap), not a line break.
+    // Only HARD breaks (two+ trailing spaces or a backslash before the
+    // newline) render as an actual line break. Concealed newlines (table
+    // delimiter etc.) stay hidden.
+    let is_hard_break = |i: usize| -> bool {
+        let mut j = i;
+        let mut spaces = 0;
+        while j > bstart {
+            let b = bytes[j - 1];
+            if b == b' ' || b == b'\t' {
+                spaces += 1;
+                j -= 1;
+            } else {
+                break;
+            }
+        }
+        if j > bstart && bytes[j - 1] == b'\\' {
+            return true; // backslash-escaped newline
+        }
+        spaces >= 2
+    };
     let mut i = bstart;
     while i < bend {
         // advance over UTF-8 char
         let ch_len = utf8_len(bytes[i]);
         if i - bstart < content_len && !hidden[i - bstart] {
             let ch = &src[i..i + ch_len];
+            if ch == "\n" || ch == "\r" {
+                // newline unit: \r\n counts as one
+                let mut nl_len = ch_len;
+                if ch == "\r" && i + 1 < bend && bytes[i + 1] == b'\n' {
+                    nl_len += 1;
+                }
+                if is_hard_break(i) {
+                    // keep the line break in the display text
+                    for k in 0..nl_len {
+                        src_to_disp[i + k - bstart] = display_text.len();
+                        disp_to_src.push(i + k);
+                        display_text.push(bytes[i + k] as char);
+                    }
+                } else {
+                    // soft break: renders as a space (continuation)
+                    src_to_disp[i - bstart] = display_text.len();
+                    disp_to_src.push(i);
+                    display_text.push(' ');
+                    if nl_len > 1 {
+                        src_to_disp[i + 1 - bstart] = display_text.len();
+                    }
+                }
+                i += nl_len;
+                continue;
+            }
             src_to_disp[i - bstart] = display_text.len();
             disp_to_src.push(i);
             display_text.push_str(ch);

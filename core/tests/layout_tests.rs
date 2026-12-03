@@ -128,3 +128,20 @@ fn perf_budget_parse_and_layout() {
     assert!(t_parse.as_millis() < 250, "parse too slow: {t_parse:?}");
     assert!(t_layout.as_millis() < 2500, "layout too slow: {t_layout:?}");
 }
+
+#[test]
+fn soft_breaks_render_as_continuation_hard_breaks_keep_line_break() {
+    let parsed = parse("line one\nline two\n\npara\n");
+    let mut eng = LayoutEngine::new();
+    let font = FontSpec::sans(14.0);
+    // find the paragraph block spanning both source lines
+    let pi = parsed.blocks.iter().position(|b| b.range.start == 0).unwrap();
+    let dt = eng.with_block("line one\nline two\n\npara\n", &parsed, pi, 400.0, &font, None, |bl| bl.display_text.clone());
+    assert!(dt.contains("line one line two"), "soft break joins with a space: {dt:?}");
+    assert!(!dt.contains("line one\n"), "no raw newline in display: {dt:?}");
+    // hard break (two trailing spaces) keeps the line break
+    let src2 = "aaa  \nbbb\n";
+    let p2 = parse(src2);
+    let dt2 = eng.with_block(src2, &p2, 0, 400.0, &font, None, |bl| bl.display_text.clone());
+    assert!(dt2.contains("aaa\nbbb") || dt2.contains("aaa \nbbb"), "hard break preserved: {dt2:?}");
+}

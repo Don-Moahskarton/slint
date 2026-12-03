@@ -30,9 +30,9 @@ export component AppWindow inherits Window {
     in-out property <int> anchor-position <=> editor.anchor-position;
     in-out property <length> editor-font-size <=> editor.font-size;
 
-    callback editor-block-clicked(index: int, x: length, y: length);
-    callback editor-block-dragged(index: int, x: length, y: length);
-    callback editor-block-double-clicked(index: int, x: length, y: length);
+    callback editor-content-pressed(x: length, y: length);
+    callback editor-content-dragged(x: length, y: length);
+    callback editor-content-double-clicked(x: length, y: length);
     callback editor-deco-clicked(index: int, payload: string);
     callback editor-overlay-edited(text: string);
     callback editor-overlay-key-pressed(event: KeyEvent) -> EventResult;
@@ -58,15 +58,16 @@ export component AppWindow inherits Window {
         editor.debug-key(text, "", false, false, false);
     }
     public function editor-click-block(index: int, x: length, y: length) {
-        editor.block-clicked(index, x, y);
+        // test hook (unused by the current harness): kept for API compatibility
+        editor.content-pressed(x, y);
     }
 
     editor := MarkdownEditor {
         source <=> root.document;
         font-size: 14px;
-        block-clicked(i, x, y) => { root.editor-block-clicked(i, x, y); }
-        block-dragged(i, x, y) => { root.editor-block-dragged(i, x, y); }
-        block-double-clicked(i, x, y) => { root.editor-block-double-clicked(i, x, y); }
+        content-pressed(x, y) => { root.editor-content-pressed(x, y); }
+        content-dragged(x, y) => { root.editor-content-dragged(x, y); }
+        content-double-clicked(x, y) => { root.editor-content-double-clicked(x, y); }
         deco-clicked(i, p) => { root.editor-deco-clicked(i, p); }
         overlay-edited(t) => { root.editor-overlay-edited(t); }
         overlay-key-pressed(ev) => { return root.editor-overlay-key-pressed(ev); }

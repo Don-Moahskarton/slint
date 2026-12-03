@@ -16,7 +16,7 @@ use slint::private_unstable_api::re_exports::{Coord, EventResult, KeyEvent};
 
 use slint::platform::Key;
 use slint::ComponentHandle;
-use slint::{Brush, Color, ModelRc, SharedString, VecModel};
+use slint::{Brush, Color, Model, ModelRc, SharedString, VecModel};
 
 use crate::{AppWindow, MdBlockView, MdBtn, MdCaret, MdDeco, MdRun, MdSelRect};
 
@@ -52,6 +52,8 @@ pub struct Controller {
     /// set by action("save"); the wiring invokes the callback after dropping
     /// its RefCell borrow (re-entrant invoke would be dropped)
     pending_save: std::cell::Cell<bool>,
+    /// last pointer press (time, content x, y) for manual double-click detection
+    last_press: Option<(std::time::Instant, f32, f32)>,
 }
 
 impl Controller {
@@ -92,6 +94,7 @@ impl Controller {
             syncing: false,
             last_overlay_text: String::new(),
             pending_save: std::cell::Cell::new(false),
+            last_press: None,
         }
     }
 
@@ -492,6 +495,11 @@ impl Controller {
             // no plain-text mode exists; Esc just collapses the selection
             self.ed.sel = Selection::caret(self.ed.sel.head);
         } else if !text.is_empty() && !ctrl && !alt {
+            // a bare Shift keypress (or Shift+Space) must not insert anything:
+            // whitespace-only text with only Shift held is a modifier artifact
+            if shift && text.chars().all(|c| c.is_whitespace()) {
+                return EventResult::Reject;
+            }
             self.ed.insert_text(&text);
         } else {
             return EventResult::Reject;
@@ -598,46 +606,48 @@ impl Controller {
         }
     }
 
-    pub fn click(&mut self, block_index: i32, x: f32, y: f32, ui: &AppWindow) {
-        // x,y are relative to the block delegate (= layout-local coords)
+    /// Find the block at content-absolute (cx, cy) and return (block index,
+    /// block-local x, block-local y), clamping to the document at the edges.
+    fn block_at_point(&mut self, cx: f32, cy: f32) -> Option<(usize, f32, f32)> {
         let src = self.ed.source();
         let parsed = self.ed.ctx.parsed.clone();
         let font = self.font.clone();
-        let bi = block_index as usize;
-        if bi >= parsed.blocks.len() {
-            return;
-        }
+        let width = self.content_width;
+        let caret = self.ed.sel.head;
+        let wf = |b: &Block| block_layout_w(width, b);
+        self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
+            let mut acc = PAD_TOP;
+            for (i, block) in parsed.blocks.iter().enumerate() {
+                let (top, bottom) = block_spacing(&block.kind, &font);
+                let by = acc + top;
+                let h = layouts.get(i).map(|l| l.height).unwrap_or(0.0);
+                if cy >= by && cy <= by + h {
+                    return Some((i, cx - block_x_for(block), cy - by));
+                }
+                if cy < by {
+                    return Some((i, cx - block_x_for(block), 0.0));
+                }
+                acc = by + h + bottom;
+            }
+            // below the last block: clamp into it
+            parsed.blocks.last().map(|block| {
+                let i = parsed.blocks.len() - 1;
+                let h = layouts.get(i).map(|l| l.height).unwrap_or(0.0);
+                (i, cx - block_x_for(block), h.max(0.0))
+            })
+        })
+    }
+
+    /// Hit-test content-absolute (cx, cy) to a source offset (table-aware).
+    fn hit_at(&mut self, cx: f32, cy: f32) -> Option<usize> {
+        let (bi, x, y) = self.block_at_point(cx, cy)?;
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let font = self.font.clone();
         let block = parsed.blocks[bi].clone();
         let layout_w = block_layout_w(self.content_width, &block);
-        // clicking a rendered task checkbox toggles it (interactive checkbox)
-        if matches!(block.kind, BlockKind::ListItem { .. }) {
-            let check_hit = self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
-                for l in &block.lines {
-                    let le = if l.end > l.start && src.as_bytes().get(l.end - 1) == Some(&b'\n') { l.end - 1 } else { l.end };
-                    let prefix = scan_line_prefix(&src, l.start, le);
-                    if let Some((mrange, ListKind::Task { .. }, _)) = prefix.list_marker() {
-                        let (mx, my, _, mh) = bl.caret_rect(mrange.start, block.range.start);
-                        let box_w = font.size * 0.9;
-                        let bx = mx - box_w - 3.0;
-                        let by = my + (mh - box_w) / 2.0;
-                        if x >= bx - 4.0 && x <= mx + 2.0 && y >= by - 3.0 && y <= by + box_w + 3.0 {
-                            return Some(mrange.start);
-                        }
-                    }
-                }
-                None
-            });
-            if let Some(off) = check_hit {
-                self.ed.sel = Selection::caret(off);
-                self.ed.toggle_task_check();
-                self.reproject(ui);
-                ui.invoke_editor_focus();
-                return;
-            }
-        }
-        // table blocks are painted as a grid: hit-test in grid coordinates
-        let off = if matches!(block.kind, BlockKind::Table { .. }) {
-            self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+        Some(self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+            if matches!(block.kind, BlockKind::Table { .. }) {
                 if let Some(grid) = slint_markdown_core::table::parse_table(&src, &block) {
                     let (col_w, col_x, _) = grid_columns(&grid, &font);
                     let pad = font.size * 0.55 * 2.0;
@@ -645,14 +655,76 @@ impl Controller {
                         return h;
                     }
                 }
-                bl.hit(x, y, block.range.start)
+            }
+            bl.hit(x, y, block.range.start)
+        }))
+    }
+
+    /// Pointer press at content-absolute (cx, cy): place the caret (or toggle
+    /// a task checkbox when the gutter box is hit). A second press within a
+    /// short time and distance of the previous one is treated as a
+    /// double-click and selects the word — detected here so it works on every
+    /// backend, not just ones that report click counts.
+    pub fn press_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
+        let now = std::time::Instant::now();
+        let is_double = self
+            .last_press
+            .map(|(t, px, py)| {
+                now.duration_since(t).as_millis() < 500
+                    && (px - cx).abs() < 6.0
+                    && (py - cy).abs() < 6.0
             })
-        } else {
-            self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
-                bl.hit(x, y, block.range.start)
-            })
-        };
+            .unwrap_or(false);
+        self.last_press = Some((now, cx, cy));
+
+        // task checkbox in the gutter?
+        if let Some((bi, x, y)) = self.block_at_point(cx, cy) {
+            let src = self.ed.source();
+            let parsed = self.ed.ctx.parsed.clone();
+            let font = self.font.clone();
+            let block = parsed.blocks[bi].clone();
+            if matches!(block.kind, BlockKind::ListItem { .. }) {
+                let layout_w = block_layout_w(self.content_width, &block);
+                let check_hit = self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+                    for l in &block.lines {
+                        let le = if l.end > l.start && matches!(src.as_bytes().get(l.end - 1), Some(b'\n') | Some(b'\r')) { l.end - 1 } else { l.end };
+                        let prefix = scan_line_prefix(&src, l.start, le);
+                        if let Some((mrange, ListKind::Task { .. }, _)) = prefix.list_marker() {
+                            let (mx, my, _, mh) = bl.caret_rect(mrange.start, block.range.start);
+                            let box_w = font.size * 0.9;
+                            let bx = mx - box_w - 3.0;
+                            let by = my + (mh - box_w) / 2.0;
+                            if x >= bx - 4.0 && x <= mx + 2.0 && y >= by - 3.0 && y <= by + box_w + 3.0 {
+                                return Some(mrange.start);
+                            }
+                        }
+                    }
+                    None
+                });
+                if let Some(off) = check_hit {
+                    self.ed.sel = Selection::caret(off);
+                    self.ed.toggle_task_check();
+                    self.reproject(ui);
+                    ui.invoke_editor_focus();
+                    return;
+                }
+            }
+        }
+        let Some(off) = self.hit_at(cx, cy) else { return };
         self.ed.sel = Selection::caret(off);
+        if is_double {
+            self.ed.select_word();
+        }
+        self.reproject(ui);
+        ui.invoke_editor_focus();
+    }
+
+    /// Double-click at content-absolute (cx, cy): place caret, select word.
+    pub fn double_click_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
+        if let Some(off) = self.hit_at(cx, cy) {
+            self.ed.sel = Selection::caret(off);
+        }
+        self.ed.select_word();
         self.reproject(ui);
         ui.invoke_editor_focus();
     }
@@ -771,10 +843,16 @@ impl Controller {
 
     /// Double-click: place the caret, then select the word under it.
     pub fn double_click(&mut self, block_index: i32, x: f32, y: f32, ui: &AppWindow) {
-        self.click(block_index, x, y, ui);
-        self.ed.select_word();
-        self.reproject(ui);
-        ui.invoke_editor_focus();
+        // legacy block-relative entry point (test hook): convert to content coords
+        let blocks = ui.get_blocks();
+        for b in blocks.iter() {
+            if b.index == block_index {
+                let cx = b.x as f32 + x;
+                let cy = b.y as f32 + y;
+                self.double_click_at(cx, cy, ui);
+                return;
+            }
+        }
     }
 
     /// Mouse wheel over the viewport: scroll `viewport-y` (clamped).

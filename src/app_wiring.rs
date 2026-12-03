@@ -24,27 +24,27 @@ pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
-        app.on_editor_block_clicked(move |index, x, y| {
+        app.on_editor_content_pressed(move |x, y| {
             if let Ok(mut c) = c.try_borrow_mut() {
-                c.click(index, x, y, &app2);
+                c.press_at(x as f32, y as f32, &app2);
             }
         });
     }
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
-        app.on_editor_block_dragged(move |index, x, y| {
+        app.on_editor_content_dragged(move |x, y| {
             if let Ok(mut c) = c.try_borrow_mut() {
-                c.drag(index, x, y, &app2);
+                c.drag(-1, x as f32, y as f32, &app2);
             }
         });
     }
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
-        app.on_editor_block_double_clicked(move |index, x, y| {
+        app.on_editor_content_double_clicked(move |x, y| {
             if let Ok(mut c) = c.try_borrow_mut() {
-                c.double_click(index, x, y, &app2);
+                c.double_click_at(x as f32, y as f32, &app2);
             }
         });
     }

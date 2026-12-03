@@ -121,11 +121,10 @@ export component MarkdownEditor inherits Rectangle {
     in property <color> grid-color: #d8d8d8;
 
     // input routing (wired from Rust)
-    callback block-clicked(index: int, x: length, y: length);
-    // drag coords are CONTENT-absolute (mouse + block origin), so a drag can
-    // cross block boundaries and still hit-test correctly on the Rust side
-    callback block-dragged(index: int, x: length, y: length);
-    callback block-double-clicked(index: int, x: length, y: length);
+    // content-absolute pointer input (one layer over all blocks)
+    callback content-pressed(x: length, y: length);
+    callback content-dragged(x: length, y: length);
+    callback content-double-clicked(x: length, y: length);
     callback deco-clicked(index: int, payload: string);
     callback overlay-edited(text: string);
     callback overlay-key-pressed(event: KeyEvent) -> EventResult;
@@ -279,41 +278,33 @@ export component MarkdownEditor inherits Rectangle {
                 }
 
                 // the styled projection, one delegate per block: background
-                // band + hit area. Runs/decos use content-absolute coordinates
-                // and are placed at the top level of the content below.
+                // band only. Runs/decos use content-absolute coordinates and
+                // are placed at the top level of the content below.
                 for b in root.blocks: Rectangle {
                     x: b.x; y: b.y; width: b.width; height: b.height;
                     background: b.active ? #f4f7ff : transparent;
+                }
 
-                    ta := TouchArea {
-                        width: parent.width; height: parent.height;
-                        enabled: true;
-                        // place the caret on PRESS (not on release): a drag
-                        // then extends the selection via moved, and releasing
-                        // after a drag must not reset the caret (no clicked
-                        // handler for that reason)
-                        pointer-event(e) => {
-                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
-                                root.press-x = self.mouse-x;
-                                root.press-y = self.mouse-y;
-                                root.block-clicked(b.index, self.mouse-x, self.mouse-y);
-                            }
-                        }
-                        double-clicked => { root.block-double-clicked(b.index, self.mouse-x, self.mouse-y); }
-                        moved => {
-                            if (self.pressed) {
-                                root.block-dragged(b.index, self.mouse-x + b.x, self.mouse-y + b.y);
-                            }
+                // Single input layer over ALL blocks (content-absolute coords):
+                // - press places the caret (checkbox toggle in the gutter)
+                // - every pointer MOVE while pressed extends the selection —
+                //   via pointer-event (not `moved`), which fires even when the
+                //   pointer leaves the originating block, so drag-select works
+                //   across blocks; release never resets the selection
+                // - double-click selects the word
+                content-ta := TouchArea {
+                    width: parent.width; height: parent.height;
+                    enabled: true;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                            root.press-x = self.mouse-x;
+                            root.press-y = self.mouse-y;
+                            root.content-pressed(self.mouse-x, self.mouse-y);
+                        } else if (e.kind == PointerEventKind.move && self.pressed) {
+                            root.content-dragged(self.mouse-x, self.mouse-y);
                         }
                     }
-
-                    // gutter hit area (left of the block): covers the rendered
-                    // bullet / number / checkbox, so clicking the checkbox
-                    // toggles it; coords are converted back to block-local
-                    gutter-ta := TouchArea {
-                        x: -24px; y: 0; width: 24px; height: parent.height;
-                        clicked => { root.block-clicked(b.index, self.mouse-x - 24px, self.mouse-y); }
-                    }
+                    double-clicked => { root.content-double-clicked(self.mouse-x, self.mouse-y); }
                 }
 
                 // selection highlight: above the active-block band, under
