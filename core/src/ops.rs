@@ -165,6 +165,17 @@ pub fn select_word(doc: &mut Doc, sel: &mut Selection) {
 /// structure-aware newline insertion (paste support).
 pub fn insert_text(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &mut OpCtx) {
     delete_selection(doc, sel);
+    // Pasted text with newlines inside a table cell cannot contain raw
+    // newlines (a table row is one line) — collapse them to spaces.
+    let (_, block) = ctx.block_at(sel.head);
+    let in_table = matches!(block.kind, BlockKind::Table { .. });
+    let owned: String;
+    let text: &str = if in_table {
+        owned = text.replace('\n', " ");
+        &owned
+    } else {
+        text
+    };
     let mut at = sel.head;
     let parts: Vec<&str> = text.split('\n').collect();
     for (i, part) in parts.iter().enumerate() {
@@ -194,11 +205,15 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     let le = line_end_no_nl(&ctx.src, &line);
     let prefix = scan_line_prefix(&ctx.src, line.start, le);
     let content_start = prefix.range.end;
+    // if the caret is inside the prefix (before content), split at the content
+    // start instead — otherwise the newline lands inside the marker and the
+    // copied prefix duplicates onto the original line
+    let at = caret.max(content_start);
 
     match &block_kind {
         BlockKind::CodeBlock { .. } => {
-            doc.insert(caret, "\n");
-            sel.collapse(caret + 1);
+            doc.insert(at, "\n");
+            sel.collapse(at + 1);
         }
         BlockKind::Table { .. } => {
             table_enter(doc, sel, ctx, bi);
@@ -211,18 +226,17 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 if let Some((mrange, _, task)) = prefix.list_marker() {
                     let mut r = mrange.clone();
                     if let Some(t) = task {
-                        r.end = t.end;
+                        r.end = r.end.max(t.end);
                     }
-                    let d = r.end - r.start;
-                    doc.delete(r);
+                    doc.delete(r.clone());
                     ctx.refresh(doc);
-                    sel.collapse(caret.saturating_sub(d).min(doc.text.len()));
+                    sel.collapse(caret_after_delete(caret, &r));
                     return;
                 }
             }
             // split the line, then give the new line the same marker
-            doc.insert(caret, "\n");
-            let new_line_start = caret + 1;
+            doc.insert(at, "\n");
+            let new_line_start = at + 1;
             let marker_text = match prefix.list_marker() {
                 Some((_, ListKind::Bullet, _)) => "- ".to_string(),
                 Some((_, ListKind::Ordered { delimiter, .. }, _)) => {
@@ -253,8 +267,8 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         }
         BlockKind::Heading { .. } => {
             // plain split: the new line becomes a paragraph (ATX headings are single-line)
-            doc.insert(caret, "\n");
-            sel.collapse(caret + 1);
+            doc.insert(at, "\n");
+            sel.collapse(at + 1);
         }
         _ => {
             // Paragraph / Blank / others
@@ -263,15 +277,14 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             if has_quote && content_empty && caret <= content_start {
                 // exit the quote: remove one quote token (the first)
                 if let Some(qr) = prefix.quotes().next().cloned() {
-                    let d = qr.end - qr.start;
-                    doc.delete(qr);
+                    doc.delete(qr.clone());
                     ctx.refresh(doc);
-                    sel.collapse(caret.saturating_sub(d).min(doc.text.len()));
+                    sel.collapse(caret_after_delete(caret, &qr));
                     return;
                 }
             }
-            doc.insert(caret, "\n");
-            let new_line_start = caret + 1;
+            doc.insert(at, "\n");
+            let new_line_start = at + 1;
             if has_quote {
                 let quotes: String = prefix.quotes().map(|qr| &ctx.src[qr.clone()]).collect();
                 if !quotes.is_empty() {
@@ -308,6 +321,11 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     let content_start = prefix.range.end;
 
     if caret == line.start {
+        // never merge lines inside a table — that would fuse rows and
+        // destroy the table structure
+        if matches!(block.kind, BlockKind::Table { .. }) {
+            return;
+        }
         // merge with previous line
         if caret > 0 && ctx.src.as_bytes().get(caret - 1) == Some(&b'\n') {
             doc.delete(caret - 1..caret);
@@ -331,39 +349,39 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                     _ => 0,
                 })
                 .sum();
-            let mut deleted = 0usize;
+            let mut drange = caret..caret;
             if indent_before >= 2 {
                 // remove 2 spaces from the first indent token
                 if let Some(PrefixToken::Indent(r)) = prefix.tokens.iter().find(|t| matches!(t, PrefixToken::Indent(_))) {
                     let r = r.clone();
                     doc.delete(r.start..r.start + 2);
-                    deleted = 2;
+                    drange = r.start..r.start + 2;
                 }
             } else {
                 let mut r = mrange.clone();
                 if let Some(t) = task {
-                    r.end = t.end;
+                    r.end = r.end.max(t.end);
                 }
-                deleted = r.end - r.start;
+                drange = r.clone();
                 doc.delete(r);
                 let _ = kind;
             }
             ctx.refresh(doc);
-            sel.collapse(caret.saturating_sub(deleted).min(doc.text.len()));
+            sel.collapse(caret_after_delete(caret, &drange));
             return;
         }
         if let Some(qr) = prefix.quotes().next().cloned() {
             let d = qr.end - qr.start;
-            doc.delete(qr);
+            doc.delete(qr.clone());
             ctx.refresh(doc);
-            sel.collapse(caret.saturating_sub(d).min(doc.text.len()));
+            let _ = d;
+            sel.collapse(caret_after_delete(caret, &qr));
             return;
         }
         if let Some((hr, _)) = prefix.heading() {
-            let d = hr.end - hr.start;
             doc.delete(hr.clone());
             ctx.refresh(doc);
-            sel.collapse(caret.saturating_sub(d).min(doc.text.len()));
+            sel.collapse(caret_after_delete(caret, &hr));
             return;
         }
     }
@@ -391,6 +409,10 @@ pub fn delete_forward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     let line = block.lines.get(li).cloned().unwrap_or(block.range.clone());
     let le = line_end_no_nl(&ctx.src, &line);
     if caret == le {
+        // never merge lines inside a table (would fuse header/delimiter/rows)
+        if matches!(block.kind, BlockKind::Table { .. }) {
+            return;
+        }
         // at end of line content: delete the newline (merge next line up)
         if le < len && ctx.src.as_bytes().get(le) == Some(&b'\n') {
             doc.delete(le..le + 1);
@@ -423,14 +445,23 @@ pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: Mar
     let src = ctx.src.clone();
     let (s, e) = (sel.start(), sel.end());
     if s != e {
-        let wrapped = s >= marker.len()
+        // unwrap if the selection is immediately surrounded by the marker, OR
+        // if the selection itself is the whole construct including its markers
+        let outer = s >= marker.len()
             && e + marker.len() <= src.len()
             && &src[s - marker.len()..s] == marker
             && &src[e..e + marker.len()] == marker;
-        if wrapped {
+        let inner = e - s >= 2 * marker.len()
+            && &src[s..s + marker.len()] == marker
+            && &src[e - marker.len()..e] == marker;
+        if outer {
             doc.delete(e..e + marker.len());
             doc.delete(s - marker.len()..s);
             *sel = Selection::range(s - marker.len(), e - marker.len());
+        } else if inner {
+            doc.delete(e - marker.len()..e);
+            doc.delete(s..s + marker.len());
+            *sel = Selection::range(s, e - 2 * marker.len());
         } else {
             doc.insert(e, marker);
             doc.insert(s, marker);
@@ -547,6 +578,18 @@ pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCt
 
 /// Shift an offset through a list of (at, deleted_len, inserted_len) edits
 /// applied at increasing positions within one line.
+// Caret position after deleting `range`: full shift if the caret was past it,
+// clamped to the range start if it was inside it.
+fn caret_after_delete(caret: usize, range: &std::ops::Range<usize>) -> usize {
+    if caret >= range.end {
+        caret - (range.end - range.start)
+    } else if caret > range.start {
+        range.start
+    } else {
+        caret
+    }
+}
+
 fn shift_offset(o: usize, edits: &[(usize, usize, usize)]) -> usize {
     let mut o = o;
     for &(at, del, ins) in edits {

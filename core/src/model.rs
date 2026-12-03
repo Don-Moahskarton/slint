@@ -109,8 +109,9 @@ pub fn scan_line_prefix(src: &str, line_start: usize, line_end: usize) -> LinePr
 
     // A line's prefix is a sequence of: indent, then any number of
     // quote/list/heading tokens, each possibly preceded by more indent.
-    // We stop at the first thing that is content.
-    for _ in 0..16 {
+    // We stop at the first thing that is content (every branch below either
+    // continues or breaks, so deeply nested quotes are handled without a cap).
+    loop {
         // consume indent (spaces; tab counts as one char here)
         let indent_start = pos;
         while pos < end && (bytes[pos] == b' ' || bytes[pos] == b'\t') && bytes[pos] != b'\n' {
@@ -173,6 +174,15 @@ pub fn scan_line_prefix(src: &str, line_start: usize, line_end: usize) -> LinePr
             }
             break;
         }
+        // thematic break as a line: --- *** ___ (only when nothing but indent
+        // consumed yet) — checked BEFORE the list marker so "- - -" / "* * *"
+        // scan as a rule, matching pulldown-cmark
+        if tokens.iter().all(|t| matches!(t, PrefixToken::Indent(_))) {
+            if let Some(r) = scan_thematic_break(src, pos, end) {
+                tokens.push(PrefixToken::Indent(r)); // reuse Indent slot as "whole line is a rule"
+                break;
+            }
+        }
         // list marker: bullet or ordered
         let marker = scan_list_marker(src, pos, end);
         if let Some((range, kind, task_range)) = marker {
@@ -187,13 +197,6 @@ pub fn scan_line_prefix(src: &str, line_start: usize, line_end: usize) -> LinePr
                 r.end = pos;
             }
             break;
-        }
-        // thematic break as a line: --- *** ___ (only when nothing else consumed yet)
-        if tokens.iter().all(|t| matches!(t, PrefixToken::Indent(_))) {
-            if let Some(r) = scan_thematic_break(src, pos, end) {
-                tokens.push(PrefixToken::Indent(r)); // reuse Indent slot as "whole line is a rule"
-                break;
-            }
         }
         break;
     }
@@ -384,8 +387,10 @@ impl Block {
 
     /// Index of the line (within `lines`) containing byte offset `off`.
     pub fn line_index_at(&self, off: usize) -> usize {
+        // half-open per line (a line's trailing newline belongs to the next
+        // line), matching contains_caret's block-boundary convention
         for (i, l) in self.lines.iter().enumerate() {
-            if off >= l.start && off <= l.end {
+            if off >= l.start && off < l.end {
                 return i;
             }
         }
@@ -513,7 +518,7 @@ impl ParsedDoc {
 /// caret's own line only.
 pub fn conceal_ranges(block: &Block, src: &str, caret: Option<usize>) -> Vec<ByteRange> {
     let mut out: Vec<ByteRange> = Vec::new();
-    let in_block = caret.map(|c| block.contains(c)).unwrap_or(false);
+    let in_block = caret.map(|c| block.contains_caret(c)).unwrap_or(false);
     let caret_line = caret.map(|c| block.line_index_at(c));
 
     // Block-level prefix tokens, per line.
@@ -564,5 +569,17 @@ pub fn conceal_ranges(block: &Block, src: &str, caret: Option<usize>) -> Vec<Byt
     }
 
     out.sort_by_key(|r| r.start);
-    out
+    // merge overlapping/adjacent duplicates (fence lines are concealed both by
+    // the per-line prefix scan and the special-kind ranges)
+    let mut merged: Vec<ByteRange> = Vec::new();
+    for r in out {
+        if let Some(last) = merged.last_mut() {
+            if r.start <= last.end {
+                last.end = last.end.max(r.end);
+                continue;
+            }
+        }
+        merged.push(r);
+    }
+    merged
 }

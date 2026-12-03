@@ -126,19 +126,22 @@ pub fn parse_delimiter_alignments(src: &str, delimiter: &ByteRange) -> Vec<Colum
     out
 }
 
-/// Serialize a grid back to canonical GFM table source (without trailing
-/// newline), realigning columns with padding.
+/// Serialize a grid back to canonical GFM table source. The output ends with
+/// a trailing newline after the last row (so it can replace a block range
+/// that includes one); callers replacing a range without a trailing newline
+/// pop it (see `ops::replace_table`). Columns are realigned with padding.
 pub fn serialize_table(grid: &TableGrid) -> String {
     let ncols = grid.rows.iter().map(|r| r.len()).max().unwrap_or(0);
     let mut aligns = grid.alignments.clone();
     while aligns.len() < ncols {
         aligns.push(ColumnAlign::None);
     }
-    // column widths from raw cell text (trimmed)
+    // column widths from cell text length in CHARS (not bytes — CJK text is
+    // 3 bytes per char and would misalign the padding)
     let mut widths = vec![3usize; ncols]; // at least room for "---"
     for row in &grid.rows {
         for (ci, cell) in row.iter().enumerate() {
-            widths[ci] = widths[ci].max(cell.text.len().max(3));
+            widths[ci] = widths[ci].max(cell.text.chars().count().max(3));
         }
     }
     let fmt_cell = |text: &str, ci: usize| -> String {
@@ -195,7 +198,8 @@ pub fn escape_cell_text(text: &str) -> String {
 }
 
 /// Find the cell containing byte offset `off` in the grid.
-/// Returns (row, col).
+/// Returns (row, col). Offsets on pipes/between cells fall back to the
+/// nearest cell on the same row.
 pub fn cell_at(grid: &TableGrid, off: usize) -> Option<(usize, usize)> {
     for (ri, row) in grid.rows.iter().enumerate() {
         for (ci, cell) in row.iter().enumerate() {
@@ -204,7 +208,21 @@ pub fn cell_at(grid: &TableGrid, off: usize) -> Option<(usize, usize)> {
             }
         }
     }
-    None
+    // fallback: nearest cell on the row whose range contains or precedes off
+    let mut best: Option<(usize, usize, usize)> = None; // (ri, ci, distance)
+    for (ri, row) in grid.rows.iter().enumerate() {
+        for (ci, cell) in row.iter().enumerate() {
+            let d = if off < cell.range.start {
+                cell.range.start - off
+            } else {
+                off - cell.range.end
+            };
+            if best.map(|(_, _, bd)| d < bd).unwrap_or(true) {
+                best = Some((ri, ci, d));
+            }
+        }
+    }
+    best.map(|(ri, ci, _)| (ri, ci))
 }
 
 /// Replace the table block's source with `new_text` (must have same line

@@ -53,10 +53,12 @@ impl Document {
         off
     }
 
-    /// The source text of `range` (byte range) as an owned string.
+    /// The source text of `range` (byte range) as an owned string. Both ends
+    /// are clamped to the document length AND to char boundaries (ropey's
+    /// byte_slice panics on a mid-char range).
     pub fn slice(&self, range: Range<usize>) -> String {
-        let s = range.start.min(self.len());
-        let e = range.end.min(self.len());
+        let s = self.clamp_boundary(range.start.min(self.len()));
+        let e = self.clamp_boundary(range.end.min(self.len()));
         if s >= e {
             return String::new();
         }
@@ -127,19 +129,15 @@ impl Document {
         0
     }
 
-    /// Smallest grapheme-cluster boundary `>= off`.
+    /// Smallest grapheme-cluster boundary `> off` (so a caret mid-cluster
+    /// moves past the whole cluster, never into the middle of it).
     pub fn next_grapheme_boundary(&self, off: usize) -> usize {
         let off = off.min(self.len());
         let s = self.rope.to_string();
-        let mut start = off;
-        while start < s.len() && !s.is_char_boundary(start) {
-            start += 1;
-        }
-        for (start2, g) in s[start..].grapheme_indices(true) {
-            if start2 > 0 {
-                return start + start2;
+        for (i, _) in s.grapheme_indices(true) {
+            if i > off {
+                return i;
             }
-            let _ = g;
         }
         s.len()
     }

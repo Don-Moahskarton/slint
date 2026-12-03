@@ -4,7 +4,11 @@
 
 /// Schemes a link may use to be rendered as a link.
 pub fn is_safe_url(url: &str) -> bool {
-    let u = url.trim();
+    // browsers strip ASCII tab/newline/CR from URLs before parsing the
+    // scheme, so "java\tscript:…" is a live javascript: URL — strip them
+    // ourselves before any check.
+    let cleaned: String = url.chars().filter(|c| !matches!(c, '\t' | '\n' | '\r')).collect();
+    let u = cleaned.trim();
     if u.is_empty() {
         return true; // empty / anchor-only links are safe
     }

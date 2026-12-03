@@ -376,7 +376,8 @@ impl Controller {
         } else if is(Key::PageDown) {
             self.ed.move_doc_end();
         } else if is(Key::Escape) {
-            ui.set_source_mode(!ui.get_source_mode());
+            // no plain-text mode exists; Esc just collapses the selection
+            self.ed.sel = Selection::caret(self.ed.sel.head);
         } else if !text.is_empty() && !ctrl && !alt {
             self.ed.insert_text(&text);
         } else {
@@ -521,9 +522,6 @@ impl Controller {
             }
             "redo" => {
                 self.ed.redo();
-            }
-            "source-mode" => {
-                ui.set_source_mode(!ui.get_source_mode());
             }
             "save" => {
                 ui.invoke_editor_save_requested();

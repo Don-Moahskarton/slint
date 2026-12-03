@@ -65,17 +65,23 @@ impl UndoStack {
         self.redo.clear();
         let coalesce = match (tx.coalesce_key, self.undo.last()) {
             (Some(k), Some(last)) if Some(k) == last.coalesce_key && k != keys::NONE => {
-                // contiguous? the new transaction's first edit must start where
-                // the last transaction's last edit ended (or at its start for
-                // backward deletes — both are "adjacent caret movements").
-                match (last.edits.last(), tx.edits.first()) {
+                // Coalesce only if the caret did not move between the two
+                // transactions (last.sel_after == tx.sel_before) AND the edits
+                // are contiguous: forward inserts continue at the end of the
+                // previous insert (f.start == l.start + l.new.len()); backward
+                // deletes chain when the new edit's original range ends where
+                // the previous one started (f.end == l.start); forward deletes
+                // repeat at the same offset (f.start == l.start && f.end == l.end).
+                let same_caret = last.sel_after == tx.sel_before;
+                let contiguous = match (last.edits.last(), tx.edits.first()) {
                     (Some(l), Some(f)) => {
-                        let l_end = l.start + l.new.len();
-                        let f_end = f.start + f.new.len();
-                        f.start == l_end || f_end == l.start || f.start == l.start
+                        f.start == l.start + l.new.len()
+                            || f.end == l.start
+                            || (f.start == l.start && f.end == l.end)
                     }
                     _ => false,
-                }
+                };
+                same_caret && contiguous
             }
             _ => false,
         };

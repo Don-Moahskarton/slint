@@ -207,3 +207,28 @@ fn conceal_block_prefix_only_on_caret_line() {
     assert_eq!(c0.len(), 1);
     assert_eq!(&src[c0[0].clone()], "> ");
 }
+
+#[test]
+fn unclosed_fence_has_no_close_fence() {
+    let src = "```rust\ncode here\n";
+    let doc = parse(src);
+    match &doc.blocks[0].kind {
+        slint_markdown_core::model::BlockKind::CodeBlock { close_fence, content, .. } => {
+            assert!(close_fence.is_none(), "unclosed fence must not treat the last line as closing");
+            assert_eq!(&src[content.clone()], "code here\n");
+        }
+        other => panic!("expected CodeBlock, got {other:?}"),
+    }
+    // and it must not conceal its own content when the caret is elsewhere
+    let c = conceal_ranges(&doc.blocks[0], src, Some(src.len()));
+    let hidden: usize = c.iter().map(|r| r.end - r.start).sum();
+    assert!(hidden < src.len(), "content must stay visible: concealed bytes = {hidden}");
+}
+
+#[test]
+fn is_safe_url_strips_tabs() {
+    assert!(!slint_markdown_core::sanitize::is_safe_url("java\tscript:alert(1)"));
+    assert!(!slint_markdown_core::sanitize::is_safe_url("java\nscript:alert(1)"));
+    assert!(slint_markdown_core::sanitize::is_safe_url("https://example.com"));
+    assert!(slint_markdown_core::sanitize::is_safe_url("/relative/path"));
+}

@@ -113,7 +113,7 @@ struct CacheEntry {
     block_end: usize,
     text_hash: u64,
     width: f32,
-    caret_in_block: bool,
+    caret: Option<usize>,
     font_size: f32,
     layout: BlockLayout,
 }
@@ -148,7 +148,7 @@ impl LayoutEngine {
         caret: Option<usize>,
     ) -> &BlockLayout {
         let block = &parsed.blocks[block_index];
-        let caret_in_block = caret.map(|c| block.contains(c)).unwrap_or(false);
+        let caret_key = caret; // conceal rules depend on the exact caret (line & construct)
         let block_text = &src[block.range.clone()];
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         use std::hash::{Hash, Hasher};
@@ -161,7 +161,7 @@ impl LayoutEngine {
                 && e.block_end == block.range.end
                 && e.text_hash == text_hash
                 && (e.width - width).abs() < 0.5
-                && e.caret_in_block == caret_in_block
+                && e.caret == caret_key
                 && (e.font_size - font.size).abs() < 0.01)
                 .then_some(())
         });
@@ -183,7 +183,7 @@ impl LayoutEngine {
                     block_end: block.range.end,
                     text_hash,
                     width,
-                    caret_in_block,
+                    caret: caret_key,
                     font_size: font.size,
                     layout,
                 },

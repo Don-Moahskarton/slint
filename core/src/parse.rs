@@ -376,6 +376,15 @@ impl<'a> ParserState<'a> {
                                 if let Some(b) = self.blocks.get_mut(bi) {
                                     let lines = split_lines(self.src, range.clone());
                                     if fenced && !lines.is_empty() {
+                                        // a closing fence exists only if the last line actually scans as one
+                                        let last = lines.last().unwrap().clone();
+                                        let last_end = last.end
+                                            - if self.src.as_bytes().get(last.end - 1) == Some(&b'\n') { 1 } else { 0 };
+                                        let is_close = lines.len() > 1
+                                            && matches!(
+                                                scan_line_prefix(&self.src, last.start, last_end).tokens.last(),
+                                                Some(crate::model::PrefixToken::Fence { .. })
+                                            );
                                         b.kind = BlockKind::CodeBlock {
                                             fenced: true,
                                             lang: {
@@ -383,12 +392,12 @@ impl<'a> ParserState<'a> {
                                                 first.trim_start_matches('`').trim_start_matches('~').trim().to_string()
                                             },
                                             open_fence: lines[0].clone(),
-                                            close_fence: if lines.len() > 1 { Some(lines.last().unwrap().clone()) } else { None },
                                             content: if lines.len() > 1 {
-                                                lines[0].end..lines.last().unwrap().start
+                                                lines[0].end..if is_close { last.start } else { range.end }
                                             } else {
                                                 range.start..range.end
                                             },
+                                            close_fence: if is_close { Some(last) } else { None },
                                         };
                                     }
                                 }

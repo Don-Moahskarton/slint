@@ -503,3 +503,121 @@ fn paste_multiline_in_list_continues_items() {
     let (s, _) = run("- one", 5, |e| e.paste("x\ny"));
     assert_eq!(s, "- onex\n- y");
 }
+
+// ---- regression tests for bugs found by review agents ----
+
+#[test]
+fn newline_at_prefix_start_does_not_duplicate_marker() {
+    // caret inside the list marker: Enter splits at content start, the new
+    // line gets the marker, the old line keeps its own (no "- - a")
+    let (s, sel) = run("- a\n", 0, |e| e.newline());
+    assert_eq!(s, "- \n- a\n");
+    assert_eq!(sel, Selection::caret(5)); // after the inserted marker on the new line
+    let (s2, _) = run("> a\n", 0, |e| e.newline());
+    assert_eq!(s2, "> \n> a\n");
+}
+
+#[test]
+fn newline_on_fence_line_goes_after_fence() {
+    let (s, _) = run("```rust\nx\n```\n", 3, |e| e.newline());
+    // caret was inside the open fence; newline lands at end of the fence line
+    assert_eq!(s, "```rust\n\nx\n```\n");
+}
+
+#[test]
+fn backspace_coalesces_into_one_undo() {
+    let mut ed = Editor::new("hello");
+    ed.sel = Selection::caret(5);
+    ed.backspace();
+    ed.backspace();
+    ed.backspace();
+    assert_eq!(ed.source(), "he");
+    assert_eq!(ed.undo_stack.undo_depth(), 1, "three backspaces should coalesce into one transaction");
+    ed.undo();
+    assert_eq!(ed.source(), "hello");
+}
+
+#[test]
+fn insert_does_not_coalesce_across_caret_move() {
+    let mut ed = Editor::new("");
+    ed.insert_text("a");
+    ed.move_left(false);
+    ed.insert_text("b");
+    assert_eq!(ed.undo_stack.undo_depth(), 2, "caret moved between inserts: must not coalesce");
+}
+
+#[test]
+fn delete_forward_does_not_merge_table_header() {
+    let src = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+    let header_end = src.find('\n').unwrap(); // EOL of header row
+    let (s, _) = run(src, header_end, |e| e.delete_forward());
+    assert_eq!(s, src, "delete-forward at header EOL must not fuse header+delimiter");
+    let row_start = src.find("| 1").unwrap();
+    let (s2, _) = run(src, row_start, |e| e.backspace());
+    assert_eq!(s2, src, "backspace at row start must not merge rows");
+}
+
+#[test]
+fn insert_text_newlines_in_table_become_spaces() {
+    let src = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+    let cell = src.find("1").unwrap();
+    let (s, _) = run(src, cell, |e| e.insert_text("x\ny"));
+    assert!(s.contains("x y"), "newline in cell should become a space, got: {s}");
+    assert!(s.lines().count() == 3, "table must stay 3 lines, got: {s}");
+}
+
+#[test]
+fn toggle_marker_unwraps_when_selection_includes_markers() {
+    let (s, sel) = run_sel("**b**", 0, 5, |e| e.toggle_strong());
+    assert_eq!(s, "b");
+    assert_eq!(sel, Selection::range(0, 1));
+}
+
+#[test]
+fn slice_mid_char_does_not_panic() {
+    let ed = Editor::new("aé b");
+    let s = ed.doc.text.slice(1..2); // mid-'é'
+    assert_eq!(s, "");
+    let s2 = ed.doc.text.slice(1..3);
+    assert_eq!(s2, "é");
+}
+
+#[test]
+fn next_grapheme_boundary_skips_whole_cluster() {
+    let ed = Editor::new("👨‍👩‍👧 x");
+    // offset 5 is inside the family emoji (cluster spans 0..19)
+    assert_eq!(ed.doc.text.next_grapheme_boundary(5), 18);
+    assert_eq!(ed.doc.text.next_grapheme_boundary(0), 18);
+    assert_eq!(ed.doc.text.next_grapheme_boundary(18), 19);
+}
+
+#[test]
+fn thematic_break_scans_as_rule_not_list() {
+    // "- - -" / "* * *" are thematic breaks per CommonMark, not bullet lists
+    for src in ["- - -\n", "* * *\n", "_ _ _\n", "- ---\n"] {
+        let parsed = slint_markdown_core::parse::parse(src);
+        assert!(
+            matches!(parsed.blocks[0].kind, slint_markdown_core::model::BlockKind::Rule { .. }),
+            "{src:?} should parse as Rule, got {:?}",
+            parsed.blocks[0].kind
+        );
+    }
+    // a plain bullet list must still scan as a list
+    let parsed = slint_markdown_core::parse::parse("- item\n");
+    assert!(matches!(
+        parsed.blocks[0].kind,
+        slint_markdown_core::model::BlockKind::ListItem { .. }
+    ));
+}
+
+#[test]
+fn line_start_home_end_use_caret_line() {
+    let (s, sel) = run("ab\ncd\n", 3, |e| {
+        e.move_line_start(false);
+    });
+    assert_eq!(sel, Selection::caret(3), "home at line start of 'cd' stays at 3");
+    let (_, sel2) = run("ab\ncd\n", 4, |e| {
+        e.move_line_end(false);
+    });
+    assert_eq!(sel2, Selection::caret(5), "end on 'cd' line goes to 5 (before newline), not into next line");
+}
