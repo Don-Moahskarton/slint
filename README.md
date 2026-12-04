@@ -38,7 +38,7 @@ them:
 - **Find & replace** (Ctrl+F, Ctrl+H): case-insensitive in-document search with
   match highlights, next/previous stepping, replace-one and replace-all;
   matches inside concealed markup are skipped.
-- **File**: open a Markdown file with `markdown-editor-v37.exe <file.md>`; Ctrl+S writes back.
+- **File**: open a Markdown file with `markdown-editor-v38.exe <file.md>`; Ctrl+S writes back.
 - **Triple-click** selects the line's visible content.
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition and clicking a definition's label jumps back to the ref; definitions render in a footnotes section at the end of the document.
 - **Inline HTML**: whitelisted formatting tags (`<b>/<strong>`, `<i>/<em>`, `<del>/<s>`, `<code>`) style their content like web editors; every tag is concealed, and non-whitelisted tags (e.g. `<u>`, `<br>`, comments) are concealed without effect. Block-level HTML stays hidden.
@@ -56,7 +56,9 @@ them:
   H1–H3/paragraph, bullet/ordered/task lists, quote, rule, code fence,
   table insert), undo/redo (coalesced typing runs), select-all, clipboard
   via the overlay, mouse wheel scrolling, click-to-position + drag selection
-  + Shift+click extend,
+  + Shift+click extend, right-click context menu (Cut/Copy/Paste/Bold/Italic/
+  Strikethrough/Code/Link/Remove link/Select all; Cut/Copy grey out without a
+  selection, a right-click inside a selection keeps it),
   drag-to-move of a selected range (press inside a selection and drag; a plain
   click inside a selection collapses the caret),
   live re-wrap on window resize, status bar (line/col + block kind + word
@@ -156,7 +158,7 @@ bash build.sh drive [script.txt]     # no script = built-in demo session
 
 ## Testable build
 
-`markdown-editor-v37.exe` at the repo root is a release build of the bench
+`markdown-editor-v38.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).

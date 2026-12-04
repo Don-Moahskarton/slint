@@ -56,6 +56,33 @@ pub fn wire(
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
+        app.on_editor_content_context(move |x, y| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.ctx_open_at(x as f32, y as f32, &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_ctx_action(move |name| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.ctx_action(&name.to_string(), &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_ctx_dismissed(move || {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.ctx_dismiss(&app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
         app.on_editor_content_released(move |x, y| {
             if let Ok(mut c) = c.try_borrow_mut() {
                 c.release_at(x as f32, y as f32, &app2);

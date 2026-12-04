@@ -18,7 +18,7 @@ use slint::platform::Key;
 use slint::ComponentHandle;
 use slint::{Brush, Color, Model, ModelRc, SharedString, VecModel};
 
-use crate::{AppWindow, MdBlockView, MdBtn, MdCaret, MdDeco, MdImage, MdLinkPopup, MdRun, MdSelRect};
+use crate::{AppWindow, MdBlockView, MdBtn, MdCaret, MdDeco, MdImage, MdLinkPopup, MdMenuItem, MdRun, MdSelRect};
 
 pub const PAD_LEFT: f32 = 12.0;
 pub const PAD_RIGHT: f32 = 12.0;
@@ -126,6 +126,8 @@ pub struct Controller {
     /// collapsing the caret)
     drag_src: Option<(std::ops::Range<usize>, usize)>,
     dragged: bool,
+    /// right-click context menu open
+    ctx_visible: bool,
     /// link construct the user dismissed the popup for (hidden until the
     /// caret leaves and re-enters a link)
     link_dismissed: Option<std::ops::Range<usize>>,
@@ -246,6 +248,7 @@ impl Controller {
             hover_interactive: false,
             drag_src: None,
             dragged: false,
+            ctx_visible: false,
             pal: Palette::light(),
             link_dismissed: None,
             overlay_is_disp: false,
@@ -853,6 +856,10 @@ impl Controller {
         } else if is(Key::PageDown) {
             self.page(false, shift, ui);
         } else if is(Key::Escape) {
+            if self.ctx_visible {
+                self.ctx_dismiss(ui);
+                return EventResult::Accept;
+            }
             if self.find_open {
                 self.find_close(ui);
                 return EventResult::Accept;
@@ -1206,6 +1213,7 @@ impl Controller {
     }
 
     pub fn press_at_mods(&mut self, cx: f32, cy: f32, ctrl: bool, shift: bool, ui: &AppWindow) {
+        self.ctx_dismiss(ui);
         let now = std::time::Instant::now();
         let click_count = match self.last_press {
             Some((t, px, py, n))
@@ -1521,6 +1529,7 @@ impl Controller {
 
     /// Mouse wheel over the viewport: scroll `viewport-y` (clamped).
     pub fn scroll(&mut self, delta_y: f32, ui: &AppWindow) {
+        self.ctx_dismiss(ui);
         // winit reports wheel deltas in logical pixels with POSITIVE delta_y
         // for wheel-up (scroll towards the document start), so viewport-y
         // moves opposite to the wheel: wheel up -> see earlier content
@@ -1553,6 +1562,81 @@ impl Controller {
         }
         self.reproject(ui);
         ui.invoke_editor_focus();
+    }
+
+    // ------------------------------------------------------------------
+    // Right-click context menu
+    // ------------------------------------------------------------------
+
+    /// Right-click at content-absolute (cx, cy): open the context menu. Like
+    /// web editors, a right-click outside the current selection moves the
+    /// caret there; a right-click inside a selection keeps it (so Cut/Copy
+    /// act on the selection).
+    pub fn ctx_open_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
+        let off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
+        let sel = self.ed.sel;
+        if sel.start() == sel.end() || off < sel.start() || off > sel.end() {
+            self.ed.sel = Selection::caret(off);
+        }
+        let has_sel = self.ed.sel.start() != self.ed.sel.end();
+        let in_link = self.ed.link_at_caret().is_some();
+        let item = |text: &str, action: &str, enabled: bool| MdMenuItem {
+            text: slint::SharedString::from(text),
+            action: slint::SharedString::from(action),
+            enabled,
+            separator: false,
+        };
+        let sep = || MdMenuItem {
+            text: slint::SharedString::new(),
+            action: slint::SharedString::new(),
+            enabled: false,
+            separator: true,
+        };
+        let mut items = vec![
+            item("Cut", "cut", has_sel),
+            item("Copy", "copy", has_sel),
+            item("Paste", "paste", true),
+            sep(),
+            item("Bold", "bold", true),
+            item("Italic", "italic", true),
+            item("Strikethrough", "strike", true),
+            item("Inline code", "code", true),
+            item("Link…", "link", true),
+            sep(),
+        ];
+        if in_link {
+            items.push(item("Remove link", "rmlink", true));
+            items.push(sep());
+        }
+        items.push(item("Select all", "select-all", true));
+        self.ctx_visible = true;
+        ui.set_editor_ctx_items(slint::ModelRc::new(slint::VecModel::from(items)));
+        ui.set_editor_ctx_x(len(cx));
+        ui.set_editor_ctx_y(len(cy));
+        ui.set_editor_ctx_visible(true);
+        self.reproject(ui);
+        ui.invoke_editor_focus();
+    }
+
+    /// A context-menu item was clicked: run its action and close the menu.
+    pub fn ctx_action(&mut self, name: &str, ui: &AppWindow) {
+        self.ctx_visible = false;
+        ui.set_editor_ctx_visible(false);
+        match name {
+            "rmlink" => {
+                self.link_popup_removed(ui);
+                return;
+            }
+            other => self.action(other, ui),
+        }
+        ui.invoke_editor_focus();
+    }
+
+    pub fn ctx_dismiss(&mut self, ui: &AppWindow) {
+        if self.ctx_visible {
+            self.ctx_visible = false;
+            ui.set_editor_ctx_visible(false);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1676,6 +1760,30 @@ impl Controller {
 
     pub fn action(&mut self, name: &str, ui: &AppWindow) {
         match name {
+            "cut" | "copy" => {
+                // same semantics as Ctrl+X / Ctrl+C: the raw Markdown source
+                // of the selection goes on the clipboard
+                let sel = self.ed.sel;
+                if sel.start() != sel.end() {
+                    let s = self.ed.source();
+                    clipboard_set(ui, &s[sel.start()..sel.end()]);
+                    if name == "cut" {
+                        self.ed
+                            .apply(Some(slint_markdown_core::undo::keys::DELETE_BACKWARD), |d, s2, _| {
+                                slint_markdown_core::ops::delete_selection(d, s2);
+                            });
+                        self.reproject(ui);
+                    }
+                }
+            }
+            "paste" => {
+                if let Some(t) = clipboard_get(ui) {
+                    if !t.is_empty() {
+                        self.ed.insert_text(&t);
+                        self.reproject(ui);
+                    }
+                }
+            }
             "bold" => self.ed.toggle_strong(),
             "italic" => self.ed.toggle_emphasis(),
             "strike" => self.ed.toggle_strikethrough(),

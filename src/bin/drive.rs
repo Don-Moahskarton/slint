@@ -515,6 +515,31 @@ fn main() {
                 let c = controller.borrow();
                 println!("release: sel {:?}", c.ed.sel);
             }
+            "ctx" => {
+                // ctx <cx> <cy>: right-click at CONTENT-absolute coords
+                let cx: f32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let cy: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                controller.borrow_mut().ctx_open_at(cx, cy, &app);
+                headless::pump();
+                println!("ctx ({cx},{cy}): visible={} items={}", app.get_editor_ctx_visible(), app.get_editor_ctx_items().iter().count());
+            }
+            "ctxinfo" => {
+                println!("ctx visible={} at ({},{})", app.get_editor_ctx_visible(), app.get_editor_ctx_x() as f32, app.get_editor_ctx_y() as f32);
+                for it in app.get_editor_ctx_items().iter() {
+                    println!("  {:?} action={:?} enabled={} sep={}", it.text, it.action, it.enabled, it.separator);
+                }
+            }
+            "ctxact" => {
+                let name = parts.get(1).copied().unwrap_or("");
+                controller.borrow_mut().ctx_action(name, &app);
+                headless::pump();
+                println!("ctxact {name}: visible={}", app.get_editor_ctx_visible());
+            }
+            "ctxdismiss" => {
+                controller.borrow_mut().ctx_dismiss(&app);
+                headless::pump();
+                println!("ctxdismiss: visible={}", app.get_editor_ctx_visible());
+            }
             "hitprobe" => {
                 // hitprobe <cx> <cy>: print block_at_point + hit_at internals
                 let cx: f32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0.0);

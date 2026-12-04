@@ -74,6 +74,15 @@ export struct MdLinkPopup {
     url: string,
 }
 
+/// One entry of the right-click context menu. `separator` renders a divider
+/// line and is never clickable; `enabled: false` greys the item out.
+export struct MdMenuItem {
+    text: string,
+    action: string,
+    enabled: bool,
+    separator: bool,
+}
+
 
 /// Full styling configuration for the editor: fonts plus a color for every
 /// markdown-styled element and the whole render surface / chrome. Two presets
@@ -182,6 +191,11 @@ export component MarkdownEditor inherits Rectangle {
     // link editor popup (shown when the caret is inside a link)
     in-out property <MdLinkPopup> link-popup: { visible: false, x: 0px, y: 0px, width: 280px, url: "" };
     in-out property <bool> find-visible: false;
+    // right-click context menu (content-absolute anchor; rendered screen-fixed)
+    in-out property <bool> ctx-visible: false;
+    in-out property <length> ctx-x: 0px;
+    in-out property <length> ctx-y: 0px;
+    in-out property <[MdMenuItem]> ctx-items: [];
     in-out property <string> find-query: "";
     in-out property <string> find-count: "";
     in-out property <[MdSelRect]> match-rects: [];
@@ -202,6 +216,9 @@ export component MarkdownEditor inherits Rectangle {
     callback content-hover(x: length, y: length);
     callback content-dropped(x: length, y: length, data: data-transfer) -> DragAction;
     callback content-double-clicked(x: length, y: length);
+    callback content-context(x: length, y: length);
+    callback ctx-action(name: string);
+    callback ctx-dismissed();
     callback deco-clicked(index: int, payload: string);
     callback overlay-edited(text: string);
     callback overlay-key-pressed(event: KeyEvent) -> EventResult;
@@ -482,7 +499,13 @@ export component MarkdownEditor inherits Rectangle {
                     enabled: true;
                     mouse-cursor: root.hover-interactive ? MouseCursor.pointer : MouseCursor.default;
                     pointer-event(e) => {
-                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                            root.content-context(self.mouse-x, self.mouse-y);
+                        } else if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                            if (root.ctx-visible) {
+                                root.ctx-visible = false;
+                                root.ctx-dismissed();
+                            }
                             root.press-x = self.mouse-x;
                             root.press-y = self.mouse-y;
                             root.content-pressed(self.mouse-x, self.mouse-y, e.modifiers.control, e.modifiers.shift);
@@ -695,6 +718,42 @@ export component MarkdownEditor inherits Rectangle {
                 }
             }
         }
+
+    // right-click context menu (screen-fixed, on top of everything)
+    if root.ctx-visible: Rectangle {
+        property <length> item-h: 26px;
+        x: min(root.ctx-x, root.width - self.width - 4px);
+        y: min(max(viewport.y + root.ctx-y - root.viewport-y, 0px), root.height - self.height - 4px);
+        width: 190px;
+        height: root.ctx-items.length * item-h;
+        background: root.theme.toolbar-bg;
+        border-color: root.theme.toolbar-border;
+        border-width: 1px;
+        border-radius: 5px;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: #00000044;
+        clip: true;
+        for item[idx] in root.ctx-items: Rectangle {
+            y: idx * parent.item-h;
+            x: 0; width: parent.width; height: parent.item-h;
+            background: item-ta.has-hover && item.enabled && !item.separator ? root.theme.toolbar-hover : transparent;
+            if !item.separator: Text {
+                x: 10px; y: parent.height / 2 - self.height / 2;
+                text: item.text;
+                font-size: 12px;
+                color: item.enabled ? root.theme.toolbar-text : root.theme.muted;
+            }
+            if item.separator: Rectangle {
+                x: 6px; y: parent.height / 2 - 0.5px;
+                width: parent.width - 12px; height: 1px;
+                background: root.theme.toolbar-border;
+            }
+            item-ta := TouchArea {
+                enabled: item.enabled && !item.separator;
+                clicked => { root.ctx-action(item.action); }
+            }
+        }
+    }
 
     Timer {
         interval: 530ms;
