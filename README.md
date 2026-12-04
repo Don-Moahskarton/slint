@@ -41,6 +41,7 @@ them:
 - **Triple-click** selects the line's visible content.
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition; definitions render in a footnotes section at the end of the document.
 - **Ctrl+Click** a link to open it in the system browser.
+- **Images**: `![alt](path)` renders inline; drag & drop an image file onto the page to insert it at the drop point (or use the **img** toolbar button and type/paste the path in the popup).
 - **Editing**: typing, arrows/home/end/page-up/down, word-wise ctrl+arrows,
   shift-selection, backspace/delete (with exit semantics at content start:
   outdent, unlist, unquote, un-heading), structure-aware Enter (list
