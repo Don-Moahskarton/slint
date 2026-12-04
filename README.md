@@ -42,9 +42,14 @@ them:
   H1–H3/paragraph, bullet/ordered/task lists, quote, rule, code fence,
   table insert), undo/redo (coalesced typing runs), select-all, clipboard
   via the overlay, mouse wheel scrolling, click-to-position + drag selection,
-  live re-wrap on window resize, status bar (line/col + block kind).
+  live re-wrap on window resize, status bar (line/col + block kind + word
+  count). Inline styling applies across multi-block selections; the caret
+  inside a link opens a URL editor popup; `![alt](file)` renders as a real
+  inline image (local files / data: URIs); Shift+Enter inserts a hard break;
+  brackets/quotes auto-pair while typing; bare URLs autolink on space.
   In tables: Tab/Shift-Tab move between cells, Tab in the last cell appends a
-  row, Enter moves to the next row, Alt+arrows add/remove rows/columns.
+  row, Enter moves to the next row, Alt+arrows add/remove rows/columns;
+  column alignments (`:--`/`--:`) render left/center/right.
 - **Headless harness**: a minimal software-renderer platform
   (`src/headless.rs`) plus `src/bin/screenshot.rs` (golden PNGs),
   `src/bin/drive.rs` (scripted typing/keys/clicks with `expect` assertions),
