@@ -704,6 +704,8 @@ fn build_block_layout(
     builder.push_default(StyleProperty::FontSize(base_size));
     builder.push_default(StyleProperty::LineHeight(LineHeight::FontSizeRelative(1.35)));
     builder.push_default(StyleProperty::Brush([20, 20, 20, 255]));
+    // break overlong words (long URLs etc.) instead of overflowing the page
+    builder.push_default(StyleProperty::OverflowWrap(parley::OverflowWrap::BreakWord));
     if bold {
         builder.push_default(StyleProperty::FontWeight(FontWeight::BOLD));
     }
