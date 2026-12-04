@@ -302,6 +302,14 @@ impl Editor {
         ops::link_at(&self.ctx, self.sel.head)
     }
 
+    /// The link/image construct at an arbitrary offset (not just the caret).
+    pub fn link_at_offset(
+        &self,
+        off: usize,
+    ) -> Option<(crate::model::MarkerKind, std::ops::Range<usize>, std::ops::Range<usize>, String)> {
+        ops::link_at(&self.ctx, off)
+    }
+
     /// If `off` is inside a footnote reference `[^label]`, return the caret
     /// offset of the matching footnote definition's label (click-to-jump).
     pub fn footnote_def_target(&self, off: usize) -> Option<usize> {

@@ -144,6 +144,24 @@ fn col(r: u8, g: u8, b: u8) -> Brush {
     Brush::from(Color::from_rgb_u8(r, g, b))
 }
 
+/// Open a URL in the system browser (Ctrl+Click on a link). Windows: go
+/// through `cmd /C start` with the URL quoted as the second argument.
+fn open_url(url: &str) {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return;
+    }
+    if std::env::var_os("SLINT_MD_NO_BROWSER").is_some() {
+        println!("[open-url] {url}");
+        return;
+    }
+    let url = url.to_string();
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .spawn();
+    });
+}
+
 fn len(v: f32) -> Coord {
     v as Coord
 }
@@ -919,6 +937,10 @@ impl Controller {
     /// double-click and selects the word — detected here so it works on every
     /// backend, not just ones that report click counts.
     pub fn press_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
+        self.press_at_mods(cx, cy, false, ui);
+    }
+
+    pub fn press_at_mods(&mut self, cx: f32, cy: f32, ctrl: bool, ui: &AppWindow) {
         let now = std::time::Instant::now();
         let click_count = match self.last_press {
             Some((t, px, py, n))
@@ -968,6 +990,17 @@ impl Controller {
         // clicking empty space below/after the content places the caret at
         // the end of the document
         let off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
+        // Ctrl+Click on a link opens it in the system browser (web-editor
+        // behavior); on a footnote ref, plain click already jumps below
+        if ctrl {
+            if let Some((_, _, _, url)) = self.ed.link_at_offset(off) {
+                if !url.is_empty() {
+                    open_url(&url);
+                    self.reproject(ui);
+                    return;
+                }
+            }
+        }
         // click on a footnote reference jumps to its definition (section at
         // the end of the document)
         let off = self.ed.footnote_def_target(off).unwrap_or(off);

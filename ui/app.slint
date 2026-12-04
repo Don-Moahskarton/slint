@@ -43,7 +43,7 @@ export component AppWindow inherits Window {
     in-out property <MdTheme> editor-theme <=> editor.theme;
     callback editor-theme-changed();
 
-    callback editor-content-pressed(x: length, y: length);
+    callback editor-content-pressed(x: length, y: length, ctrl: bool);
     callback editor-content-dragged(x: length, y: length);
     callback editor-content-double-clicked(x: length, y: length);
     callback editor-deco-clicked(index: int, payload: string);
@@ -82,13 +82,13 @@ export component AppWindow inherits Window {
     }
     public function editor-click-block(index: int, x: length, y: length) {
         // test hook (unused by the current harness): kept for API compatibility
-        editor.content-pressed(x, y);
+        editor.content-pressed(x, y, false);
     }
 
     editor := MarkdownEditor {
         source <=> root.document;
         font-size: 14px;
-        content-pressed(x, y) => { root.editor-content-pressed(x, y); }
+        content-pressed(x, y, c) => { root.editor-content-pressed(x, y, c); }
         content-dragged(x, y) => { root.editor-content-dragged(x, y); }
         content-double-clicked(x, y) => { root.editor-content-double-clicked(x, y); }
         deco-clicked(i, p) => { root.editor-deco-clicked(i, p); }

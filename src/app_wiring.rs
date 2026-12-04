@@ -38,9 +38,9 @@ pub fn wire(
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
-        app.on_editor_content_pressed(move |x, y| {
+        app.on_editor_content_pressed(move |x, y, ctrl| {
             if let Ok(mut c) = c.try_borrow_mut() {
-                c.press_at(x as f32, y as f32, &app2);
+                c.press_at_mods(x as f32, y as f32, ctrl, &app2);
             }
         });
     }
