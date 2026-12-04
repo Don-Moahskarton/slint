@@ -117,6 +117,9 @@ pub struct Controller {
     /// last pointer press (time, content x, y, click count) for manual
     /// double/triple-click detection
     last_press: Option<(std::time::Instant, f32, f32, u32)>,
+    /// whether the pointer is currently over an interactive element (link,
+    /// footnote ref, task checkbox, image) — drives the hand cursor
+    hover_interactive: bool,
     /// link construct the user dismissed the popup for (hidden until the
     /// caret leaves and re-enters a link)
     link_dismissed: Option<std::ops::Range<usize>>,
@@ -234,6 +237,7 @@ impl Controller {
             last_overlay_text: String::new(),
             pending_save: std::cell::Cell::new(false),
             last_press: None,
+            hover_interactive: false,
             pal: Palette::light(),
             link_dismissed: None,
             overlay_is_disp: false,
@@ -1032,6 +1036,121 @@ impl Controller {
         self.press_at_mods(cx, cy, false, ui);
     }
 
+    /// If content-absolute (cx, cy) is over a task-list checkbox in the
+    /// gutter, return the source offset of the marker (to place the caret).
+    fn task_checkbox_hit(&mut self, cx: f32, cy: f32) -> Option<usize> {
+        let (bi, x, y) = self.block_at_point(cx, cy)?;
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let font = self.font.clone();
+        let block = parsed.blocks[bi].clone();
+        if !matches!(block.kind, BlockKind::ListItem { .. }) {
+            return None;
+        }
+        let layout_w = block_layout_w(self.content_width, &block);
+        self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+            for l in &block.lines {
+                let le = if l.end > l.start && matches!(src.as_bytes().get(l.end - 1), Some(b'\n') | Some(b'\r')) { l.end - 1 } else { l.end };
+                let prefix = scan_line_prefix(&src, l.start, le);
+                if let Some((mrange, ListKind::Task { .. }, _)) = prefix.list_marker() {
+                    let (mx, my, _, mh) = bl.caret_rect(mrange.start, block.range.start);
+                    let box_w = font.size * 0.9;
+                    let bx = mx - box_w - 3.0;
+                    let by = my + (mh - box_w) / 2.0;
+                    if x >= bx - 4.0 && x <= mx + 2.0 && y >= by - 3.0 && y <= by + box_w + 3.0 {
+                        return Some(mrange.start);
+                    }
+                }
+            }
+            None
+        })
+    }
+
+    /// Content-absolute center of the task checkbox on the caret's line
+    /// (None when the caret's block is not a task list item).
+    pub fn checkbox_point(&mut self) -> Option<(f32, f32)> {
+        let caret = self.ed.sel.head;
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let font = self.font.clone();
+        let bi = parsed
+            .blocks
+            .iter()
+            .position(|b| caret >= b.range.start && caret <= b.range.end)?;
+        let block = parsed.blocks[bi].clone();
+        if !matches!(block.kind, BlockKind::ListItem { .. }) {
+            return None;
+        }
+        let layout_w = block_layout_w(self.content_width, &block);
+        let width = self.content_width;
+        let wf = |b: &Block| block_layout_w(width, b);
+        // content-absolute origin of the block (walk the same stacking as
+        // block_at_point)
+        let (bx, by) = self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
+            let mut acc = PAD_TOP;
+            for (i, b) in parsed.blocks.iter().enumerate() {
+                let (top, bottom) = block_spacing(&b.kind, &font);
+                let btop = acc + top;
+                if i == bi {
+                    return (block_x_for(b), btop);
+                }
+                let h = layouts.get(i).map(|l| l.height).unwrap_or(0.0);
+                acc = btop + h + bottom;
+            }
+            (block_x_for(&parsed.blocks[bi]), acc)
+        });
+        self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(caret), |bl| {
+            for l in &block.lines {
+                let le = if l.end > l.start && matches!(src.as_bytes().get(l.end - 1), Some(b'\n') | Some(b'\r')) { l.end - 1 } else { l.end };
+                let prefix = scan_line_prefix(&src, l.start, le);
+                if let Some((mrange, ListKind::Task { .. }, _)) = prefix.list_marker() {
+                    let (mx, my, _, mh) = bl.caret_rect(mrange.start, block.range.start);
+                    let box_w = font.size * 0.9;
+                    return Some((bx + mx - 3.0 - box_w / 2.0, by + my + mh / 2.0));
+                }
+            }
+            None
+        })
+    }
+
+    /// Pointer hover at content-absolute (cx, cy): switch to the hand cursor
+    /// while over an interactive element (link, footnote reference, task
+    /// checkbox, image).
+    pub fn hover_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
+        let interactive = self.interactive_at(cx, cy);
+        if interactive != self.hover_interactive {
+            self.hover_interactive = interactive;
+            ui.set_editor_hover_interactive(interactive);
+        }
+    }
+
+    fn interactive_at(&mut self, cx: f32, cy: f32) -> bool {
+        if self.task_checkbox_hit(cx, cy).is_some() {
+            return true;
+        }
+        let Some((bi, x, y)) = self.block_at_point(cx, cy) else {
+            return false;
+        };
+        // rendered image box?
+        {
+            let src = self.ed.source();
+            let parsed = self.ed.ctx.parsed.clone();
+            let font = self.font.clone();
+            let block = parsed.blocks[bi].clone();
+            let layout_w = block_layout_w(self.content_width, &block);
+            let over_image = self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+                bl.image_boxes.iter().any(|im| {
+                    x >= im.x && x <= im.x + im.w && y >= im.y && y <= im.y + im.h
+                })
+            });
+            if over_image {
+                return true;
+            }
+        }
+        let Some(off) = self.hit_at(cx, cy) else { return false };
+        self.ed.link_at_offset(off).is_some() || self.ed.footnote_def_target(off).is_some()
+    }
+
     pub fn press_at_mods(&mut self, cx: f32, cy: f32, ctrl: bool, ui: &AppWindow) {
         let now = std::time::Instant::now();
         let click_count = match self.last_press {
@@ -1047,37 +1166,12 @@ impl Controller {
         self.last_press = Some((now, cx, cy, click_count));
 
         // task checkbox in the gutter?
-        if let Some((bi, x, y)) = self.block_at_point(cx, cy) {
-            let src = self.ed.source();
-            let parsed = self.ed.ctx.parsed.clone();
-            let font = self.font.clone();
-            let block = parsed.blocks[bi].clone();
-            if matches!(block.kind, BlockKind::ListItem { .. }) {
-                let layout_w = block_layout_w(self.content_width, &block);
-                let check_hit = self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
-                    for l in &block.lines {
-                        let le = if l.end > l.start && matches!(src.as_bytes().get(l.end - 1), Some(b'\n') | Some(b'\r')) { l.end - 1 } else { l.end };
-                        let prefix = scan_line_prefix(&src, l.start, le);
-                        if let Some((mrange, ListKind::Task { .. }, _)) = prefix.list_marker() {
-                            let (mx, my, _, mh) = bl.caret_rect(mrange.start, block.range.start);
-                            let box_w = font.size * 0.9;
-                            let bx = mx - box_w - 3.0;
-                            let by = my + (mh - box_w) / 2.0;
-                            if x >= bx - 4.0 && x <= mx + 2.0 && y >= by - 3.0 && y <= by + box_w + 3.0 {
-                                return Some(mrange.start);
-                            }
-                        }
-                    }
-                    None
-                });
-                if let Some(off) = check_hit {
-                    self.ed.sel = Selection::caret(off);
-                    self.ed.toggle_task_check();
-                    self.reproject(ui);
-                    ui.invoke_editor_focus();
-                    return;
-                }
-            }
+        if let Some(off) = self.task_checkbox_hit(cx, cy) {
+            self.ed.sel = Selection::caret(off);
+            self.ed.toggle_task_check();
+            self.reproject(ui);
+            ui.invoke_editor_focus();
+            return;
         }
         // clicking empty space below/after the content places the caret at
         // the end of the document
@@ -1111,7 +1205,8 @@ impl Controller {
     /// text (e.g. a URL dragged from a browser) is inserted — URLs as links.
     pub fn drop_at(&mut self, cx: f32, cy: f32, data: &slint::DataTransfer, ui: &AppWindow) {
         let mut off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
-        // 1) dropped files that are images
+        // 1) dropped files: images become image constructs, text files
+        //    (.md/.txt) get their contents inserted at the drop point
         if let Ok(paths) = data.file_paths() {
             let paths: Vec<std::path::PathBuf> = paths.map(|p| p.to_path_buf()).collect();
             let mut any = false;
@@ -1128,6 +1223,16 @@ impl Controller {
                     self.ed.insert_image(&name, &url);
                     off = self.ed.sel.head;
                     any = true;
+                } else {
+                    let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                    if matches!(ext.as_str(), "md" | "markdown" | "txt") {
+                        if let Ok(content) = std::fs::read_to_string(&p) {
+                            self.ed.sel = Selection::caret(off);
+                            self.ed.insert_text(&content);
+                            off = self.ed.sel.head;
+                            any = true;
+                        }
+                    }
                 }
             }
             if any {

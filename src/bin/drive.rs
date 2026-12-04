@@ -418,6 +418,61 @@ fn main() {
                 let c = controller.borrow();
                 println!("move: sel anchor={} head={}", c.ed.sel.anchor, c.ed.sel.head);
             }
+            "hover" => {
+                // hover <cx> <cy>: pointer hover at CONTENT-absolute coords
+                let cx: f32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let cy: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                controller.borrow_mut().hover_at(cx, cy, &app);
+                headless::pump();
+                println!("hover ({cx},{cy}): interactive={}", app.get_editor_hover_interactive());
+            }
+            "hoverat" => {
+                // hoverat <substr...>: caret at the first occurrence, then
+                // hover at the caret glyph (content-absolute)
+                let needle = parts[1..].join(" ");
+                let at = controller.borrow().ed.source().find(&needle).unwrap_or(0);
+                {
+                    let mut c = controller.borrow_mut();
+                    c.ed.sel = slint_markdown_core::doc::Selection::caret(at);
+                    c.reproject(&app);
+                }
+                headless::pump();
+                let caret = app.get_caret();
+                let (cx, cy) = (caret.x as f32 + 2.0, caret.y as f32 + caret.height as f32 / 2.0);
+                controller.borrow_mut().hover_at(cx, cy, &app);
+                headless::pump();
+                println!("hoverat {needle:?} -> ({cx},{cy}) interactive={}", app.get_editor_hover_interactive());
+            }
+            "hoverbox" => {
+                // hoverbox [substr...]: hover the task checkbox on the caret's
+                // line (or on the line containing substr)
+                let needle = parts[1..].join(" ");
+                if !needle.is_empty() {
+                    let at = controller.borrow().ed.source().find(&needle).unwrap_or(0);
+                    let mut c = controller.borrow_mut();
+                    c.ed.sel = slint_markdown_core::doc::Selection::caret(at);
+                    c.reproject(&app);
+                }
+                headless::pump();
+                let pt = controller.borrow_mut().checkbox_point();
+                match pt {
+                    Some((cx, cy)) => {
+                        controller.borrow_mut().hover_at(cx, cy, &app);
+                        headless::pump();
+                        println!("hoverbox -> ({cx},{cy}) interactive={}", app.get_editor_hover_interactive());
+                    }
+                    None => println!("hoverbox: no task checkbox on the caret's line"),
+                }
+            }
+            "expecthover" => {
+                let want = parts.get(1).map(|s| *s == "on" || *s == "1" || *s == "true").unwrap_or(true);
+                let got = app.get_editor_hover_interactive();
+                if got != want {
+                    eprintln!("EXPECT FAILED: hover-interactive = {got}, wanted {want}");
+                    std::process::exit(1);
+                }
+                println!("expecthover ok: interactive={got}");
+            }
             "dblclick2" => {
                 let block: i32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
                 let x: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(10.0);

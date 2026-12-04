@@ -175,6 +175,9 @@ export component MarkdownEditor inherits Rectangle {
     in property <string> active-font-family: "sans-serif";
     in property <int> active-font-weight: 400;
     in-out property <bool> caret-blink: true;
+    // hand cursor while hovering an interactive element (link, footnote,
+    // checkbox, image); driven from Rust via content-hover
+    in-out property <bool> hover-interactive: false;
     in-out property <string> status: "";
     // link editor popup (shown when the caret is inside a link)
     in-out property <MdLinkPopup> link-popup: { visible: false, x: 0px, y: 0px, width: 280px, url: "" };
@@ -195,6 +198,7 @@ export component MarkdownEditor inherits Rectangle {
     // content-absolute pointer input (one layer over all blocks)
     callback content-pressed(x: length, y: length, ctrl: bool);
     callback content-dragged(x: length, y: length);
+    callback content-hover(x: length, y: length);
     callback content-dropped(x: length, y: length, data: data-transfer) -> DragAction;
     callback content-double-clicked(x: length, y: length);
     callback deco-clicked(index: int, payload: string);
@@ -475,6 +479,7 @@ export component MarkdownEditor inherits Rectangle {
                 content-ta := TouchArea {
                     width: parent.width; height: parent.height;
                     enabled: true;
+                    mouse-cursor: root.hover-interactive ? MouseCursor.pointer : MouseCursor.default;
                     pointer-event(e) => {
                         if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                             root.press-x = self.mouse-x;
@@ -482,6 +487,8 @@ export component MarkdownEditor inherits Rectangle {
                             root.content-pressed(self.mouse-x, self.mouse-y, e.modifiers.control);
                         } else if (e.kind == PointerEventKind.move && self.pressed) {
                             root.content-dragged(self.mouse-x, self.mouse-y);
+                        } else if (e.kind == PointerEventKind.move) {
+                            root.content-hover(self.mouse-x, self.mouse-y);
                         }
                     }
                     double-clicked => { root.content-double-clicked(self.mouse-x, self.mouse-y); }

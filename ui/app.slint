@@ -42,10 +42,12 @@ export component AppWindow inherits Window {
     in-out property <int> editor-active-font-weight <=> editor.active-font-weight;
     in-out property <bool> dark <=> editor.dark;
     in-out property <MdTheme> editor-theme <=> editor.theme;
+    in-out property <bool> editor-hover-interactive <=> editor.hover-interactive;
     callback editor-theme-changed();
 
     callback editor-content-pressed(x: length, y: length, ctrl: bool);
     callback editor-content-dragged(x: length, y: length);
+    callback editor-content-hover(x: length, y: length);
     callback editor-content-dropped(x: length, y: length, data: data-transfer) -> DragAction;
     callback editor-content-double-clicked(x: length, y: length);
     callback editor-deco-clicked(index: int, payload: string);
@@ -94,6 +96,7 @@ export component AppWindow inherits Window {
         font-size: root.editor-font-size;
         content-pressed(x, y, c) => { root.editor-content-pressed(x, y, c); }
         content-dragged(x, y) => { root.editor-content-dragged(x, y); }
+        content-hover(x, y) => { root.editor-content-hover(x, y); }
         content-dropped(x, y, d) => { return root.editor-content-dropped(x, y, d); }
         content-double-clicked(x, y) => { root.editor-content-double-clicked(x, y); }
         deco-clicked(i, p) => { root.editor-deco-clicked(i, p); }
