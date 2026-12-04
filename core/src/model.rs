@@ -520,6 +520,11 @@ pub struct MarkerRange {
 #[derive(Clone, Debug, Default)]
 pub struct ParsedDoc {
     pub blocks: Vec<Block>,
+    /// Resolved destination URLs for link/image constructs, keyed by the
+    /// construct's start offset. pulldown-cmark resolves reference-style
+    /// links (`[t][label]`) internally; we keep its answer so the view can
+    /// render ref-style images and offer the URL popup for ref-style links.
+    pub link_urls: std::collections::HashMap<usize, String>,
 }
 
 impl ParsedDoc {
@@ -705,6 +710,29 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
 /// Split a link/image construct `[text](url)` / `![alt](url)` (the whole
 /// construct range) into its inner text range and its URL. Byte-scanning for
 /// ASCII `[`/`]`/`(`/`)` is UTF-8 safe. Returns `None` if malformed.
+/// The visible text range of a link/image construct, in both inline
+/// (`[t](u)` / `![t](u)`) and reference (`[t][l]` / `[t]` / `![t][l]`)
+/// forms: the bytes between the opening bracket and the first `]`.
+pub fn construct_text_range(src: &str, construct: &ByteRange) -> Option<ByteRange> {
+    let bytes = src.as_bytes();
+    let mut i = construct.start;
+    if bytes.get(i) == Some(&b'!') {
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'[') {
+        return None;
+    }
+    let start = i + 1;
+    let mut j = start;
+    while j < construct.end {
+        if bytes[j] == b']' {
+            return Some(start..j);
+        }
+        j += 1;
+    }
+    None
+}
+
 pub fn construct_parts(src: &str, construct: &ByteRange) -> Option<(ByteRange, String)> {
     let bytes = src.as_bytes();
     let mut i = construct.start;

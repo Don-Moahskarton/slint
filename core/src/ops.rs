@@ -1643,16 +1643,41 @@ pub fn link_at(ctx: &OpCtx, off: usize) -> Option<(MarkerKind, ByteRange, ByteRa
                 && m.construct.start <= off
                 && off <= m.construct.end
         })?;
-    let (text, url) = crate::model::construct_parts(&ctx.src, &m.construct)?;
+    // resolved URL (pulldown resolves reference-style links); fall back to
+    // parsing the inline `[t](u)` form
+    let resolved = ctx.parsed.link_urls.get(&m.construct.start).cloned();
+    let text = crate::model::construct_text_range(&ctx.src, &m.construct)?;
+    let url = match resolved {
+        Some(u) => u,
+        None => crate::model::construct_parts(&ctx.src, &m.construct)?.1,
+    };
     Some((m.kind, m.construct.clone(), text, url))
 }
 
 /// Replace the URL of an existing link construct, keeping its text.
+/// Reference-style constructs (`[t][label]`) are rewritten to the inline
+/// form `[t](url)` so the new URL lives in the construct itself.
 pub fn set_link_url(doc: &mut Doc, sel: &mut Selection, construct: &ByteRange, url: &str, ctx: &mut OpCtx) {
-    let Some((text, _old)) = crate::model::construct_parts(&ctx.src, construct) else {
+    if let Some((text, _old)) = crate::model::construct_parts(&ctx.src, construct) {
+        // inline form: url occupies text.end+2 .. construct.end-1 (in parens)
+        set_link_url_inline(doc, sel, construct, text, url, ctx);
+        return;
+    }
+    // reference-style: rewrite the whole construct as `[text](url)`
+    let Some(text) = crate::model::construct_text_range(&ctx.src, construct) else {
         return;
     };
-    // url occupies text.end+2 .. construct.end-1 (inside the parens)
+    let head = ctx.src[construct.start..text.end + 1].to_string(); // "[text]" or "![text]" (incl. ])
+    let new = format!("{head}({url})");
+    let clen = construct.end - construct.start;
+    doc.replace(construct.clone(), &new);
+    let edits = [(construct.start, clen, new.len())];
+    sel.anchor = shift_offset(sel.anchor, &edits);
+    sel.head = shift_offset(sel.head, &edits);
+    ctx.refresh(doc);
+}
+
+fn set_link_url_inline(doc: &mut Doc, sel: &mut Selection, construct: &ByteRange, text: ByteRange, url: &str, ctx: &mut OpCtx) {
     let url_start = text.end + 2;
     let mut url_end = construct.end;
     if ctx.src.as_bytes().get(url_end.wrapping_sub(1)) == Some(&b')') {
@@ -1669,9 +1694,10 @@ pub fn set_link_url(doc: &mut Doc, sel: &mut Selection, construct: &ByteRange, u
     ctx.refresh(doc);
 }
 
-/// Remove a link construct, keeping its text.
+/// Remove a link/image construct, keeping its text (works for inline and
+/// reference-style forms alike).
 pub fn remove_link(doc: &mut Doc, sel: &mut Selection, construct: &ByteRange, ctx: &mut OpCtx) {
-    let Some((text, _url)) = crate::model::construct_parts(&ctx.src, construct) else {
+    let Some(text) = crate::model::construct_text_range(&ctx.src, construct) else {
         return;
     };
     let text_str = ctx.src[text.clone()].to_string();

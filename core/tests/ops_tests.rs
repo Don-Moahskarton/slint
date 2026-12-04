@@ -1285,3 +1285,35 @@ fn double_click_word_trims_concealed_markers() {
     let (_, sel2) = run(src, w2, |e| e.select_word());
     assert_eq!(&src[sel2.start()..sel2.end()], "WYSIWYG");
 }
+
+#[test]
+fn reference_style_links_resolve_url() {
+    let ed = Editor::new("See [the docs][doc].\n\n[doc]: https://docs.example.com\n");
+    let src = ed.source();
+    let link_at = src.find("[the docs]").unwrap();
+    let (kind, construct, text, url) = ed.link_at_offset(link_at + 3).expect("ref link resolves");
+    assert!(matches!(kind, slint_markdown_core::model::MarkerKind::Link));
+    assert_eq!(&src[text], "the docs");
+    assert_eq!(url, "https://docs.example.com");
+    assert_eq!(&src[construct.clone()], "[the docs][doc]");
+    // editing the URL rewrites the construct to inline form
+    let mut ed2 = Editor::new("See [the docs][doc].\n\n[doc]: https://docs.example.com\n");
+    ed2.sel = Selection::caret(link_at + 3);
+    let (_, construct2, _, _) = ed2.link_at_caret().unwrap();
+    ed2.set_link_url(&construct2, "https://new.example.com");
+    assert!(ed2.source().contains("[the docs](https://new.example.com)"), "got: {}", ed2.source());
+    // removing the link keeps the text
+    let mut ed3 = Editor::new("See [the docs][doc].\n\n[doc]: https://x\n");
+    ed3.sel = Selection::caret(ed3.source().find("[the docs]").unwrap() + 3);
+    let (_, c3, _, _) = ed3.link_at_caret().unwrap();
+    ed3.remove_link(&c3);
+    assert!(ed3.source().contains("See the docs."), "got: {}", ed3.source());
+}
+
+#[test]
+fn reference_style_image_resolves() {
+    let src = "![alt][img]\n\n[img]: shots/red.png\n";
+    let doc = slint_markdown_core::parse::parse(src);
+    let img_at = src.find("![alt]").unwrap();
+    assert_eq!(doc.link_urls.get(&img_at).map(|s| s.as_str()), Some("shots/red.png"));
+}

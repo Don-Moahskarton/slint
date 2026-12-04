@@ -123,6 +123,9 @@ struct ParserState<'a> {
     style_stack: Vec<(Style, Range<usize>, Vec<Range<usize>>)>,
     /// Open whitelisted inline-HTML tags: (tag name, style_stack index)
     html_tag_stack: Vec<(String, usize)>,
+    /// Resolved link/image destination URLs by construct start (pulldown
+    /// resolves reference-style links; we keep its answer for the view).
+    link_urls: std::collections::HashMap<usize, String>,
     /// Open item block index (to absorb leaf blocks inside items).
     open_item: Option<usize>,
     containers: Vec<Container>,
@@ -137,6 +140,7 @@ impl<'a> ParserState<'a> {
             inline_target: None,
             style_stack: Vec::new(),
             html_tag_stack: Vec::new(),
+            link_urls: std::collections::HashMap::new(),
             open_item: None,
             containers: Vec::new(),
         }
@@ -403,7 +407,9 @@ impl<'a> ParserState<'a> {
                         self.stack.push(OpenTag::Strikethrough(range, Vec::new()));
                     }
                     Tag::Link { dest_url, .. } => {
-                        let _ = dest_url;
+                        if !dest_url.is_empty() {
+                            self.link_urls.insert(range.start, dest_url.to_string());
+                        }
                         self.add_child_range(range.clone());
                         self.style_stack.push((
                             Style { link: Some(range.clone()), ..Default::default() },
@@ -413,7 +419,9 @@ impl<'a> ParserState<'a> {
                         self.stack.push(OpenTag::Link(range.clone(), Vec::new(), range));
                     }
                     Tag::Image { dest_url, .. } => {
-                        let _ = dest_url;
+                        if !dest_url.is_empty() {
+                            self.link_urls.insert(range.start, dest_url.to_string());
+                        }
                         self.add_child_range(range.clone());
                         self.style_stack.push((
                             Style { image: Some(range.clone()), ..Default::default() },
@@ -934,7 +942,10 @@ impl<'a> ParserState<'a> {
             main.extend(defs);
             blocks = main;
         }
-        ParsedDoc { blocks }
+        ParsedDoc {
+            blocks,
+            link_urls: std::mem::take(&mut self.link_urls),
+        }
     }
 }
 

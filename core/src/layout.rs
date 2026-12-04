@@ -208,6 +208,7 @@ impl LayoutEngine {
                 width,
                 font,
                 caret,
+                &parsed.link_urls,
             );
             self.cache.insert(
                 block.range.start,
@@ -517,6 +518,7 @@ fn build_block_layout(
     width: f32,
     font: &FontSpec,
     _caret: Option<usize>,
+    link_urls: &std::collections::HashMap<usize, String>,
 ) -> BlockLayout {
     // Display region: block content without trailing newline(s).
     let bstart = block.range.start;
@@ -551,7 +553,13 @@ fn build_block_layout(
     let mut img_constructs: Vec<(std::ops::Range<usize>, String, f32, f32)> = Vec::new();
     for sp in &block.inlines {
         if let Some(construct) = &sp.style.image {
-            if let Some((_text, url)) = crate::model::construct_parts(src, construct) {
+            // resolved URL from pulldown (handles reference-style images),
+            // falling back to parsing the inline `![alt](url)` form
+            let url = link_urls
+                .get(&construct.start)
+                .cloned()
+                .or_else(|| crate::model::construct_parts(src, construct).map(|(_, u)| u));
+            if let Some(url) = url {
                 if crate::image::url_loadable(&url) {
                     let max_h = font.size * 1.35 * 6.0;
                     let (w, h) = crate::image::image_box_size(&url, width.max(10.0), max_h);
