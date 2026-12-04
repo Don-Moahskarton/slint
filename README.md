@@ -42,6 +42,7 @@ them:
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition; definitions render in a footnotes section at the end of the document.
 - **Ctrl+Click** a link to open it in the system browser.
 - **Images**: `![alt](path)` renders inline; drag & drop an image file onto the page to insert it at the drop point (or use the **img** toolbar button and type/paste the path in the popup).
+- **Scrollbar** (draggable thumb, click-to-page, auto-hides when content fits) and **zoom** (Ctrl+= / Ctrl+- / Ctrl+Shift+0, toolbar A- / A+ / A0).
 - **Editing**: typing, arrows/home/end/page-up/down, word-wise ctrl+arrows,
   shift-selection, backspace/delete (with exit semantics at content start:
   outdent, unlist, unquote, un-heading), structure-aware Enter (list
@@ -145,7 +146,7 @@ bash build.sh drive [script.txt]     # no script = built-in demo session
 
 ## Testable build
 
-`markdown-editor-v20.exe` at the repo root is a release build of the bench
+`markdown-editor-v21.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).
