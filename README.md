@@ -39,6 +39,8 @@ them:
   matches inside concealed markup are skipped.
 - **File**: open a Markdown file with `markdown-editor-v16.exe <file.md>`; Ctrl+S writes back.
 - **Triple-click** selects the line's visible content.
+- **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition; definitions render in a footnotes section at the end of the document.
+- **Ctrl+Click** a link to open it in the system browser.
 - **Editing**: typing, arrows/home/end/page-up/down, word-wise ctrl+arrows,
   shift-selection, backspace/delete (with exit semantics at content start:
   outdent, unlist, unquote, un-heading), structure-aware Enter (list
@@ -142,7 +144,7 @@ bash build.sh drive [script.txt]     # no script = built-in demo session
 
 ## Testable build
 
-`markdown-editor-v16.exe` at the repo root is a release build of the bench
+`markdown-editor-v17.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).
