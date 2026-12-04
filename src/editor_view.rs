@@ -1433,6 +1433,25 @@ impl Controller {
     /// origin), so the drag can cross block boundaries — we hit-test against
     /// whichever block contains y (clamped to the document at the extremes).
     pub fn drag(&mut self, _block_index: i32, x: f32, y: f32, ui: &AppWindow) {
+        // auto-scroll while the pointer hovers near the viewport edge (the
+        // widget re-fires content-dragged on a timer while pressed, so this
+        // keeps scrolling even when the mouse is stationary)
+        let vp_y = ui.get_viewport_y() as f32;
+        let vh = self.viewport_height(ui);
+        let max_scroll = (ui.get_content_height() as f32 - vh).max(0.0);
+        let edge = 36.0f32;
+        let mut y = y;
+        if max_scroll > 0.0 && y > vp_y + vh - edge {
+            let step = (((y - (vp_y + vh - edge)) / edge).clamp(0.0, 1.0) * 28.0 + 8.0).min(max_scroll - vp_y).max(0.0);
+            let new_vp = vp_y + step;
+            ui.set_viewport_y(len(new_vp));
+            y = new_vp + vh - edge;
+        } else if y < vp_y + edge && vp_y > 0.0 {
+            let step = (((vp_y + edge - y) / edge).clamp(0.0, 1.0) * 28.0 + 8.0).min(vp_y);
+            let new_vp = vp_y - step;
+            ui.set_viewport_y(len(new_vp));
+            y = new_vp + edge;
+        }
         let doc_end = self.ed.source().len();
         let off = self.hit_at(x, y).unwrap_or(doc_end);
         // dragging a selection: show the drop caret at the target; the actual

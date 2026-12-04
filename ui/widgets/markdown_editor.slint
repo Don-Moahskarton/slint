@@ -203,6 +203,10 @@ export component MarkdownEditor inherits Rectangle {
     // pointer position at the last press, to distinguish click from drag
     property <length> press-x: 0px;
     property <length> press-y: 0px;
+    // last pointer position while dragging (the auto-scroll timer re-fires
+    // content-dragged at this position while the button is held)
+    property <length> drag-x: 0px;
+    property <length> drag-y: 0px;
     // the overlay TextInput's byte-offset selection, mirrored for Rust
     in-out property <int> overlay-cursor: 0;
     in-out property <int> overlay-anchor: 0;
@@ -508,8 +512,12 @@ export component MarkdownEditor inherits Rectangle {
                             }
                             root.press-x = self.mouse-x;
                             root.press-y = self.mouse-y;
+                            root.drag-x = self.mouse-x;
+                            root.drag-y = self.mouse-y;
                             root.content-pressed(self.mouse-x, self.mouse-y, e.modifiers.control, e.modifiers.shift);
                         } else if (e.kind == PointerEventKind.move && self.pressed) {
+                            root.drag-x = self.mouse-x;
+                            root.drag-y = self.mouse-y;
                             root.content-dragged(self.mouse-x, self.mouse-y);
                         } else if (e.kind == PointerEventKind.move) {
                             root.content-hover(self.mouse-x, self.mouse-y);
@@ -759,5 +767,17 @@ export component MarkdownEditor inherits Rectangle {
         interval: 530ms;
         running: true;
         triggered => { root.caret-blink = !root.caret-blink; }
+    }
+
+    // while the pointer is held down (drag-select / drag-move), re-fire the
+    // drag at the last position so the Rust side can auto-scroll at the edges
+    Timer {
+        interval: 60ms;
+        running: content-ta.pressed;
+        triggered => {
+            if (content-ta.pressed) {
+                root.content-dragged(root.drag-x, root.drag-y);
+            }
+        }
     }
 }
