@@ -545,6 +545,12 @@ fn main() {
                 let t = slint_markdown_bench::headless::CLIPBOARD.with(|c| c.borrow().clone());
                 println!("clipboard: {:?}", t);
             }
+            "clipset" => {
+                // clipset <text...>: set the headless clipboard
+                let t = parts[1..].join(" ");
+                println!("clipset: {:?}", t);
+                slint_markdown_bench::headless::CLIPBOARD.with(|c| *c.borrow_mut() = Some(t));
+            }
             "source" => {
                 let c = controller.borrow();
                 println!("--- source (sel {:?}) ---\n{}\n--------------", c.ed.sel, c.ed.source());

@@ -266,6 +266,25 @@ pub fn insert_image(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, alt: &s
     ctx.refresh(doc);
 }
 
+/// Convert plain text to Markdown source that renders literally
+/// ("paste as plain text" / paste-without-formatting): every ASCII
+/// punctuation character that Markdown could interpret is backslash-escaped
+/// (the escape backslash itself is concealed in the WYSIWYG view, so the
+/// user sees the text exactly as pasted). Newlines are passed through
+/// unchanged — `insert_text` applies the usual structure-aware newline
+/// handling to them.
+pub fn plain_text_to_source(text: &str) -> String {
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = String::with_capacity(normalized.len() + 8);
+    for c in normalized.chars() {
+        if c.is_ascii_punctuation() {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub fn insert_text(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &mut OpCtx) {
     delete_selection(doc, sel);
     // Pasted text with newlines inside a table cell cannot contain raw

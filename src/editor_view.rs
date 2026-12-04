@@ -723,7 +723,28 @@ impl Controller {
             if is_ci(Key::V) {
                 if let Some(t) = clipboard_get(ui) {
                     if !t.is_empty() {
-                        self.ed.insert_text(&t);
+                        // Ctrl+Shift+V: paste as plain text — escape Markdown
+                        // metacharacters so the text renders literally
+                        // (inside a code block the text is already literal)
+                        let text = if shift {
+                            let bi = self
+                                .ed
+                                .ctx
+                                .parsed
+                                .block_index_for_offset(self.ed.sel.head);
+                            let in_code = matches!(
+                                self.ed.ctx.parsed.blocks[bi].kind,
+                                BlockKind::CodeBlock { .. }
+                            );
+                            if in_code {
+                                t
+                            } else {
+                                slint_markdown_core::ops::plain_text_to_source(&t)
+                            }
+                        } else {
+                            t
+                        };
+                        self.ed.insert_text(&text);
                         self.reproject(ui);
                     }
                 }

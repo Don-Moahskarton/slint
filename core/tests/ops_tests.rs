@@ -1160,3 +1160,30 @@ fn image_path_detection() {
     assert!(!slint_markdown_core::image::is_image_path("notes.txt"));
     assert!(!slint_markdown_core::image::is_image_path("noext"));
 }
+
+// ---- paste as plain text ----
+
+#[test]
+fn plain_text_to_source_escapes_metachars() {
+    use slint_markdown_core::ops::plain_text_to_source;
+    assert_eq!(plain_text_to_source("a*b_c `d`"), r"a\*b\_c \`d\`");
+    assert_eq!(plain_text_to_source("# head\n- item\n1. x"), "\\# head\n\\- item\n1\\. x");
+    assert_eq!(plain_text_to_source("[t](u) ![a](b)"), r"\[t\]\(u\) \!\[a\]\(b\)");
+    assert_eq!(plain_text_to_source("> quote\n| t |"), "\\> quote\n\\| t \\|");
+    assert_eq!(plain_text_to_source("a\r\nb\rc"), "a\nb\nc");
+    // escaped source contains no live markup: the escapes are concealed
+    let src = plain_text_to_source("**bold** # not a heading");
+    assert!(src.contains(r"\*\*bold\*\*"));
+    let ed = Editor::new(&src);
+    let concealed = slint_markdown_core::model::all_conceal_ranges(&ed.ctx.parsed.blocks[0], ed.source().as_str());
+    assert!(!concealed.is_empty());
+}
+
+#[test]
+fn paste_plain_into_paragraph_keeps_escapes() {
+    use slint_markdown_core::ops::plain_text_to_source;
+    let pasted = plain_text_to_source("**not bold**");
+    let (s, _) = run("para ", 5, |e| e.insert_text(&pasted));
+    assert_eq!(s, r"para \*\*not bold\*\*");
+}
+
