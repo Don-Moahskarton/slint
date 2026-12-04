@@ -142,38 +142,35 @@ fn newline_in_code_block_is_plain() {
 // ---- backspace structure-aware ----
 
 #[test]
-fn backspace_at_list_item_start_removes_marker() {
+fn backspace_never_deletes_concealed_markers() {
+    // hidden markers (list, quote, heading) cannot be deleted with Backspace
     let (s, _) = run("- item", 2, |e| e.backspace());
-    assert_eq!(s, "item");
+    assert_eq!(s, "- item", "list marker is concealed: backspace is a no-op");
+    let (s, _) = run("> q", 2, |e| e.backspace());
+    assert_eq!(s, "> q", "quote marker concealed: no-op");
+    let (s, _) = run("## t", 3, |e| e.backspace());
+    assert_eq!(s, "## t", "heading marker concealed: no-op");
 }
 
 #[test]
 fn backspace_at_list_item_start_outdents_when_indented() {
+    // indent spaces are visible (rendered as indentation): outdent is allowed
     let (s, _) = run("  - item", 4, |e| e.backspace());
     assert_eq!(s, "- item");
 }
 
 #[test]
-fn backspace_at_quote_start_removes_quote() {
-    let (s, _) = run("> q", 2, |e| e.backspace());
-    assert_eq!(s, "q");
-}
-
-#[test]
-fn backspace_at_heading_start_clears_heading() {
-    let (s, _) = run("## t", 3, |e| e.backspace());
-    assert_eq!(s, "t");
-}
-
-#[test]
 fn backspace_at_block_start_merges() {
-    // "para\n\n- item": caret 6 = start of the "- item" line -> delete the \n before it
-    let (s, sel) = run("para\n\n- item", 6, |e| e.backspace());
-    assert_eq!(s, "para\n- item");
+    // plain line at block start: delete the preceding \n and merge
+    let (s, sel) = run("para\n\nnext", 6, |e| e.backspace());
+    assert_eq!(s, "para\nnext");
     assert_eq!(sel, Selection::caret(5));
-    // caret at content start of the item (after "- "): marker is removed first
+    // a line starting with a concealed marker is protected: no merge, no
+    // marker deletion
+    let (s, _) = run("para\n\n- item", 6, |e| e.backspace());
+    assert_eq!(s, "para\n\n- item", "marker line not merged");
     let (s, _) = run("para\n\n- item", 8, |e| e.backspace());
-    assert_eq!(s, "para\n\nitem");
+    assert_eq!(s, "para\n\n- item", "concealed marker not deleted at content start");
 }
 
 // ---- inline toggles ----
@@ -658,12 +655,12 @@ fn backspace_cannot_delete_table_pipe() {
 }
 
 #[test]
-fn backspace_merges_ordered_items_and_renumbers() {
-    // merge "2. b" into "1. a" by backspace at its line start; the following
-    // item must renumber from 2
+fn backspace_at_ordered_item_start_is_noop() {
+    // backspace at the start of a list item must not merge it into the
+    // previous item nor delete the concealed "2. " marker
     let src = "1. a\n2. b\n3. c\n";
     let (s, _sel) = run(src, 5, |e| e.backspace());
-    assert_eq!(s, "1. a2. b\n2. c\n", "remaining item renumbers to 2");
+    assert_eq!(s, "1. a\n2. b\n3. c\n");
 }
 
 #[test]
@@ -786,4 +783,35 @@ fn caret_skips_concealed_markers() {
     ed2.backspace();
     assert_eq!(ed2.source(), "a **** c\n", "next backspace deletes the visible 'b', markers kept");
     assert_eq!(ed2.sel.head, 4);
+}
+
+#[test]
+fn toggle_strong_splits_partial_selection() {
+    // "**aa bb cc**", select "bb" (5..7), toggle -> only "bb" loses bold
+    let (s, sel) = run_sel("**aa bb cc**", 5, 7, |e| e.toggle_strong());
+    assert_eq!(s, "**aa **bb** cc**");
+    assert_eq!(sel, Selection::range(7, 9));
+    // italic too
+    let (s, _) = run_sel("*aa bb cc*", 4, 6, |e| e.toggle_emphasis());
+    assert_eq!(s, "*aa *bb* cc*");
+    // strike
+    let (s, _) = run_sel("~~aa bb cc~~", 5, 7, |e| e.toggle_strikethrough());
+    assert_eq!(s, "~~aa ~~bb~~ cc~~");
+    // code span
+    let (s, _) = run_sel("`aa bb cc`", 4, 6, |e| e.toggle_inline_code());
+    assert_eq!(s, "`aa `bb` cc`");
+}
+
+#[test]
+fn move_left_past_line_leading_marker_goes_to_prev_line() {
+    // mid-document H2: left from the first rendered char must leave the line
+    // ("para\n\n## Head\n": 'H' is at byte 9, 'para' ends at byte 4)
+    let src = "para\n\n## Head\n";
+    let mut ed = Editor::new(src);
+    ed.sel = Selection::caret(9); // before the first rendered char of "Head"
+    ed.move_left(false);
+    assert_eq!(ed.sel.head, 5, "skips '## ' and lands at end of previous (blank) line");
+    // and left keeps walking the previous line normally
+    ed.move_left(false);
+    assert_eq!(ed.sel.head, 4);
 }

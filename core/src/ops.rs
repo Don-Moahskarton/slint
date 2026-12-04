@@ -89,6 +89,22 @@ fn prev_visible(doc: &Doc, ctx: &OpCtx, off: usize) -> usize {
     }
     if byte_hidden(&ranges, q) {
         if let Some(r) = ranges.iter().find(|r| r.start <= q && q < r.end) {
+            // A concealed run at the very start of the line (e.g. "## ") would
+            // strand the caret at the line start (visually identical to the
+            // content start) — continue to the previous line's end instead.
+            let (bi, block) = ctx.block_at(off);
+            let li = block.line_index_at(off);
+            if r.start == block.lines.get(li).map(|l| l.start).unwrap_or(r.start) {
+                if li > 0 {
+                    let prev = &block.lines[li - 1];
+                    return line_end_no_nl(&ctx.src, prev);
+                }
+                if bi > 0 {
+                    let pb = &ctx.parsed.blocks[bi - 1];
+                    return line_end_no_nl(&ctx.src, &pb.range.clone());
+                }
+                return 0;
+            }
             return r.start;
         }
     }
@@ -379,10 +395,12 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     let prefix = scan_line_prefix(&ctx.src, line.start, le);
     let content_start = prefix.range.end;
 
+    let has_marker = prefix.tokens.iter().any(|t| !matches!(t, PrefixToken::Indent(_)));
     if caret == line.start {
         // never merge lines inside a table — that would fuse rows and
-        // destroy the table structure
-        if matches!(block.kind, BlockKind::Table { .. }) {
+        // destroy the table structure. Also never merge a line that starts
+        // with a concealed marker (the merge would corrupt the construct).
+        if matches!(block.kind, BlockKind::Table { .. }) || has_marker {
             return;
         }
         // merge with previous line
@@ -402,9 +420,11 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     }
 
     if caret == content_start && !prefix.tokens.is_empty() {
-        // exit semantics
-        if let Some((mrange, kind, task)) = prefix.list_marker() {
-            // outdent if there's >=2 spaces of indent before the marker
+        // Hidden (concealed) markers cannot be deleted with Backspace — the
+        // construct is changed via the toolbar/shortcuts instead. The only
+        // exception is outdenting: the indent spaces are visible, so
+        // removing two of them is allowed.
+        if let Some((_mrange, _kind, _task)) = prefix.list_marker() {
             let indent_before: usize = prefix
                 .tokens
                 .iter()
@@ -414,41 +434,17 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                     _ => 0,
                 })
                 .sum();
-            let mut drange = caret..caret;
             if indent_before >= 2 {
-                // remove 2 spaces from the first indent token
                 if let Some(PrefixToken::Indent(r)) = prefix.tokens.iter().find(|t| matches!(t, PrefixToken::Indent(_))) {
                     let r = r.clone();
                     doc.delete(r.start..r.start + 2);
-                    drange = r.start..r.start + 2;
+                    ctx.refresh(doc);
+                    sel.collapse(caret_after_delete(caret, &(r.start..r.start + 2)));
                 }
-            } else {
-                let mut r = mrange.clone();
-                if let Some(t) = task {
-                    r.end = r.end.max(t.end);
-                }
-                drange = r.clone();
-                doc.delete(r);
-                let _ = kind;
             }
-            ctx.refresh(doc);
-            sel.collapse(caret_after_delete(caret, &drange));
             return;
         }
-        if let Some(qr) = prefix.quotes().next().cloned() {
-            let d = qr.end - qr.start;
-            doc.delete(qr.clone());
-            ctx.refresh(doc);
-            let _ = d;
-            sel.collapse(caret_after_delete(caret, &qr));
-            return;
-        }
-        if let Some((hr, _)) = prefix.heading() {
-            doc.delete(hr.clone());
-            ctx.refresh(doc);
-            sel.collapse(caret_after_delete(caret, &hr));
-            return;
-        }
+        return; // quote / heading / other markers: no-op, hidden chars stay
     }
 
     // inside a table, never delete a real (unescaped) separator pipe
@@ -555,6 +551,23 @@ pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: Mar
     let src = ctx.src.clone();
     let (s, e) = (sel.start(), sel.end());
     if s != e {
+        // selection strictly INSIDE a construct of this kind: split the
+        // construct around the selection so only the selection loses the style
+        // (e.g. "**aa bb cc**" with "bb" selected -> "**aa **bb** cc**")
+        let (_, block) = ctx.block_at(s);
+        if let Some(m) = find_construct(&block.markers, kind, s) {
+            // split only when the selection is strictly INSIDE the content
+            // (selecting the whole content or the whole construct unwraps)
+            let cs = m.construct.start + marker.len();
+            let ce = m.construct.end.saturating_sub(marker.len());
+            if cs < s && e < ce {
+                doc.insert(e, marker);
+                doc.insert(s, marker);
+                *sel = Selection::range(s + marker.len(), e + marker.len());
+                ctx.refresh(doc);
+                return;
+            }
+        }
         // unwrap if the selection is immediately surrounded by the marker, OR
         // if the selection itself is the whole construct including its markers
         let outer = s >= marker.len()

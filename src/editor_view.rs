@@ -560,9 +560,10 @@ impl Controller {
             self.ed.sel = Selection::caret(self.ed.sel.head);
         } else if !text.is_empty() && !ctrl && !alt {
             // a bare Shift keypress (or Shift+Space) must not insert anything:
-            // whitespace-only text with only Shift held is a modifier artifact
+            // whitespace-only text with only Shift held is a modifier artifact —
+            // swallow it (Accept), otherwise the overlay TextInput would insert it
             if shift && text.chars().all(|c| c.is_whitespace()) {
-                return EventResult::Reject;
+                return EventResult::Accept;
             }
             self.ed.insert_text(&text);
         } else {
