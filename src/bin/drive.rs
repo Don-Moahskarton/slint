@@ -486,6 +486,10 @@ fn main() {
                 controller.borrow_mut().deco_click(block, payload, &app);
                 headless::pump();
             }
+            "clip" => {
+                let t = slint_markdown_bench::headless::CLIPBOARD.with(|c| c.borrow().clone());
+                println!("clipboard: {:?}", t);
+            }
             "source" => {
                 let c = controller.borrow();
                 println!("--- source (sel {:?}) ---\n{}\n--------------", c.ed.sel, c.ed.source());

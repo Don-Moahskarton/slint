@@ -17,11 +17,23 @@ pub struct SharedWindow(pub Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>>);
 
 struct HeadlessPlatform(SharedWindow);
 
+thread_local! {
+    /// In-memory clipboard for the headless platform (the default Platform
+    /// clipboard impls are no-ops), so drive scripts can verify copy/paste.
+    pub static CLIPBOARD: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
 impl Platform for HeadlessPlatform {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, PlatformError> {
         let w = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         *self.0.0.borrow_mut() = Some(w.clone());
         Ok(w)
+    }
+    fn set_clipboard_text(&self, text: &str, _clipboard: slint::platform::Clipboard) {
+        CLIPBOARD.with(|c| *c.borrow_mut() = Some(text.to_string()));
+    }
+    fn clipboard_text(&self, _clipboard: slint::platform::Clipboard) -> Option<String> {
+        CLIPBOARD.with(|c| c.borrow().clone())
     }
 }
 

@@ -167,3 +167,20 @@ Offline-only, no WebView/Electron, no remote fetches, minimal dependencies,
 Windows x64 with Git Bash, everything inside this folder. `target/` is build
 output and safe to delete; `toolchain/` is the portable toolchain — do not
 delete if you want to keep building without re-downloading.
+
+## 9. Private-API touchpoints (for a future upstream PR)
+
+The bench reaches into `slint::private_unstable_api` in exactly three places,
+each a candidate for a small public API addition upstream:
+
+- `WindowInner::from_pub(window).context().platform()` — read/write the
+  platform clipboard from Rust, so Ctrl+C/X put the raw Markdown *source* of
+  the selection on the clipboard (not the concealed display text) and Ctrl+V
+  pastes clipboard text as source. Upstream equivalent: a public
+  `slint::Window::clipboard_text()` / `set_clipboard_text()`.
+- `i_slint_common::sharedfontique::create_collection(true)` — build a parley
+  `FontContext` identical to the one Slint's own text rendering uses, so our
+  caret/hit metrics match the painted glyphs pixel-for-pixel. Upstream
+  equivalent: expose the renderer's font context, or accept one on the widget.
+- headless test platform (`src/headless.rs`) drives `WindowEvent`s directly
+  into the window — upstream would use the Slint test driver instead.

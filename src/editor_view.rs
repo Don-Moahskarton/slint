@@ -144,6 +144,24 @@ fn col(r: u8, g: u8, b: u8) -> Brush {
     Brush::from(Color::from_rgb_u8(r, g, b))
 }
 
+/// Platform clipboard access via the window's adapter (public API surface:
+/// `Window::window_adapter` + `WindowInner::from_pub` + `SlintContext::platform`).
+fn clipboard_set(ui: &AppWindow, text: &str) {
+    use slint::private_unstable_api::re_exports::WindowInner;
+    WindowInner::from_pub(ui.window())
+        .context()
+        .platform()
+        .set_clipboard_text(text, slint::platform::Clipboard::DefaultClipboard);
+}
+
+fn clipboard_get(ui: &AppWindow) -> Option<String> {
+    use slint::private_unstable_api::re_exports::WindowInner;
+    WindowInner::from_pub(ui.window())
+        .context()
+        .platform()
+        .clipboard_text(slint::platform::Clipboard::DefaultClipboard)
+}
+
 /// Encode a dragged `slint::Image` as a PNG data: URI (offline-safe embedding).
 fn image_to_data_uri(img: &slint::Image) -> Option<String> {
     let rgb = img.to_rgb8()?;
@@ -672,9 +690,40 @@ impl Controller {
                 self.action(name, ui);
                 return EventResult::Accept;
             }
-            // let clipboard keys through to the overlay (TextInput handles them)
-            if is_ci(Key::C) || is_ci(Key::V) || is_ci(Key::X) {
-                return EventResult::Reject;
+            // clipboard: copy/cut place the raw MARKDOWN SOURCE of the
+            // selection on the clipboard (not the concealed display text), so
+            // pasting into another Markdown editor keeps the formatting;
+            // paste inserts the clipboard text as source, so pasted Markdown
+            // renders immediately
+            if is_ci(Key::C) {
+                let sel = self.ed.sel;
+                if sel.start() != sel.end() {
+                    let s = self.ed.source();
+                    clipboard_set(ui, &s[sel.start()..sel.end()]);
+                }
+                return EventResult::Accept;
+            }
+            if is_ci(Key::X) {
+                let sel = self.ed.sel;
+                if sel.start() != sel.end() {
+                    let s = self.ed.source();
+                    clipboard_set(ui, &s[sel.start()..sel.end()]);
+                    self.ed
+                        .apply(Some(slint_markdown_core::undo::keys::DELETE_BACKWARD), |d, s2, _| {
+                            slint_markdown_core::ops::delete_selection(d, s2);
+                        });
+                    self.reproject(ui);
+                }
+                return EventResult::Accept;
+            }
+            if is_ci(Key::V) {
+                if let Some(t) = clipboard_get(ui) {
+                    if !t.is_empty() {
+                        self.ed.insert_text(&t);
+                        self.reproject(ui);
+                    }
+                }
+                return EventResult::Accept;
             }
             // word-delete: select to the word boundary, then delete the range
             if is(Key::Backspace) {
