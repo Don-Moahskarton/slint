@@ -625,6 +625,10 @@ impl<'a> ParserState<'a> {
         let mut blocks: Vec<Block> = Vec::new();
         let mut cursor = 0usize;
 
+        // indent-aware list numbering stack: (indent width, next index), plus
+        // the base indent of the current contiguous list run
+        let mut list_stack: Vec<(usize, u32)> = Vec::new();
+        let mut list_base: usize = 0;
         let mut raw = std::mem::take(&mut self.blocks);
         raw.sort_by_key(|b| b.range.start);
         // drop zero-length or duplicate-range artifacts
@@ -689,23 +693,43 @@ impl<'a> ParserState<'a> {
                         first.end
                     };
                     let prefix = scan_line_prefix(src, first.start, fe);
-                    // sequential index within the contiguous item run
-                    let prev_index = if blocks.last().map(|p| matches!(p.kind, BlockKind::ListItem { .. })).unwrap_or(false) {
-                        match &blocks.last().unwrap().kind {
-                            BlockKind::ListItem { index, .. } => index + 1,
-                            _ => 1,
-                        }
-                    } else {
-                        1
-                    };
+                    // indent of this item's first line
+                    let indent: usize = prefix
+                        .tokens
+                        .iter()
+                        .take_while(|t| matches!(t, PrefixToken::Indent(_)))
+                        .map(|t| t.range().len())
+                        .sum();
+                    // reset the numbering stack when the previous block is not
+                    // part of the same contiguous list run
+                    let in_run = blocks.last().map(|p| matches!(p.kind, BlockKind::ListItem { .. })).unwrap_or(false);
+                    if !in_run {
+                        list_stack.clear();
+                        list_base = indent;
+                    }
                     if let Some((mrange, kind, task)) = prefix.list_marker() {
                         let mut mrange = mrange.clone();
                         if let Some(tr) = task {
                             mrange.end = tr.end.max(mrange.end);
                         }
-                        let index = match kind {
-                            ListKind::Ordered { start, .. } => *start,
-                            _ => prev_index,
+                        // per-level index: same indent continues the sequence,
+                        // deeper indent starts a new level at the written start
+                        // number (base level) or 1 (nested levels)
+                        while list_stack.last().map(|(ind, _)| *ind > indent).unwrap_or(false) {
+                            list_stack.pop();
+                        }
+                        let index = if list_stack.last().map(|(ind, _)| *ind == indent).unwrap_or(false) {
+                            let e = list_stack.last_mut().unwrap();
+                            let n = e.1;
+                            e.1 += 1;
+                            n
+                        } else {
+                            let start_n = match &kind {
+                                ListKind::Ordered { start, .. } if indent == list_base => *start,
+                                _ => 1,
+                            };
+                            list_stack.push((indent, start_n + 1));
+                            start_n
                         };
                         b.kind = BlockKind::ListItem { kind: kind.clone(), marker: mrange, index };
                     }
@@ -753,6 +777,27 @@ impl<'a> ParserState<'a> {
                 inlines: Vec::new(),
                 markers: Vec::new(),
             });
+        }
+        // Markdown renders any run of blank lines as a single paragraph gap:
+        // merge consecutive Blank blocks that have the same containers
+        // (e.g. plain blanks, or blank lines inside the same quote)
+        {
+            let mut merged: Vec<Block> = Vec::with_capacity(blocks.len());
+            for b in blocks {
+                if matches!(b.kind, BlockKind::Blank)
+                    && matches!(merged.last().map(|p| &p.kind), Some(BlockKind::Blank))
+                    && merged.last().unwrap().containers == b.containers
+                {
+                    let last = merged.last_mut().unwrap();
+                    last.range.end = b.range.end;
+                    last.lines.extend(b.lines);
+                    last.markers.extend(b.markers);
+                    last.inlines.extend(b.inlines);
+                } else {
+                    merged.push(b);
+                }
+            }
+            blocks = merged;
         }
         // footnote definitions render in a section at the END of the
         // document (Typora/web-editor behavior), not at their source position

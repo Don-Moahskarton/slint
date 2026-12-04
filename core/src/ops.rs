@@ -364,15 +364,18 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 sel.collapse(new_line_start);
             }
             ctx.refresh(doc);
-            renumber_list(doc, ctx, bi);
+            renumber_list(doc, sel, ctx, bi);
         }
         BlockKind::Heading { .. } => {
-            // plain split: the new line becomes a paragraph (ATX headings are single-line)
-            doc.insert(at, "\n");
-            sel.collapse(at + 1);
+            // a heading is single-line: Enter ends it, and the new line must
+            // be a PARAGRAPH — in Markdown a paragraph break needs a blank
+            // line, so insert two newlines (the renderer collapses runs of
+            // blank lines, so this never stacks visually)
+            doc.insert(at, "\n\n");
+            sel.collapse(at + 2);
         }
         _ => {
-            // Paragraph / Blank / others
+            // Paragraph / Blank / Rule / Html / FootnoteDef
             let has_quote = prefix.quotes().next().is_some();
             let content_empty = caret <= content_start && ctx.src[content_start..le].trim().is_empty();
             if has_quote && content_empty && caret <= content_start {
@@ -384,10 +387,11 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                     return;
                 }
             }
-            doc.insert(at, "\n");
-            let new_line_start = at + 1;
             if has_quote {
-                // copy the whole prefix (indent + quotes) verbatim
+                // quote continuation: a single newline keeps the quote going
+                // (no blank line between quote lines)
+                doc.insert(at, "\n");
+                let new_line_start = at + 1;
                 let mut insert = String::new();
                 for t in &prefix.tokens {
                     insert.push_str(&ctx.src[t.range()].to_string());
@@ -398,8 +402,20 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                     ctx.refresh(doc);
                     return;
                 }
+                sel.collapse(new_line_start);
+            } else if prefix.tokens.is_empty() && ctx.src[line.start..le].trim().is_empty() {
+                // caret on a blank line: Enter adds one more blank line
+                // (runs of blank lines collapse to a single visual gap)
+                doc.insert(at, "\n");
+                sel.collapse(at + 1);
+            } else {
+                // plain paragraph content: Enter starts a NEW PARAGRAPH,
+                // which in Markdown source is a blank line — insert two
+                // newlines so the rendered view shows a paragraph break,
+                // not a soft continuation
+                doc.insert(at, "\n\n");
+                sel.collapse(at + 2);
             }
-            sel.collapse(new_line_start);
         }
     }
     ctx.refresh(doc);
@@ -451,7 +467,7 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             // merging two list items changes the numbering of the rest
             if is_item {
                 let bi = ctx.block_at(sel.head).0;
-                renumber_list(doc, ctx, bi);
+                renumber_list(doc, sel, ctx, bi);
             }
             return;
         }
@@ -585,7 +601,7 @@ pub fn delete_forward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             ctx.refresh(doc);
             if is_item {
                 let bi = ctx.block_at(sel.head).0;
-                renumber_list(doc, ctx, bi);
+                renumber_list(doc, sel, ctx, bi);
             }
             return;
         }
@@ -1128,7 +1144,7 @@ pub fn toggle_list(doc: &mut Doc, sel: &mut Selection, target: ListKind, ctx: &m
         sel.head = shift_offset(sel.head, &edits);
     }
     if let Some(bi) = touched_block {
-        renumber_list(doc, ctx, bi);
+        renumber_list(doc, sel, ctx, bi);
     }
     ctx.refresh(doc);
 }
@@ -1174,6 +1190,10 @@ pub fn indent_lines(doc: &mut Doc, sel: &mut Selection, outdent: bool, ctx: &mut
         }
     }
     ctx.refresh(doc);
+    // indenting/outdenting moves items between nesting levels: renumber the
+    // list run containing the caret (nested levels restart at 1)
+    let bi = ctx.block_at(sel.head).0;
+    renumber_list(doc, sel, ctx, bi);
 }
 
 /// Renumber the contiguous run of ordered list items containing block `bi`.
@@ -1196,7 +1216,7 @@ pub fn toggle_task_check(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     ctx.refresh(doc);
 }
 
-pub fn renumber_list(doc: &mut Doc, ctx: &mut OpCtx, bi: usize) {
+pub fn renumber_list(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usize) {
     // find the run of consecutive ListItem blocks around bi
     if bi >= ctx.parsed.blocks.len() || !ctx.parsed.blocks[bi].kind.is_list_item() {
         return;
@@ -1210,32 +1230,87 @@ pub fn renumber_list(doc: &mut Doc, ctx: &mut OpCtx, bi: usize) {
     while end + 1 < nblocks && ctx.parsed.blocks[end + 1].kind.is_list_item() {
         end += 1;
     }
-    // start numbering at the first item's current marker number
-    let mut n: u32 = match &ctx.parsed.blocks[start].kind {
-        BlockKind::ListItem { marker, .. } => ctx.src[marker.clone()]
-            .trim_start()
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect::<String>()
-            .parse()
-            .unwrap_or(1),
-        _ => 1,
-    };
-    // process in order; offsets shift as we edit, so recompute via refresh each time
+    // Collect every marked line across the run's blocks (nested items are
+    // lines inside their parent block), in source order. Each entry:
+    // (marker range, ordered?, delimiter, indent width, written number).
+    struct M {
+        range: ByteRange,
+        ordered: bool,
+        delim: char,
+        indent: usize,
+        written: u32,
+    }
+    let mut items: Vec<M> = Vec::new();
     for i in start..=end {
-        let (marker, kind) = match &ctx.parsed.blocks[i].kind {
-            BlockKind::ListItem { marker, kind, .. } => (marker.clone(), kind.clone()),
-            _ => continue,
-        };
-        if let ListKind::Ordered { delimiter, .. } = kind {
-            let new_text = format!("{}{} ", n, delimiter);
-            if ctx.src[marker.clone()] != new_text {
-                doc.replace(marker.clone(), &new_text);
-                ctx.refresh(doc);
+        let b = &ctx.parsed.blocks[i];
+        for l in &b.lines {
+            let le = line_end_no_nl(&ctx.src, l);
+            let prefix = scan_line_prefix(&ctx.src, l.start, le);
+            let indent: usize = prefix
+                .tokens
+                .iter()
+                .take_while(|t| matches!(t, PrefixToken::Indent(_)))
+                .map(|t| t.range().len())
+                .sum();
+            if let Some((mrange, kind, _task)) = prefix.list_marker() {
+                match kind {
+                    ListKind::Ordered { delimiter, .. } => {
+                        let written = ctx.src[mrange.clone()]
+                            .trim_start()
+                            .chars()
+                            .take_while(|c| c.is_ascii_digit())
+                            .collect::<String>()
+                            .parse()
+                            .unwrap_or(1);
+                        items.push(M { range: mrange.clone(), ordered: true, delim: *delimiter, indent, written });
+                    }
+                    _ => items.push(M { range: mrange.clone(), ordered: false, delim: '.', indent, written: 0 }),
+                }
             }
         }
-        n += 1;
     }
+    if items.is_empty() {
+        return;
+    }
+    // Indent-aware numbering: a stack of (indent, next number). A deeper
+    // indent starts a NEW list whose numbering restarts at 1 (WYSIWYG
+    // behavior when indenting an item); the outermost level keeps the start
+    // number written in the source (CommonMark).
+    let base = items[0].indent;
+    let mut stack: Vec<(usize, u32)> = Vec::new();
+    let mut edits: Vec<(ByteRange, String)> = Vec::new();
+    for m in &items {
+        while stack.last().map(|(ind, _)| *ind > m.indent).unwrap_or(false) {
+            stack.pop();
+        }
+        let n = if stack.last().map(|(ind, _)| *ind == m.indent).unwrap_or(false) {
+            let e = stack.last_mut().unwrap();
+            let n = e.1;
+            e.1 += 1;
+            n
+        } else {
+            let start_n = if m.indent == base { m.written.max(1) } else { 1 };
+            stack.push((m.indent, start_n + 1));
+            start_n
+        };
+        if m.ordered {
+            let new_text = format!("{}{} ", n, m.delim);
+            if ctx.src[m.range.clone()] != new_text {
+                edits.push((m.range.clone(), new_text));
+            }
+        }
+    }
+    // apply edits in reverse source order so earlier offsets don't shift
+    let mut edit_list: Vec<(usize, usize, usize)> = Vec::new();
+    for (range, text) in edits.iter().rev() {
+        doc.replace(range.clone(), text);
+        edit_list.push((range.start, range.end - range.start, text.len()));
+    }
+    if !edit_list.is_empty() {
+        sel.anchor = map_point(sel.anchor, &edit_list);
+        sel.head = map_point(sel.head, &edit_list);
+    }
+    ctx.refresh(doc);
 }
 
 /// Insert a thematic break on its own line below the caret's block.

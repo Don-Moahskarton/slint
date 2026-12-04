@@ -298,9 +298,10 @@ fn link_ref_def_lines_are_concealed() {
         .expect("def line concealed");
     let m = def_block.markers.iter().find(|m| m.kind == MarkerKind::LinkDef).unwrap();
     assert_eq!(&src[m.range.clone()], "[docs]: https://example.com \"Title\"");
-    // conceal hides the whole line: display of that block is empty
+    // conceal hides the whole def line (the block may start at an earlier
+    // merged blank line, so check the marker range itself is covered)
     let c = all_conceal_ranges(def_block, src);
-    assert!(c.iter().any(|r| r.start == def_block.range.start));
+    assert!(c.iter().any(|r| r.start <= m.range.start && r.end >= m.range.end));
     // a normal bracketed text line is NOT a def
     assert!(!line_is_link_def("see [x] now", 0, 12));
     assert!(line_is_link_def("  [a]: /url", 0, 11));

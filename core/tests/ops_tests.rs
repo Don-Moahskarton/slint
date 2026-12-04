@@ -83,19 +83,35 @@ fn delete_forward_merges_lines() {
 
 #[test]
 fn newline_in_paragraph() {
+    // Enter in a paragraph inserts a BLANK line: a real paragraph break
+    // (a single \n is only a soft continuation in Markdown)
     let (s, sel) = run("hello world", 5, |e| e.newline());
-    assert_eq!(s, "hello\n world");
-    assert_eq!(sel, Selection::caret(6));
+    assert_eq!(s, "hello\n\n world");
+    assert_eq!(sel, Selection::caret(7));
 }
 
 #[test]
 fn newline_in_heading_makes_paragraph() {
     let (s, sel) = run("# title", 7, |e| e.newline());
-    assert_eq!(s, "# title\n");
-    assert_eq!(sel, Selection::caret(8));
-    // and splitting mid-heading: second part has no marker
+    assert_eq!(s, "# title\n\n");
+    assert_eq!(sel, Selection::caret(9));
+    // and splitting mid-heading: second part becomes a paragraph, no marker
     let (s2, _) = run("# title", 3, |e| e.newline());
-    assert_eq!(s2, "# t\nitle");
+    assert_eq!(s2, "# t\n\nitle");
+}
+
+#[test]
+fn newline_on_blank_line_adds_single_blank() {
+    let (s, sel) = run("a\n\nb", 2, |e| e.newline());
+    assert_eq!(s, "a\n\n\nb");
+    assert_eq!(sel, Selection::caret(3));
+}
+
+#[test]
+fn newline_in_quote_continues_single_line() {
+    let (s, sel) = run("> quoted", 8, |e| e.newline());
+    assert_eq!(s, "> quoted\n> ");
+    assert_eq!(sel, Selection::caret(11));
 }
 
 #[test]
@@ -1073,4 +1089,52 @@ fn footnote_def_target_jump() {
     assert_eq!(ed.footnote_def_target(12), Some(def_b + 2));
     // caret in plain text: no jump
     assert_eq!(ed.footnote_def_target(1), None);
+}
+
+#[test]
+fn tab_indent_restarts_nested_ordered_numbering() {
+    // indenting "2. b" under "1. a" must restart the nested list at 1
+    let mut ed = Editor::new("1. a\n2. b\n3. c\n");
+    ed.sel = Selection::caret(6); // in "2. b"
+    ed.indent(false);
+    // nested level restarts at 1; the remaining top-level item shifts down
+    assert_eq!(ed.source(), "1. a\n  1. b\n2. c\n");
+    // outdent back: resumes the parent sequence
+    ed.indent(true);
+    assert_eq!(ed.source(), "1. a\n2. b\n3. c\n");
+}
+
+#[test]
+fn nested_ordered_lists_number_per_level() {
+    let mut ed = Editor::new("1. a\n  1. x\n  2. y\n2. b\n");
+    // Enter at end of "  2. y" continues the nested list at 3
+    let off = ed.source().find("2. y").unwrap() + 4;
+    ed.sel = Selection::caret(off);
+    ed.newline();
+    assert_eq!(ed.source(), "1. a\n  1. x\n  2. y\n  3. \n2. b\n");
+    // Enter at end of "1. a" inserts a top-level item numbered 2, pushing
+    // the rest down
+    let off2 = ed.source().find("1. a").unwrap() + 4;
+    ed.sel = Selection::caret(off2);
+    ed.newline();
+    assert_eq!(ed.source(), "1. a\n2. \n  1. x\n  2. y\n  3. \n3. b\n");
+}
+
+#[test]
+fn enter_in_paragraph_makes_real_paragraph_break() {
+    let mut ed = Editor::new("first para\nsecond line soft\n");
+    // caret at end of "first para": Enter -> blank line -> new paragraph
+    ed.sel = Selection::caret(10);
+    ed.newline();
+    assert_eq!(ed.source(), "first para\n\n\nsecond line soft\n");
+    // caret lands on the middle blank line (the new empty paragraph)
+    assert_eq!(ed.sel.head, 12);
+}
+
+#[test]
+fn consecutive_blank_lines_collapse_to_one_gap() {
+    let p = slint_markdown_core::parse::parse("a\n\n\n\nb\n");
+    let blanks = p.blocks.iter().filter(|b| matches!(b.kind, slint_markdown_core::model::BlockKind::Blank)).count();
+    assert_eq!(blanks, 1, "runs of blank lines merge into one block");
+    assert_eq!(p.blocks.len(), 3); // para, blank, para
 }

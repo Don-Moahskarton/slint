@@ -495,6 +495,17 @@ fn main() {
                 c.reproject(&app);
                 headless::pump();
             }
+            "caretat" => {
+                // caretat <substr...>: caret at the start of the first occurrence
+                let needle = parts[1..].join(" ");
+                let mut c = controller.borrow_mut();
+                let src = c.ed.source();
+                let at = src.find(&needle).unwrap_or(0);
+                c.ed.sel = slint_markdown_core::doc::Selection::caret(at);
+                c.reproject(&app);
+                headless::pump();
+                println!("caretat {:?} -> {}", needle, at);
+            }
             "sleep" => {
                 let ms: u64 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(50);
                 std::thread::sleep(std::time::Duration::from_millis(ms));
