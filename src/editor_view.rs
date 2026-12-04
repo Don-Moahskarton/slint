@@ -775,6 +775,12 @@ impl Controller {
                 self.find_close(ui);
                 return EventResult::Accept;
             }
+            // Esc dismisses the link/image popup when it is open
+            if let Some((_, construct, _, _)) = self.ed.link_at_caret() {
+                self.link_dismissed = Some(construct);
+                self.reproject(ui);
+                return EventResult::Accept;
+            }
             // no plain-text mode exists; Esc just collapses the selection
             self.ed.sel = Selection::caret(self.ed.sel.head);
         } else if !text.is_empty() && !ctrl && !alt {
