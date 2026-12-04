@@ -130,7 +130,11 @@ export component MarkdownEditor inherits Rectangle {
     in-out property <int> cursor-position: 0;   // byte offset of caret (head)
     in-out property <int> anchor-position: 0;   // byte offset of selection anchor
     in property <length> font-size: 14px;
-    in property <string> font-family: "";
+    // must match the core's FontSpec::sans family string exactly: the runs
+    // are painted by Slint's own text engine while caret/hit geometry comes
+    // from our parley layout — different physical fonts would make the caret
+    // drift further from the painted text the longer the line is
+    in property <string> font-family: "sans-serif";
     in property <string> mono-font-family: "monospace";
     in property <bool> read-only: false;
     // styling: pick a preset via `dark`, or assign a custom `theme`
@@ -150,6 +154,11 @@ export component MarkdownEditor inherits Rectangle {
     in-out property <length> active-width: 0px;
     in-out property <length> active-height: 0px;
     in-out property <string> active-text: "";
+    // font of the active block, so the overlay TextInput lays out exactly
+    // like the painted runs (headings are larger/bold, code is mono)
+    in property <length> active-font-size: 14px;
+    in property <string> active-font-family: "sans-serif";
+    in property <int> active-font-weight: 400;
     in-out property <bool> caret-blink: true;
     in-out property <string> status: "";
     in-out property <length> viewport-y: 0px;
@@ -170,6 +179,10 @@ export component MarkdownEditor inherits Rectangle {
     callback overlay-edited(text: string);
     callback overlay-key-pressed(event: KeyEvent) -> EventResult;
     callback overlay-cursor-changed();
+    // pixel position of the overlay's own caret, as computed by Slint's text
+    // engine (relative to the overlay) — used to place the painted caret so
+    // it always matches the painted text
+    callback overlay-cursor-moved(x: length, y: length);
     callback action(name: string);
     callback content-width-changed(width: length);
     callback scrolled(delta-y: length);   // mouse wheel over the viewport
@@ -304,13 +317,17 @@ export component MarkdownEditor inherits Rectangle {
                     color: transparent;
                     selection-background-color: transparent;
                     selection-foreground-color: transparent;
-                    font-size: root.font-size;
-                    font-family: root.font-family;
+                    font-size: root.active-font-size;
+                    font-family: root.active-font-family;
+                    font-weight: root.active-font-weight;
                     read-only: root.read-only;
                     enabled: !root.read-only;
 
                     edited => { root.overlay-edited(self.text); }
                     key-pressed(event) => { return root.overlay-key-pressed(event); }
+                    cursor-position-changed(pos) => {
+                        root.overlay-cursor-moved(pos.x, pos.y);
+                    }
                     changed cursor-position-byte-offset => {
                         root.overlay-cursor = self.cursor-position-byte-offset;
                         root.overlay-cursor-changed();

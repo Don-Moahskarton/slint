@@ -17,7 +17,29 @@ pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
         // content-width-changed callback corrects this on first layout
         width = 918.0;
     }
-    let controller = Rc::new(RefCell::new(Controller::new(&app.get_document().to_string(), width)));
+    // Lay out with the same font collection Slint itself renders with, so
+    // parley metrics and painted glyphs agree (no caret drift on long lines).
+    let collection = i_slint_common::sharedfontique::create_collection(true);
+    let font_context = parley::FontContext {
+        collection: collection.inner,
+        source_cache: collection.source_cache,
+    };
+    let controller = Rc::new(RefCell::new(Controller::with_engine(
+        &app.get_document().to_string(),
+        width,
+        slint_markdown_core::layout::LayoutEngine::with_font_context(font_context),
+    )));
+
+    // The overlay TextInput reports its caret's pixel position (computed by
+    // Slint's own text engine) via cursor-position-changed. Store it in a
+    // shared cell: the callback fires synchronously while reproject holds
+    // the controller borrow, so it cannot go through the RefCell.
+    {
+        let oc = controller.borrow().overlay_cursor.clone();
+        app.on_editor_overlay_cursor_moved(move |x, y| {
+            oc.set(Some((x as f32, y as f32)));
+        });
+    }
 
     controller.borrow_mut().reproject(&app);
 

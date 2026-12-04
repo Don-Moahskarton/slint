@@ -815,3 +815,34 @@ fn move_left_past_line_leading_marker_goes_to_prev_line() {
     ed.move_left(false);
     assert_eq!(ed.sel.head, 4);
 }
+
+#[test]
+fn move_right_into_line_leading_marker_lands_at_content_start() {
+    // "para\n\n## Head\n": right from end of "para" (4) walks 4 -> 5 -> 9
+    // (content start of the heading), never landing inside "## "
+    let src = "para\n\n## Head\n";
+    let mut ed = Editor::new(src);
+    ed.sel = Selection::caret(4);
+    ed.move_right(false);
+    assert_eq!(ed.sel.head, 5);
+    ed.move_right(false);
+    assert_eq!(ed.sel.head, 9, "skips '## ' and lands at content start");
+    ed.move_right(false);
+    assert_eq!(ed.sel.head, 10, "then walks normally");
+}
+
+#[test]
+fn delete_forward_never_exposes_concealed_markers() {
+    // end of "para": delete merges the blank line up, then must stop at the
+    // heading instead of pulling "## " into the paragraph
+    let (s, _) = run("para\n\n## Head\n", 4, |e| e.delete_forward());
+    assert_eq!(s, "para\n## Head\n");
+    let (s, _) = run("para\n## Head\n", 4, |e| e.delete_forward());
+    assert_eq!(s, "para\n## Head\n", "must not merge the heading marker up");
+    // same for a list item following an ordered item
+    let (s, _) = run("1. a\n2. b\n", 4, |e| e.delete_forward());
+    assert_eq!(s, "1. a\n2. b\n", "must not merge the next item up");
+    // but merging two plain paragraph lines still works
+    let (s, _) = run("aa\nbb\n", 2, |e| e.delete_forward());
+    assert_eq!(s, "aabb\n");
+}

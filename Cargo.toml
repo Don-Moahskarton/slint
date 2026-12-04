@@ -26,6 +26,12 @@ slint-markdown-core = { path = "core" }
 # match what Slint paints (docs/plan.md §4).
 parley = "0.12"
 
+# Slint's own font stack (vendored fontique), used to build the parley
+# FontContext with the exact same font collection Slint renders with —
+# otherwise our caret/hit metrics drift from the painted glyphs on long
+# lines. The core crate itself stays Slint-free; only the bench wires this in.
+i-slint-common = { version = "1", features = ["shared-fontique"] }
+
 unicode-segmentation = "1"
 
 # PNG output for the headless golden-screenshot harness only.

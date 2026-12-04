@@ -4010,6 +4010,7 @@ dependencies = [
 name = "slint-markdown-bench"
 version = "0.1.0"
 dependencies = [
+ "i-slint-common",
  "parley",
  "png",
  "slint",

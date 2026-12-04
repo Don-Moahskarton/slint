@@ -31,6 +31,9 @@ export component AppWindow inherits Window {
     in-out property <length> editor-font-size <=> editor.font-size;
     in-out property <string> editor-font-family <=> editor.font-family;
     in-out property <string> editor-mono-font-family <=> editor.mono-font-family;
+    in-out property <length> editor-active-font-size <=> editor.active-font-size;
+    in-out property <string> editor-active-font-family <=> editor.active-font-family;
+    in-out property <int> editor-active-font-weight <=> editor.active-font-weight;
     in-out property <bool> dark <=> editor.dark;
     in-out property <MdTheme> editor-theme <=> editor.theme;
     callback editor-theme-changed();
@@ -42,6 +45,7 @@ export component AppWindow inherits Window {
     callback editor-overlay-edited(text: string);
     callback editor-overlay-key-pressed(event: KeyEvent) -> EventResult;
     callback editor-overlay-cursor-changed();
+    callback editor-overlay-cursor-moved(x: length, y: length);
     callback editor-action(name: string);
     callback editor-content-width-changed(width: length);
     callback editor-scrolled(delta-y: length);
@@ -77,6 +81,7 @@ export component AppWindow inherits Window {
         overlay-edited(t) => { root.editor-overlay-edited(t); }
         overlay-key-pressed(ev) => { return root.editor-overlay-key-pressed(ev); }
         overlay-cursor-changed() => { root.editor-overlay-cursor-changed(); }
+        overlay-cursor-moved(x, y) => { root.editor-overlay-cursor-moved(x, y); }
         action(n) => { root.editor-action(n); }
         content-width-changed(w) => { root.editor-content-width-changed(w); }
         theme-changed() => { root.editor-theme-changed(); }

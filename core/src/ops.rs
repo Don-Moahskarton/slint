@@ -115,11 +115,18 @@ fn prev_visible(doc: &Doc, ctx: &OpCtx, off: usize) -> usize {
 /// grapheme is concealed, jump to the end of its concealed run.
 fn next_visible(doc: &Doc, ctx: &OpCtx, off: usize) -> usize {
     let len = doc.text.len();
-    let ranges = conceal_at(ctx, off);
     let q = doc.text.next_grapheme_boundary(off);
     if q <= off {
         return off; // off == len
     }
+    if q >= len {
+        return len;
+    }
+    // Judge hiddenness at the TARGET offset with that position's own block
+    // conceal ranges, so a leading marker of the next line/block (e.g. "## "
+    // of a heading, "- " of a list item, "|" of a table row) is skipped
+    // wholesale when moving right into it.
+    let ranges = conceal_at(ctx, q);
     if byte_hidden(&ranges, q) {
         if let Some(r) = ranges.iter().find(|r| r.start <= q && q < r.end) {
             return r.end.min(len);
@@ -496,6 +503,13 @@ pub fn delete_forward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         }
         // at end of line content: delete the newline (merge next line up)
         if le < len && ctx.src.as_bytes().get(le) == Some(&b'\n') {
+            // never pull a line whose start is a concealed marker (heading,
+            // list item, quote, fence, table pipe) up into this line — the
+            // merge would expose the hidden characters
+            let ns = le + 1;
+            if ns < len && byte_hidden(&conceal_at(ctx, ns), ns) {
+                return;
+            }
             doc.delete(le..le + 1);
             sel.collapse(caret);
             let is_item = matches!(block.kind, BlockKind::ListItem { .. });

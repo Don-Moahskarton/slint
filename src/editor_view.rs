@@ -6,7 +6,7 @@
 
 use slint_markdown_core::doc::Selection;
 use slint_markdown_core::layout::{
-    block_spacing, paint_runs_styled, selection_rects, FontSpec, LayoutEngine,
+    block_spacing, heading_size, paint_runs_styled, selection_rects, FontSpec, LayoutEngine,
 };
 use slint_markdown_core::model::*;
 use slint_markdown_core::parse::parse;
@@ -115,6 +115,12 @@ pub struct Controller {
     pending_save: std::cell::Cell<bool>,
     /// last pointer press (time, content x, y) for manual double-click detection
     last_press: Option<(std::time::Instant, f32, f32)>,
+    /// pixel position of the overlay TextInput's caret as reported by Slint's
+    /// own text engine (via `cursor-position-changed`); shared with the wiring
+    /// so it can be written without borrowing the controller. The painted
+    /// caret follows this instead of parley metrics, which can drift from the
+    /// engine that actually paints the runs (visible on long lines).
+    pub overlay_cursor: std::rc::Rc<std::cell::Cell<Option<(f32, f32)>>>,
 }
 
 impl Controller {
@@ -147,9 +153,16 @@ fn block_layout_w(content_width: f32, b: &Block) -> f32 {
 
 impl Controller {
     pub fn new(src: &str, width: f32) -> Self {
+        Self::with_engine(src, width, LayoutEngine::new())
+    }
+
+    /// Build with an explicit layout engine — the bench passes one whose
+    /// font context is Slint's own font collection, so our caret/hit
+    /// metrics match the glyphs Slint actually paints.
+    pub fn with_engine(src: &str, width: f32, eng: LayoutEngine) -> Self {
         Self {
             ed: Editor::new(src),
-            eng: LayoutEngine::new(),
+            eng,
             font: FontSpec::sans(14.0),
             content_width: width,
             syncing: false,
@@ -157,6 +170,7 @@ impl Controller {
             pending_save: std::cell::Cell::new(false),
             last_press: None,
             pal: Palette::light(),
+            overlay_cursor: std::rc::Rc::new(std::cell::Cell::new(None)),
         }
     }
 
@@ -323,6 +337,18 @@ impl Controller {
         }
         let p = &paints[ab];
 
+        // the overlay must lay out with the active block's own font so its
+        // reported caret point matches the painted runs
+        let (af_size, af_family, af_weight): (f32, &str, i32) = match &block.kind {
+            BlockKind::Heading { level } => (
+                heading_size(*level, font.size),
+                font.family.as_str(),
+                if *level <= 2 { 700 } else { 400 },
+            ),
+            BlockKind::CodeBlock { .. } => (font.size * 0.92, "monospace", 400),
+            _ => (font.size, font.family.as_str(), 400),
+        };
+
         self.syncing = true;
         ui.set_blocks(ModelRc::new(VecModel::from(views)));
         ui.set_caret(caret_out.clone());
@@ -334,11 +360,31 @@ impl Controller {
         ui.set_active_width(len(p.w));
         ui.set_active_height(len(p.h.max(18.0)));
         ui.set_active_text(SharedString::from(atext.as_str()));
+        ui.set_editor_active_font_size(len(af_size));
+        ui.set_editor_active_font_family(SharedString::from(af_family));
+        ui.set_editor_active_font_weight(af_weight);
         let bstart = block.range.start;
+        // the overlay reports its caret's pixel position synchronously from
+        // set-selection-offsets; pick it up afterwards and re-place the caret
+        self.overlay_cursor.set(None);
         ui.invoke_editor_set_overlay_selection(
             (sel.anchor.saturating_sub(bstart)) as i32,
             (sel.head.saturating_sub(bstart)) as i32,
         );
+        if let Some((ox, oy)) = self.overlay_cursor.get() {
+            // tables are painted as a grid, not a text flow: keep the
+            // parley-computed grid caret there
+            if !matches!(block.kind, BlockKind::Table { .. }) {
+                let cur = ui.get_caret();
+                ui.set_caret(MdCaret {
+                    x: len(p.x + ox),
+                    y: len(p.y + oy),
+                    width: cur.width,
+                    height: cur.height,
+                    visible: cur.visible,
+                });
+            }
+        }
         ui.set_document(SharedString::from(src.as_str()));
         ui.set_cursor_position(sel.head as i32);
         ui.set_anchor_position(sel.anchor as i32);

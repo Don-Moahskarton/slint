@@ -33,8 +33,17 @@ impl FontSpec {
 }
 
 fn parley_family(family: &str) -> FontFamily<'static> {
-    // CSS source string: "monospace"/"serif"/"sans-serif" parse to generic families.
-    FontFamily::Source(std::borrow::Cow::Owned(family.to_string()))
+    // Mirror i-slint-core's sharedparley shaping exactly: the item's family
+    // name followed by FALLBACK_FAMILIES = [SystemUi, SansSerif]. Building the
+    // identical list makes parley resolve the same physical font the Slint
+    // Text items paint with, so caret/hit-test metrics match the painted
+    // glyphs (a plain Source("sans-serif") resolves differently and the caret
+    // visibly drifts on long lines).
+    FontFamily::List(std::borrow::Cow::Owned(vec![
+        parley::style::FontFamilyName::Named(std::borrow::Cow::Owned(family.to_string())),
+        parley::style::FontFamilyName::Generic(parley::style::GenericFamily::SystemUi),
+        parley::style::FontFamilyName::Generic(parley::style::GenericFamily::SansSerif),
+    ]))
 }
 
 /// A laid-out block ready for painting.
@@ -120,8 +129,16 @@ struct CacheEntry {
 
 impl LayoutEngine {
     pub fn new() -> Self {
+        Self::with_font_context(FontContext::new())
+    }
+
+    /// Build the engine with an externally supplied font context. The bench
+    /// passes the very font collection Slint itself renders with (via
+    /// `i-slint-common::sharedfontique`), so our metrics match the painted
+    /// glyphs exactly; the core stays free of any Slint dependency.
+    pub fn with_font_context(fcx: FontContext) -> Self {
         Self {
-            fcx: FontContext::new(),
+            fcx,
             lcx: LayoutContext::new(),
             cache: Default::default(),
             version: 0,
@@ -571,7 +588,9 @@ fn build_block_layout(
 
     // Build the parley layout.
     let mut layout: Layout<Brush> = Layout::new();
-    let mut builder = lcx.ranged_builder(fcx, &display_text, 1.0, true);
+    // quantize=false, like i-slint-core's sharedparley shaping, so advances
+    // match the glyphs Slint paints bit-for-bit
+    let mut builder = lcx.ranged_builder(fcx, &display_text, 1.0, false);
     // default style
     builder.push_default(StyleProperty::FontFamily(parley_family(base_family)));
     builder.push_default(StyleProperty::FontSize(base_size));
