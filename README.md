@@ -34,6 +34,9 @@ them:
   active-band highlight; a transparent `TextInput` overlay on that block
   inherits the platform input stack (keys, IME, clipboard) while the widget
   paints its own caret and selection.
+- **Find & replace** (Ctrl+F, Ctrl+H): case-insensitive in-document search with
+  match highlights, next/previous stepping, replace-one and replace-all;
+  matches inside concealed markup are skipped.
 - **Editing**: typing, arrows/home/end/page-up/down, word-wise ctrl+arrows,
   shift-selection, backspace/delete (with exit semantics at content start:
   outdent, unlist, unquote, un-heading), structure-aware Enter (list
@@ -137,7 +140,7 @@ bash build.sh drive [script.txt]     # no script = built-in demo session
 
 ## Testable build
 
-`markdown-editor-v3.exe` at the repo root is a release build of the bench
+`markdown-editor-v15.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).
