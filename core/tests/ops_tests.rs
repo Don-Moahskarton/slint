@@ -1256,3 +1256,17 @@ fn move_range_into_table_row_collapses_newlines() {
     assert!(!s.contains("xx yy\n"), "got: {s:?}");
 }
 
+
+#[test]
+fn footnote_jump_both_ways() {
+    let ed = Editor::new("Text with a note[^abc] here.\n\nMore.\n\n[^abc]: the definition\n");
+    let src = ed.source();
+    let ref_at = src.find("[^abc]").unwrap();
+    let def_at = src.rfind("[^abc]").unwrap();
+    // ref -> def label
+    let t = ed.footnote_def_target(ref_at + 3).unwrap();
+    assert!(t >= def_at && t < def_at + 6, "ref jumps into def, got {t}");
+    // def label -> back to ref
+    let back = ed.footnote_def_target(def_at + 2).unwrap();
+    assert_eq!(back, ref_at, "def label jumps back to the ref");
+}

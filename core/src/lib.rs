@@ -333,6 +333,22 @@ impl Editor {
         let src = self.ctx.src.clone();
         let parsed = &self.ctx.parsed;
         let (_, block) = self.ctx.block_at(off);
+        // click on a footnote definition's label: jump back to the first ref
+        if let crate::model::BlockKind::FootnoteDef { label } = &block.kind {
+            if off >= block.range.start && off < block.range.start + 2 + label.len() {
+                for b in &parsed.blocks {
+                    for sp in &b.inlines {
+                        if let Some(fr) = &sp.style.footnote {
+                            let r = fr.clone();
+                            if r.end - r.start >= 4 && &src[r.start + 2..r.end - 1] == label {
+                                return Some(r.start);
+                            }
+                        }
+                    }
+                }
+                return None;
+            }
+        }
         for sp in &block.inlines {
             if sp.style.footnote.is_some() && off >= sp.range.start && off <= sp.range.end {
                 let r = sp.range.clone();
