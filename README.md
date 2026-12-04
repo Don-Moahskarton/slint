@@ -144,7 +144,7 @@ bash build.sh drive [script.txt]     # no script = built-in demo session
 
 ## Testable build
 
-`markdown-editor-v17.exe` at the repo root is a release build of the bench
+`markdown-editor-v18.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).
