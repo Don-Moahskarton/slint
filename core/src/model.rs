@@ -721,3 +721,85 @@ pub fn construct_parts(src: &str, construct: &ByteRange) -> Option<(ByteRange, S
     let url = raw.split_whitespace().next().unwrap_or("");
     Some((text_start..text_end, url.to_string()))
 }
+
+/// Decode an HTML entity at `start` (where `src[start] == '&'`): a named entity
+/// (`&amp;`), decimal (`&#169;`) or hex (`&#xA9;`). Returns the decoded string
+/// and the entity's byte length. Unknown entities are left as-is (None).
+pub fn decode_entity(src: &str, start: usize, end: usize) -> Option<(String, usize)> {
+    let b = src.as_bytes();
+    if start >= end || b[start] != b'&' {
+        return None;
+    }
+    let mut i = start + 1;
+    let mut hex = false;
+    let mut decimal = false;
+    if i < end && b[i] == b'#' {
+        i += 1;
+        decimal = true;
+        if i < end && (b[i] == b'x' || b[i] == b'X') {
+            hex = true;
+            i += 1;
+        }
+    }
+    let name_start = i;
+    while i < end && b[i] != b';' && i - start <= 32 {
+        i += 1;
+    }
+    if i >= end || b[i] != b';' || i == name_start {
+        return None;
+    }
+    let name = &src[name_start..i];
+    let decoded: String = if decimal {
+        let num = if hex {
+            u32::from_str_radix(name, 16).ok()?
+        } else {
+            name.parse::<u32>().ok()?
+        };
+        char::from_u32(num).unwrap_or('\u{FFFD}').to_string()
+    } else {
+        let c = match name {
+            "amp" => '&',
+            "lt" => '<',
+            "gt" => '>',
+            "quot" => '"',
+            "apos" => '\'',
+            "nbsp" => '\u{00A0}',
+            "copy" => '\u{00A9}',
+            "reg" => '\u{00AE}',
+            "trade" => '\u{2122}',
+            "hellip" => '\u{2026}',
+            "mdash" => '\u{2014}',
+            "ndash" => '\u{2013}',
+            "lsquo" => '\u{2018}',
+            "rsquo" => '\u{2019}',
+            "ldquo" => '\u{201C}',
+            "rdquo" => '\u{201D}',
+            "laquo" => '\u{00AB}',
+            "raquo" => '\u{00BB}',
+            "times" => '\u{00D7}',
+            "divide" => '\u{00F7}',
+            "minus" => '\u{2212}',
+            "plusmn" => '\u{00B1}',
+            "deg" => '\u{00B0}',
+            "micro" => '\u{00B5}',
+            "para" => '\u{00B6}',
+            "sect" => '\u{00A7}',
+            "middot" => '\u{00B7}',
+            "bull" => '\u{2022}',
+            "dagger" => '\u{2020}',
+            "Dagger" => '\u{2021}',
+            "larr" => '\u{2190}',
+            "rarr" => '\u{2192}',
+            "uarr" => '\u{2191}',
+            "darr" => '\u{2193}',
+            "harr" => '\u{2194}',
+            "euro" => '\u{20AC}',
+            "pound" => '\u{00A3}',
+            "yen" => '\u{00A5}',
+            "cent" => '\u{00A2}',
+            _ => return None,
+        };
+        c.to_string()
+    };
+    Some((decoded, i + 1 - start))
+}

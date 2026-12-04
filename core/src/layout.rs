@@ -657,6 +657,22 @@ fn build_block_layout(
                 i += nl_len;
                 continue;
             }
+            // HTML entity (`&amp;`, `&#169;`, `&#xA9;`): decode into a single
+            // display char; all entity bytes map to that display position.
+            // Code blocks are exempt — entities there are literal text.
+            if bytes[i] == b'&' && !matches!(block.kind, BlockKind::CodeBlock { .. }) {
+                if let Some((decoded, elen)) = crate::model::decode_entity(src, i, bend) {
+                    for k in 0..elen {
+                        if i + k - bstart <= content_len {
+                            src_to_disp[i + k - bstart] = display_text.len();
+                        }
+                    }
+                    disp_to_src.push(i);
+                    display_text.push_str(&decoded);
+                    i += elen;
+                    continue;
+                }
+            }
             src_to_disp[i - bstart] = display_text.len();
             disp_to_src.push(i);
             display_text.push_str(ch);

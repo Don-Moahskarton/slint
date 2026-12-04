@@ -306,3 +306,21 @@ fn link_ref_def_lines_are_concealed() {
     assert!(!line_is_link_def("see [x] now", 0, 12));
     assert!(line_is_link_def("  [a]: /url", 0, 11));
 }
+
+#[test]
+fn entities_decode_in_display_text() {
+    use slint_markdown_core::layout::{LayoutEngine, FontSpec};
+    let src = "Tom &amp; Jerry &#169; &#x41; &unknown; x\n";
+    let parsed = parse(src);
+    let mut eng = LayoutEngine::new();
+    let font = FontSpec::sans(14.0);
+    eng.with_block(src, &parsed, 0, 800.0, &font, None, |bl| {
+        assert_eq!(bl.display_text, "Tom & Jerry \u{00A9} A &unknown; x");
+    });
+    // unit: decode_entity
+    assert_eq!(decode_entity("&amp;", 0, 5), Some(("&".to_string(), 5)));
+    assert_eq!(decode_entity("&#x41;", 0, 6), Some(("A".to_string(), 6)));
+    assert_eq!(decode_entity("&#169;", 0, 6), Some(("\u{00A9}".to_string(), 6)));
+    assert_eq!(decode_entity("&nope;", 0, 6), None);
+    assert_eq!(decode_entity("plain", 0, 5), None);
+}
