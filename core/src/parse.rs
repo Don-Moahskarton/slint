@@ -505,6 +505,18 @@ impl<'a> ParserState<'a> {
                 self.add_child_range(range.clone());
                 let style = self.cur_style();
                 self.push_inline_span(range.clone(), style);
+                // backslash escape: pulldown's Text range covers only the
+                // escaped char, so conceal the backslash byte before it
+                // (`\*` renders as `*`, not `\*`)
+                let b = self.src.as_bytes();
+                if range.start > 0 && b[range.start - 1] == b'\\' {
+                    let esc = range.start - 1..range.start;
+                    let c = self.src[range.start..range.end].chars().next();
+                    if c.map(|c| c.is_ascii_punctuation()).unwrap_or(false) {
+                        let construct = esc.clone();
+                        self.push_marker(esc, construct, MarkerKind::Code);
+                    }
+                }
             }
             Event::Code(_) => {
                 self.add_child_range(range.clone());

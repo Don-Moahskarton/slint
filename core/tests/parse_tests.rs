@@ -324,3 +324,19 @@ fn entities_decode_in_display_text() {
     assert_eq!(decode_entity("&nope;", 0, 6), None);
     assert_eq!(decode_entity("plain", 0, 5), None);
 }
+
+#[test]
+fn backslash_escapes_are_concealed() {
+    let src = "Escaped \\*not italic\\* here.\n";
+    let p = parse(src);
+    let b = &p.blocks[0];
+    // both backslashes are concealed markers
+    let escapes = b.markers.iter().filter(|m| &src[m.range.clone()] == "\\").count();
+    assert_eq!(escapes, 2);
+    // and the display text has no backslash
+    use slint_markdown_core::layout::{LayoutEngine, FontSpec};
+    let mut eng = LayoutEngine::new();
+    eng.with_block(src, &p, 0, 800.0, &FontSpec::sans(14.0), None, |bl| {
+        assert_eq!(bl.display_text, "Escaped *not italic* here.");
+    });
+}

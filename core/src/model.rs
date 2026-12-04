@@ -633,7 +633,7 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
     // conceal ranges extend over the adjacent newline so the concealed fence
     // lines leave no empty visual line inside the code block.
     match &block.kind {
-        BlockKind::CodeBlock { open_fence, close_fence, .. } => {
+        BlockKind::CodeBlock { fenced, open_fence, close_fence, .. } => {
             let mut of = open_fence.clone();
             while of.end < src.len() && matches!(src.as_bytes().get(of.end), Some(b'\n') | Some(b'\r')) {
                 of.end += 1;
@@ -645,6 +645,22 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
                     cf.start -= 1;
                 }
                 out.push(cf);
+            }
+            // indented (non-fenced) code blocks: the leading 4 spaces are the
+            // block marker, not content — conceal them so the code starts at
+            // the left edge like a fenced block
+            if !fenced {
+                for line in &block.lines {
+                    let mut i = line.start;
+                    let mut n = 0;
+                    while i < line.end && n < 4 && matches!(src.as_bytes().get(i), Some(b' ') | Some(b'\t')) {
+                        i += 1;
+                        n += 1;
+                    }
+                    if n > 0 {
+                        out.push(line.start..i);
+                    }
+                }
             }
         }
         BlockKind::Rule { marker } => out.push(marker.clone()),
