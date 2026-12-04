@@ -7,7 +7,8 @@ import { MarkdownEditor, MdBlockView, MdRun, MdDeco, MdCaret, MdSelRect, MdTheme
 
 
 export component AppWindow inherits Window {
-    title: "Slint Markdown — native WYSIWYG bench";
+    in-out property <string> app-title: "Slint Markdown — native WYSIWYG bench";
+    title: root.app-title;
 
     in-out property <string> document: "# Slint Markdown\n\nA **native WYSIWYG** Markdown editor in *Rust + Slint* — no WebView.\n\n## Features\n\n- source-first editing, byte-exact undo\n- `inline code`, ~~strikethrough~~, [links](https://slint.dev) (click a link to edit its URL)\n- lists, quotes, tables, code fences, images\n- auto-pairs `( [ { \"`, autolinks URLs, Shift+Enter hard breaks\n\n## Try it\n\n1. click anywhere and type\n2. select text, press Ctrl+B\n3. Enter in a list continues it\n\n- [ ] a task\n- [x] done\n\n> a quote\n> with two lines\n\n```rust\nfn main() { println!(\"hi\"); }\n```\n\n| col a | col b |\n|-------|------:|\n| 1     | 2     |\n| 3     | 4     |\n\n---\n\n![red square](shots/red.png)\n";
 

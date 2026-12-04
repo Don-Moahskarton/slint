@@ -316,7 +316,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
     let save_path = Rc::new(RefCell::new(file.clone().map(std::path::PathBuf::from)));
     if let Some(p) = &file {
         match std::fs::read_to_string(p) {
-            Ok(content) => app.set_document(slint::SharedString::from(content.as_str())),
+            Ok(content) => {
+                app.set_document(slint::SharedString::from(content.as_str()));
+                app.set_app_title(slint::SharedString::from(format!("{p} — Slint Markdown").as_str()));
+            }
             Err(e) => eprintln!("[open] {}: {e} — starting with the demo document", p),
         }
     }
