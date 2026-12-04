@@ -340,3 +340,54 @@ fn backslash_escapes_are_concealed() {
         assert_eq!(bl.display_text, "Escaped *not italic* here.");
     });
 }
+
+#[test]
+fn inline_html_formatting_tags_style_content() {
+    let src = "a <b>bold</b> <i>it</i> <del>gone</del> <code>x</code> <u>u</u>\n";
+    let doc = parse(src);
+    let p = &doc.blocks[0];
+    let spans: Vec<(String, bool, bool, bool, bool)> = p
+        .inlines
+        .iter()
+        .map(|sp| {
+            (
+                src[sp.range.clone()].to_string(),
+                sp.style.bold,
+                sp.style.italic,
+                sp.style.strike,
+                sp.style.code,
+            )
+        })
+        .collect();
+    let find = |needle: &str| spans.iter().find(|(t, ..)| t == needle).unwrap().clone();
+    assert_eq!(find("bold"), ("bold".to_string(), true, false, false, false));
+    assert_eq!(find("it"), ("it".to_string(), false, true, false, false));
+    assert_eq!(find("gone"), ("gone".to_string(), false, false, true, false));
+    assert_eq!(find("x"), ("x".to_string(), false, false, false, true));
+    // <u> is not whitelisted: content stays plain, tag concealed
+    assert_eq!(find("u"), ("u".to_string(), false, false, false, false));
+    // all tags concealed
+    let c = conceal_ranges(p, src, None);
+    for tag in ["<b>", "</b>", "<i>", "</i>", "<del>", "</del>", "<code>", "</code>", "<u>", "</u>"] {
+        let at = src.find(tag).unwrap();
+        assert!(
+            c.iter().any(|r| r.start == at && r.end == at + tag.len()),
+            "tag {tag} concealed"
+        );
+    }
+}
+
+#[test]
+fn inline_html_nested_and_unclosed() {
+    // nested whitelisted tags stack
+    let src = "<b>bold <i>both</i></b>\n";
+    let doc = parse(src);
+    let p = &doc.blocks[0];
+    let both = p.inlines.iter().find(|sp| &src[sp.range.clone()] == "both").unwrap();
+    assert!(both.style.bold && both.style.italic);
+    // unclosed tag does not leak into the next block
+    let src2 = "<b>leak\n\nplain\n";
+    let doc2 = parse(src2);
+    let plain_block = doc2.blocks.iter().find(|b| b.kind == BlockKind::Paragraph && src2[b.range.clone()].contains("plain")).unwrap();
+    assert!(plain_block.inlines.iter().all(|sp| !sp.style.bold));
+}

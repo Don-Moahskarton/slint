@@ -499,6 +499,8 @@ pub enum MarkerKind {
     Footnote,
     /// A link reference definition line (`[label]: url`) — fully concealed.
     LinkDef,
+    /// A raw HTML tag (`<b>`, `</i>`, `<br>`, comments…) — always concealed.
+    Html,
 }
 
 /// A source range that is a markup marker; concealed (rendered zero-width)

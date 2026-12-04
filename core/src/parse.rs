@@ -29,6 +29,45 @@ pub fn parse(src: &str) -> ParsedDoc {
     p.finish()
 }
 
+/// What kind of raw-HTML tag a source range is.
+enum HtmlTag {
+    Open(String),
+    Close(String),
+}
+
+/// Parse `<b>`, `</b>`, `<br/>`, `<!-- … -->` etc. Returns None when the text
+/// is not a tag at all.
+fn parse_html_tag(tag: &str) -> Option<HtmlTag> {
+    let t = tag.trim();
+    if !t.starts_with('<') || !t.ends_with('>') || t.len() < 3 {
+        return None;
+    }
+    let inner = &t[1..t.len() - 1];
+    if inner.starts_with('!') || inner.starts_with('?') {
+        return None; // comment / processing instruction: conceal, no styling
+    }
+    if let Some(rest) = inner.strip_prefix('/') {
+        let name: String = rest
+            .trim()
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric())
+            .collect();
+        if name.is_empty() {
+            return None;
+        }
+        return Some(HtmlTag::Close(name.to_ascii_lowercase()));
+    }
+    let name: String = inner
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if name.is_empty() {
+        return None;
+    }
+    Some(HtmlTag::Open(name.to_ascii_lowercase()))
+}
+
 /// Merge child ranges and subtract from `outer` to get the marker ranges
 /// (prefix + suffix delimiters) of a construct.
 fn markers_of(outer: &Range<usize>, children: &[Range<usize>]) -> Vec<ByteRange> {
@@ -82,6 +121,8 @@ struct ParserState<'a> {
     inline_target: Option<usize>,
     /// Style stack for inlines: (style delta, construct range, children)
     style_stack: Vec<(Style, Range<usize>, Vec<Range<usize>>)>,
+    /// Open whitelisted inline-HTML tags: (tag name, style_stack index)
+    html_tag_stack: Vec<(String, usize)>,
     /// Open item block index (to absorb leaf blocks inside items).
     open_item: Option<usize>,
     containers: Vec<Container>,
@@ -95,8 +136,21 @@ impl<'a> ParserState<'a> {
             stack: Vec::new(),
             inline_target: None,
             style_stack: Vec::new(),
+            html_tag_stack: Vec::new(),
             open_item: None,
             containers: Vec::new(),
+        }
+    }
+
+    /// Close any still-open inline-HTML tags at a block boundary (unclosed
+    /// `<b>` must not leak its style into the next block): emit a concealed
+    /// marker for each and drop the style entries.
+    fn close_open_html(&mut self) {
+        while let Some((_, idx)) = self.html_tag_stack.pop() {
+            while self.style_stack.len() > idx {
+                let (_, construct, _) = self.style_stack.pop().unwrap();
+                self.push_marker(construct.clone(), construct, MarkerKind::Html);
+            }
         }
     }
 
@@ -379,10 +433,12 @@ impl<'a> ParserState<'a> {
             Event::End(tag_end) => {
                 match tag_end {
                     TagEnd::Paragraph => {
+                        self.close_open_html();
                         self.inline_target = None;
                         self.stack.pop();
                     }
                     TagEnd::Heading(_) => {
+                        self.close_open_html();
                         self.inline_target = None;
                         self.stack.pop();
                     }
@@ -395,6 +451,7 @@ impl<'a> ParserState<'a> {
                         self.stack.pop();
                     }
                     TagEnd::Item => {
+                        self.close_open_html();
                         self.open_item = None;
                         self.inline_target = None;
                         self.stack.pop();
@@ -563,11 +620,61 @@ impl<'a> ParserState<'a> {
                 style.math = true;
                 self.push_inline_span(range.start + lead..range.end - trail, style);
             }
-            Event::Html(_) | Event::InlineHtml(_) => {
-                // Raw HTML is dropped by the sanitizing renderer: record it as
-                // an always-concealed marker so it takes no space.
+            Event::Html(_) => {
+                // Block-level raw HTML is dropped by the sanitizing renderer:
+                // record it as an always-concealed marker so it takes no space.
                 self.add_child_range(range.clone());
-                self.push_marker(range.clone(), range.clone(), MarkerKind::Code);
+                self.push_marker(range.clone(), range.clone(), MarkerKind::Html);
+            }
+            Event::InlineHtml(_) => {
+                // Inline raw HTML: whitelisted formatting tags style their
+                // content (web-editor parity), every tag itself is concealed.
+                self.add_child_range(range.clone());
+                let tag = &self.src[range.start..range.end];
+                match parse_html_tag(tag) {
+                    Some(HtmlTag::Open(name)) => {
+                        let mut delta = Style::default();
+                        let styled = match name.as_str() {
+                            "b" | "strong" => {
+                                delta.bold = true;
+                                true
+                            }
+                            "i" | "em" => {
+                                delta.italic = true;
+                                true
+                            }
+                            "del" | "s" | "strike" => {
+                                delta.strike = true;
+                                true
+                            }
+                            "code" => {
+                                delta.code = true;
+                                true
+                            }
+                            _ => false,
+                        };
+                        if styled {
+                            self.style_stack.push((delta, range.clone(), Vec::new()));
+                            self.html_tag_stack.push((name, self.style_stack.len() - 1));
+                        }
+                        self.push_marker(range.clone(), range.clone(), MarkerKind::Html);
+                    }
+                    Some(HtmlTag::Close(name)) => {
+                        // pop only on a well-formed match at the top of the
+                        // stack; mismatched tags degrade to plain concealment
+                        if let Some((n, idx)) = self.html_tag_stack.last() {
+                            if *n == name && *idx == self.style_stack.len() - 1 {
+                                let (_, construct, _) = self.style_stack.pop().unwrap();
+                                self.html_tag_stack.pop();
+                                self.push_marker(construct.clone(), construct, MarkerKind::Html);
+                            }
+                        }
+                        self.push_marker(range.clone(), range.clone(), MarkerKind::Html);
+                    }
+                    _ => {
+                        self.push_marker(range.clone(), range.clone(), MarkerKind::Html);
+                    }
+                }
             }
             Event::HardBreak => {
                 self.add_child_range(range.clone());
@@ -632,6 +739,7 @@ impl<'a> ParserState<'a> {
     fn finish(mut self) -> ParsedDoc {
         // Post-process blocks: expand to line boundaries, compute lines,
         // scan list item markers, fill gaps with Blank blocks.
+        self.close_open_html();
         let src = self.src;
         let len = src.len();
         let mut blocks: Vec<Block> = Vec::new();
