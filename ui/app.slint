@@ -45,6 +45,7 @@ export component AppWindow inherits Window {
 
     callback editor-content-pressed(x: length, y: length, ctrl: bool);
     callback editor-content-dragged(x: length, y: length);
+    callback editor-content-dropped(x: length, y: length, data: data-transfer) -> DragAction;
     callback editor-content-double-clicked(x: length, y: length);
     callback editor-deco-clicked(index: int, payload: string);
     callback editor-overlay-edited(text: string);
@@ -90,6 +91,7 @@ export component AppWindow inherits Window {
         font-size: 14px;
         content-pressed(x, y, c) => { root.editor-content-pressed(x, y, c); }
         content-dragged(x, y) => { root.editor-content-dragged(x, y); }
+        content-dropped(x, y, d) => { return root.editor-content-dropped(x, y, d); }
         content-double-clicked(x, y) => { root.editor-content-double-clicked(x, y); }
         deco-clicked(i, p) => { root.editor-deco-clicked(i, p); }
         overlay-edited(t) => { root.editor-overlay-edited(t); }

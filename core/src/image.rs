@@ -49,6 +49,23 @@ pub fn image_bytes(url: &str) -> Option<Vec<u8>> {
     Some(buf)
 }
 
+/// Standard base64 encoding (used to embed dragged image data as a data: URI).
+pub fn base64_encode(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
 fn base64_decode(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len() * 3 / 4);
     let mut acc = 0u32;
@@ -165,4 +182,11 @@ pub fn image_box_size(url: &str, max_w: f32, max_h: f32) -> (f32, f32) {
         }
         _ => ((max_w * 0.4).max(80.0), (max_h * 0.6).max(60.0)),
     }
+}
+
+/// True when the path has a raster/vector image extension (used to decide
+/// whether a dropped file becomes an `![alt](path)` construct).
+pub fn is_image_path(path: &str) -> bool {
+    let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "ico")
 }

@@ -195,6 +195,7 @@ export component MarkdownEditor inherits Rectangle {
     // content-absolute pointer input (one layer over all blocks)
     callback content-pressed(x: length, y: length, ctrl: bool);
     callback content-dragged(x: length, y: length);
+    callback content-dropped(x: length, y: length, data: data-transfer) -> DragAction;
     callback content-double-clicked(x: length, y: length);
     callback deco-clicked(index: int, payload: string);
     callback overlay-edited(text: string);
@@ -277,7 +278,7 @@ export component MarkdownEditor inherits Rectangle {
                 ToolbarButton { th: root.theme; label: "S"; tip: "Strikethrough (Ctrl+Shift+X)"; clicked => { root.action("strike"); } }
                 ToolbarButton { th: root.theme; label: "</>"; tip: "Inline code (Ctrl+`)"; clicked => { root.action("code"); } }
                 ToolbarButton { th: root.theme; label: "link"; tip: "Link (Ctrl+K)"; clicked => { root.action("link"); } }
-                ToolbarButton { th: root.theme; label: "img"; tip: "Image (Ctrl+Shift+I)"; clicked => { root.action("image"); } }
+                ToolbarButton { th: root.theme; label: "img"; tip: "Image: wrap selection as ![text](url), or insert an image and type/paste the file path in the popup (Ctrl+Shift+I). You can also drag & drop an image file onto the page."; clicked => { root.action("image"); } }
                 Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
                 ToolbarButton { th: root.theme; label: "H1"; clicked => { root.action("h1"); } }
                 ToolbarButton { th: root.theme; label: "H2"; clicked => { root.action("h2"); } }
@@ -620,6 +621,23 @@ export component MarkdownEditor inherits Rectangle {
                             clicked => { root.link-popup-removed(); }
                         }
                     }
+                }
+
+                // drag & drop target (topmost so drag hit-testing finds it;
+                // it does not intercept plain pointer events): dropping image
+                // files inserts `![name](path)` at the drop point, text drops
+                // insert text (URLs become links)
+                drop-area := DropArea {
+                    can-drop(e) => { return DragAction.copy; }
+                    dropped(e) => { return root.content-dropped(e.position.x, e.position.y, e.data); }
+                }
+                Rectangle {
+                    visible: drop-area.has-drag;
+                    x: 0; y: 0; width: parent.width; height: parent.height;
+                    background: transparent;
+                    border-width: 2px;
+                    border-color: root.theme.link;
+                    border-radius: 4px;
                 }
 
                 // NOTE: there is deliberately NO plain-text/source mode in

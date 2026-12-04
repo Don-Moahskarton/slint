@@ -144,6 +144,24 @@ fn col(r: u8, g: u8, b: u8) -> Brush {
     Brush::from(Color::from_rgb_u8(r, g, b))
 }
 
+/// Encode a dragged `slint::Image` as a PNG data: URI (offline-safe embedding).
+fn image_to_data_uri(img: &slint::Image) -> Option<String> {
+    let rgb = img.to_rgb8()?;
+    let (w, h) = (rgb.width(), rgb.height());
+    if w == 0 || h == 0 || w > 4096 || h > 4096 {
+        return None;
+    }
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, w, h);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().ok()?;
+        writer.write_image_data(rgb.as_bytes()).ok()?;
+    }
+    Some(format!("data:image/png;base64,{}", slint_markdown_core::image::base64_encode(&out)))
+}
+
 /// Open a URL in the system browser (Ctrl+Click on a link). Windows: go
 /// through `cmd /C start` with the URL quoted as the second argument.
 fn open_url(url: &str) {
@@ -1012,6 +1030,64 @@ impl Controller {
         }
         self.reproject(ui);
         ui.invoke_editor_focus();
+    }
+
+    /// Drop at content-absolute (cx, cy): image files become `![name](path)`
+    /// constructs, dragged image data becomes a data: URI image, and plain
+    /// text (e.g. a URL dragged from a browser) is inserted — URLs as links.
+    pub fn drop_at(&mut self, cx: f32, cy: f32, data: &slint::DataTransfer, ui: &AppWindow) {
+        let mut off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
+        // 1) dropped files that are images
+        if let Ok(paths) = data.file_paths() {
+            let paths: Vec<std::path::PathBuf> = paths.map(|p| p.to_path_buf()).collect();
+            let mut any = false;
+            for p in paths {
+                let s = p.to_string_lossy().to_string();
+                if slint_markdown_core::image::is_image_path(&s) {
+                    let name = p
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "image".to_string());
+                    // forward slashes: Windows paths work and avoid escape issues
+                    let url = s.replace('\\', "/");
+                    self.ed.sel = Selection::caret(off);
+                    self.ed.insert_image(&name, &url);
+                    off = self.ed.sel.head;
+                    any = true;
+                }
+            }
+            if any {
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return;
+            }
+        }
+        // 2) dragged image data (e.g. from a browser or paint app): embed as PNG data URI
+        if let Ok(img) = data.image() {
+            if let Some(uri) = image_to_data_uri(&img) {
+                self.ed.sel = Selection::caret(off);
+                self.ed.insert_image("image", &uri);
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return;
+            }
+        }
+        // 3) plain text: a URL becomes a link, anything else is inserted raw
+        if let Ok(t) = data.plain_text() {
+            let t = t.to_string();
+            let trimmed = t.trim();
+            if !trimmed.is_empty() {
+                self.ed.sel = Selection::caret(off);
+                if trimmed.starts_with("http://") || trimmed.starts_with("https://") || trimmed.starts_with("www.") {
+                    let u = if trimmed.starts_with("www.") { format!("https://{trimmed}") } else { trimmed.to_string() };
+                    self.ed.insert_text(&format!("[{trimmed}]({u})"));
+                } else {
+                    self.ed.insert_text(&t);
+                }
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+            }
+        }
     }
 
     /// Double-click at content-absolute (cx, cy): place caret, select word.

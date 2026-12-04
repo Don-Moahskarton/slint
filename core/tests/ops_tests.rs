@@ -689,10 +689,10 @@ fn toggle_image_wrap_and_unwrap() {
     let (s2, sel2) = run_sel(&s, 10, 13, |e| e.toggle_image());
     assert_eq!(s2, "see the cat now");
     assert_eq!(sel2, Selection::caret(11));
-    // empty selection inserts an empty image, caret in the alt
+    // empty selection inserts an empty image, caret in the URL parens
     let (s3, sel3) = run("abc", 3, |e| e.toggle_image());
     assert_eq!(s3, "abc![]()");
-    assert_eq!(sel3, Selection::caret(5));
+    assert_eq!(sel3, Selection::caret(7));
     // caret inside an image selects its alt text
     let (s4, sel4) = run("x ![pic](a.png) y", 5, |e| e.toggle_image());
     assert_eq!(s4, "x ![pic](a.png) y");
@@ -1137,4 +1137,26 @@ fn consecutive_blank_lines_collapse_to_one_gap() {
     let blanks = p.blocks.iter().filter(|b| matches!(b.kind, slint_markdown_core::model::BlockKind::Blank)).count();
     assert_eq!(blanks, 1, "runs of blank lines merge into one block");
     assert_eq!(p.blocks.len(), 3); // para, blank, para
+}
+
+#[test]
+fn insert_image_construct() {
+    let mut ed = Editor::new("hello world\n");
+    ed.sel = Selection::caret(6);
+    ed.insert_image("pic", "shots/red.png");
+    assert_eq!(ed.source(), "hello ![pic](shots/red.png)world\n");
+    // caret at end of the construct (popup trigger zone)
+    assert_eq!(ed.sel.head, 6 + "![pic](shots/red.png)".len());
+    // replaces a selection
+    ed.sel = Selection::range(0, 5);
+    ed.insert_image("x", "y.png");
+    assert_eq!(ed.source(), "![x](y.png) ![pic](shots/red.png)world\n");
+}
+
+#[test]
+fn image_path_detection() {
+    assert!(slint_markdown_core::image::is_image_path("C:\\a\\b.PNG"));
+    assert!(slint_markdown_core::image::is_image_path("photo.jpeg"));
+    assert!(!slint_markdown_core::image::is_image_path("notes.txt"));
+    assert!(!slint_markdown_core::image::is_image_path("noext"));
 }

@@ -56,6 +56,16 @@ pub fn wire(
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
+        app.on_editor_content_dropped(move |x, y, data| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.drop_at(x as f32, y as f32, &data, &app2);
+            }
+            slint::private_unstable_api::re_exports::DragAction::Copy
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
         app.on_editor_content_double_clicked(move |x, y| {
             if let Ok(mut c) = c.try_borrow_mut() {
                 c.double_click_at(x as f32, y as f32, &app2);

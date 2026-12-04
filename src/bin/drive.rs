@@ -344,6 +344,50 @@ fn main() {
                 let c = controller.borrow();
                 println!("press: sel anchor={} head={}", c.ed.sel.anchor, c.ed.sel.head);
             }
+            "dropfile" => {
+                // dropfile <block> <x> <y> <path...>: simulate dropping a file
+                let block: i32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                let x: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let y: f32 = parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let path = parts[4..].join(" ");
+                let blocks = app.get_blocks();
+                let mut bx = 0.0f32;
+                let mut by = 0.0f32;
+                for b in blocks.iter() {
+                    if b.index == block {
+                        bx = b.x as f32;
+                        by = b.y as f32;
+                        break;
+                    }
+                }
+                let mut dt = slint::DataTransfer::default();
+                dt.set_file_paths(std::iter::once(std::path::PathBuf::from(&path)));
+                controller.borrow_mut().drop_at(bx + x, by + y, &dt, &app);
+                headless::pump();
+                println!("dropfile {path:?}");
+            }
+            "droptext" => {
+                // droptext <block> <x> <y> <text...>: simulate dropping text
+                let block: i32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                let x: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let y: f32 = parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let text = parts[4..].join(" ");
+                let blocks = app.get_blocks();
+                let mut bx = 0.0f32;
+                let mut by = 0.0f32;
+                for b in blocks.iter() {
+                    if b.index == block {
+                        bx = b.x as f32;
+                        by = b.y as f32;
+                        break;
+                    }
+                }
+                let mut dt = slint::DataTransfer::default();
+                dt.set_plain_text(slint::SharedString::from(text.as_str()));
+                controller.borrow_mut().drop_at(bx + x, by + y, &dt, &app);
+                headless::pump();
+                println!("droptext {text:?}");
+            }
             "ctrlpress" => {
                 // ctrlpress <block> <x> <y>: Ctrl+Click (opens a link if hit)
                 let block: i32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);

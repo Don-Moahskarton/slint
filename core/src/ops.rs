@@ -255,6 +255,17 @@ pub fn select_line(_doc: &Doc, sel: &mut Selection, ctx: &OpCtx) {
 
 /// Insert text at the selection (replacing it). `\n` inside `text` goes through
 /// structure-aware newline insertion (paste support).
+/// Insert an image construct `![alt](url)` at the caret (used for drag & drop
+/// of image files and the IMG toolbar button).
+pub fn insert_image(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, alt: &str, url: &str) {
+    delete_selection(doc, sel);
+    let at = sel.head;
+    let text = format!("![{alt}]({url})");
+    doc.insert(at, &text);
+    sel.collapse(at + text.len());
+    ctx.refresh(doc);
+}
+
 pub fn insert_text(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &mut OpCtx) {
     delete_selection(doc, sel);
     // Pasted text with newlines inside a table cell cannot contain raw
@@ -930,7 +941,9 @@ pub fn toggle_image(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             *sel = Selection::range(ts, te);
         } else {
             doc.insert(s, "![]()");
-            *sel = Selection::caret(s + 2);
+            // caret inside the empty URL parens: the link/image popup opens
+            // focused on the URL so the user can type/paste the source
+            *sel = Selection::caret(s + 4);
         }
     }
     ctx.refresh(doc);

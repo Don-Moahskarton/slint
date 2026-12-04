@@ -118,6 +118,15 @@ impl Editor {
         self.apply(Some(undo::keys::INSERT), |d, s, c| ops::insert_text(d, s, &text, c));
     }
 
+    /// Insert an image construct `![alt](url)` at the caret (replacing any
+    /// selection); the caret lands at the end of the construct, which opens
+    /// the URL popup for editing.
+    pub fn insert_image(&mut self, alt: &str, url: &str) {
+        let alt = alt.to_string();
+        let url = url.to_string();
+        self.apply(Some(undo::keys::INSERT), |d, s, c| ops::insert_image(d, s, c, &alt, &url));
+    }
+
     pub fn newline(&mut self) {
         self.apply(Some(undo::keys::NONE), |d, s, c| ops::insert_newline(d, s, c));
     }
