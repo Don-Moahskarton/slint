@@ -29,15 +29,16 @@ them:
 - **WYSIWYG view**: every block is rendered styled (headings, bold/italic/
   strikethrough/inline-code/link runs with per-run `Text` items, list
   bullets/numbers/checkboxes, quote bars, code-fence backgrounds, table
-  grids, horizontal rules). Markup symbols are **concealed** and reappear
-  when the caret enters the construct. The block under the caret gets an
+  grids, horizontal rules). Markup symbols are **concealed** at all times —
+  raw Markdown is never shown, even on the caret's own line. The block under
+  the caret gets an
   active-band highlight; a transparent `TextInput` overlay on that block
   inherits the platform input stack (keys, IME, clipboard) while the widget
   paints its own caret and selection.
 - **Find & replace** (Ctrl+F, Ctrl+H): case-insensitive in-document search with
   match highlights, next/previous stepping, replace-one and replace-all;
   matches inside concealed markup are skipped.
-- **File**: open a Markdown file with `markdown-editor-v16.exe <file.md>`; Ctrl+S writes back.
+- **File**: open a Markdown file with `markdown-editor-v27.exe <file.md>`; Ctrl+S writes back.
 - **Triple-click** selects the line's visible content.
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition; definitions render in a footnotes section at the end of the document.
 - **Ctrl+Click** a link to open it in the system browser.
