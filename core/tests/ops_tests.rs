@@ -667,7 +667,7 @@ fn backspace_at_ordered_item_start_is_noop() {
 fn toggle_image_wrap_and_unwrap() {
     // wrap selection
     let (s, sel) = run_sel("see the cat now", 8, 11, |e| e.toggle_image());
-    assert_eq!(s, "see the ![cat](img.png) now");
+    assert_eq!(s, "see the ![cat]() now", "empty URL: popup opens for the source");
     assert_eq!(sel, Selection::range(10, 13), "alt text selected");
     // unwrap: select exactly the alt text of the image, toggle again
     let (s2, sel2) = run_sel(&s, 10, 13, |e| e.toggle_image());
@@ -675,7 +675,7 @@ fn toggle_image_wrap_and_unwrap() {
     assert_eq!(sel2, Selection::caret(11));
     // empty selection inserts an empty image, caret in the alt
     let (s3, sel3) = run("abc", 3, |e| e.toggle_image());
-    assert_eq!(s3, "abc![](img.png)");
+    assert_eq!(s3, "abc![]()");
     assert_eq!(sel3, Selection::caret(5));
     // caret inside an image selects its alt text
     let (s4, sel4) = run("x ![pic](a.png) y", 5, |e| e.toggle_image());
@@ -853,14 +853,14 @@ fn link_at_set_url_remove() {
     let mut ed = Editor::new(src);
     // caret inside link text
     ed.sel = Selection::caret(8);
-    let (construct, text, url) = ed.link_at_caret().expect("caret in link");
+    let (_, construct, text, url) = ed.link_at_caret().expect("caret in link");
     assert_eq!(&src[text.clone()], "the docs");
     assert_eq!(url, "https://slint.dev");
     // set a new URL
     ed.set_link_url(&construct, "https://example.org");
     assert_eq!(ed.source(), "see [the docs](https://example.org) now\n");
     // remove the link, text stays
-    let (construct, _, _) = ed.link_at_caret().unwrap();
+    let (_, construct, _, _) = ed.link_at_caret().unwrap();
     ed.remove_link(&construct);
     assert_eq!(ed.source(), "see the docs now\n");
     // caret outside any link

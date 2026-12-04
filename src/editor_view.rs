@@ -119,6 +119,13 @@ pub struct Controller {
     /// link construct the user dismissed the popup for (hidden until the
     /// caret leaves and re-enters a link)
     link_dismissed: Option<std::ops::Range<usize>>,
+    /// overlay text mapping for the active block: in display mode the overlay
+    /// holds the display text, so offsets map through these tables
+    /// (block-content-relative); in raw mode (tables, code blocks) identity
+    overlay_is_disp: bool,
+    overlay_bstart: usize,
+    overlay_src_to_disp: Vec<usize>,
+    overlay_disp_to_src: Vec<usize>,
 }
 
 impl Controller {
@@ -169,6 +176,10 @@ impl Controller {
             last_press: None,
             pal: Palette::light(),
             link_dismissed: None,
+            overlay_is_disp: false,
+            overlay_bstart: 0,
+            overlay_src_to_disp: Vec::new(),
+            overlay_disp_to_src: Vec::new(),
         }
     }
 
@@ -327,13 +338,37 @@ impl Controller {
             v.index = i as i32;
         }
 
-        // active block overlay
+        // active block overlay. For text blocks the overlay holds the
+        // DISPLAY text (concealed markers removed) so that clipboard copy
+        // yields plain text and the overlay's own caret/IME geometry matches
+        // the painted runs; tables and code blocks keep the raw text (their
+        // line structure is significant and editing is offset-based).
         let ab = active_bi.min(parsed.blocks.len() - 1);
         let block = &parsed.blocks[ab];
+        let overlay_is_disp = !matches!(
+            block.kind,
+            BlockKind::Table { .. } | BlockKind::CodeBlock { .. }
+        );
+        let bstart = block.range.start;
+        let layout_w0 = block_layout_w(width, block);
         let mut atext = src[block.range.clone()].to_string();
         if atext.ends_with('\n') {
             atext.pop();
         }
+        if overlay_is_disp {
+            let (disp, s2d, d2s) = self.eng.with_block(&src, &parsed, ab, layout_w0, &font, Some(caret), |bl| {
+                (bl.display_text.clone(), bl.src_to_disp.clone(), bl.disp_to_src.clone())
+            });
+            atext = disp;
+            self.overlay_src_to_disp = s2d;
+            self.overlay_disp_to_src = d2s;
+        } else {
+            let n = atext.len() + 1;
+            self.overlay_src_to_disp = (0..n).collect();
+            self.overlay_disp_to_src = (0..n).map(|i| bstart + i).collect();
+        }
+        self.overlay_is_disp = overlay_is_disp;
+        self.overlay_bstart = bstart;
         let p = &paints[ab];
 
         // the overlay must lay out with the active block's own font so its
@@ -362,10 +397,11 @@ impl Controller {
         ui.set_editor_active_font_size(len(af_size));
         ui.set_editor_active_font_family(SharedString::from(af_family));
         ui.set_editor_active_font_weight(af_weight);
-        // link editor popup: shown when the caret sits inside a link
+        // link/image editor popup: shown when the caret sits inside a
+        // link or image construct
         let link = self.ed.link_at_caret();
         let popup = match &link {
-            Some((construct, _text, url)) if self.link_dismissed.as_ref() != Some(construct) => {
+            Some((_, construct, _text, url)) if self.link_dismissed.as_ref() != Some(construct) => {
                 let layout_w = block_layout_w(width, block);
                 let rect = self.eng.with_block(&src, &parsed, ab, layout_w, &font, Some(caret), |bl| {
                     bl.caret_rect(construct.start, block.range.start)
@@ -382,10 +418,17 @@ impl Controller {
         };
         ui.set_editor_link_popup(popup);
         let bstart = block.range.start;
-        ui.invoke_editor_set_overlay_selection(
-            (sel.anchor.saturating_sub(bstart)) as i32,
-            (sel.head.saturating_sub(bstart)) as i32,
-        );
+        // overlay offsets: display-text offsets for text blocks, raw content
+        // offsets for tables/code blocks
+        let to_overlay = |off: usize| -> i32 {
+            if self.overlay_is_disp {
+                let rel = off.saturating_sub(bstart).min(self.overlay_src_to_disp.len().saturating_sub(1));
+                self.overlay_src_to_disp.get(rel).copied().unwrap_or(0) as i32
+            } else {
+                off.saturating_sub(bstart) as i32
+            }
+        };
+        ui.invoke_editor_set_overlay_selection(to_overlay(sel.anchor), to_overlay(sel.head));
         ui.set_document(SharedString::from(src.as_str()));
         ui.set_cursor_position(sel.head as i32);
         ui.set_anchor_position(sel.anchor as i32);
@@ -692,15 +735,19 @@ impl Controller {
         }
         let old_mid = &old[p..old.len() - s];
         let new_mid = &new_text[p..new_text.len() - s];
-        // apply to core at the active block
-        let bstart = {
-            let bi = self.ed.ctx.parsed.block_index_for_offset(self.ed.sel.head);
-            self.ed.ctx.parsed.blocks[bi].range.start
+        // apply to core at the active block; in display mode the diff offsets
+        // are display-text offsets and map through the overlay tables
+        let bstart = self.overlay_bstart;
+        let (at, old_end) = if self.overlay_is_disp {
+            let d2s = &self.overlay_disp_to_src;
+            let map = |d: usize| d2s.get(d.min(d2s.len().saturating_sub(1))).copied().unwrap_or(bstart);
+            (map(p), map(p + old_mid.len()))
+        } else {
+            (bstart + p, bstart + p + old_mid.len())
         };
-        let at = bstart + p;
         self.ed.apply(Some(slint_markdown_core::undo::keys::INSERT), |d, sel, _ctx| {
-            if !old_mid.is_empty() {
-                d.delete(at..at + old_mid.len());
+            if old_end > at {
+                d.delete(at..old_end);
                 sel.collapse(at);
             }
             if !new_mid.is_empty() {
@@ -719,10 +766,19 @@ impl Controller {
         }
         let c = ui.get_overlay_cursor() as usize;
         let a = ui.get_overlay_anchor() as usize;
-        let ab = ui.get_active_block().max(0) as usize;
-        let bstart = self.ed.ctx.parsed.blocks.get(ab).map(|b| b.range.start).unwrap_or(0);
-        let head = bstart + c;
-        let anchor = bstart + a;
+        let bstart = self.overlay_bstart;
+        let from_overlay = |o: usize| -> usize {
+            if self.overlay_is_disp {
+                self.overlay_disp_to_src
+                    .get(o.min(self.overlay_disp_to_src.len().saturating_sub(1)))
+                    .copied()
+                    .unwrap_or(bstart)
+            } else {
+                bstart + o
+            }
+        };
+        let head = from_overlay(c);
+        let anchor = from_overlay(a);
         if head != self.ed.sel.head || anchor != self.ed.sel.anchor {
             self.ed.sel = Selection::range(anchor, head);
             self.reproject(ui);
@@ -833,7 +889,9 @@ impl Controller {
                 }
             }
         }
-        let Some(off) = self.hit_at(cx, cy) else { return };
+        // clicking empty space below/after the content places the caret at
+        // the end of the document
+        let off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
         self.ed.sel = Selection::caret(off);
         if is_double {
             self.ed.select_word();
@@ -989,7 +1047,7 @@ impl Controller {
     }
 
     pub fn link_popup_applied(&mut self, url: &str, ui: &AppWindow) {
-        if let Some((construct, _, _)) = self.ed.link_at_caret() {
+        if let Some((_, construct, _, _)) = self.ed.link_at_caret() {
             self.ed.set_link_url(&construct, url);
         }
         self.link_dismissed = None;
@@ -998,7 +1056,7 @@ impl Controller {
     }
 
     pub fn link_popup_removed(&mut self, ui: &AppWindow) {
-        if let Some((construct, _, _)) = self.ed.link_at_caret() {
+        if let Some((_, construct, _, _)) = self.ed.link_at_caret() {
             self.ed.remove_link(&construct);
         }
         self.link_dismissed = None;
@@ -1007,7 +1065,7 @@ impl Controller {
     }
 
     pub fn link_popup_dismissed(&mut self, ui: &AppWindow) {
-        if let Some((construct, _, _)) = self.ed.link_at_caret() {
+        if let Some((_, construct, _, _)) = self.ed.link_at_caret() {
             self.link_dismissed = Some(construct);
         }
         self.reproject(ui);
@@ -1020,7 +1078,15 @@ impl Controller {
             "italic" => self.ed.toggle_emphasis(),
             "strike" => self.ed.toggle_strikethrough(),
             "code" => self.ed.toggle_inline_code(),
-            "link" => self.ed.toggle_link("https://"),
+            "link" => {
+                // with a selection, wrap with an empty URL so the link popup
+                // opens immediately for entering the target
+                if self.ed.sel.start() != self.ed.sel.end() {
+                    self.ed.toggle_link("");
+                } else {
+                    self.ed.toggle_link("https://");
+                }
+            }
             "image" => self.ed.toggle_image(),
             "h1" => self.ed.set_heading(1),
             "h2" => self.ed.set_heading(2),

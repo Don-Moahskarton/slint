@@ -858,7 +858,9 @@ pub fn toggle_image(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         }
         let text = ctx.src[s..e].to_string();
         doc.delete(s..e);
-        doc.insert(s, &format!("![{text}](img.png)"));
+        // empty URL: the caret lands on the alt text, which opens the
+        // image popup so the user can type the real source
+        doc.insert(s, &format!("![{text}]()"));
         *sel = Selection::range(s + 2, s + 2 + text.len());
     } else {
         let (_, block) = ctx.block_at(s);
@@ -870,7 +872,7 @@ pub fn toggle_image(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             let (ts, te) = alt_of(block, m);
             *sel = Selection::range(ts, te);
         } else {
-            doc.insert(s, "![](img.png)");
+            doc.insert(s, "![]()");
             *sel = Selection::caret(s + 2);
         }
     }
@@ -1393,16 +1395,20 @@ pub fn in_last_cell(ctx: &OpCtx, off: usize) -> bool {
 // Link inspection / editing (popup UI support)
 // ---------------------------------------------------------------------------
 
-/// The link construct containing `off` (caret inside link text or markers),
-/// as (construct range, text range, url).
-pub fn link_at(ctx: &OpCtx, off: usize) -> Option<(ByteRange, ByteRange, String)> {
+/// The link/image construct containing `off` (caret inside its text or
+/// markers), as (kind, construct range, text range, url).
+pub fn link_at(ctx: &OpCtx, off: usize) -> Option<(MarkerKind, ByteRange, ByteRange, String)> {
     let (_, block) = ctx.block_at(off);
     let m = block
         .markers
         .iter()
-        .find(|m| m.kind == MarkerKind::Link && m.construct.start <= off && off <= m.construct.end)?;
+        .find(|m| {
+            (m.kind == MarkerKind::Link || m.kind == MarkerKind::Image)
+                && m.construct.start <= off
+                && off <= m.construct.end
+        })?;
     let (text, url) = crate::model::construct_parts(&ctx.src, &m.construct)?;
-    Some((m.construct.clone(), text, url))
+    Some((m.kind, m.construct.clone(), text, url))
 }
 
 /// Replace the URL of an existing link construct, keeping its text.

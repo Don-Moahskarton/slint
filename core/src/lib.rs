@@ -288,8 +288,11 @@ impl Editor {
         self.apply(Some(undo::keys::INSERT), |d, s, c| ops::insert_text(d, s, &text, c));
     }
 
-    /// The link construct at the caret, if any: (construct, text range, url).
-    pub fn link_at_caret(&self) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>, String)> {
+    /// The link/image construct at the caret, if any:
+    /// (kind, construct range, text range, url).
+    pub fn link_at_caret(
+        &self,
+    ) -> Option<(crate::model::MarkerKind, std::ops::Range<usize>, std::ops::Range<usize>, String)> {
         ops::link_at(&self.ctx, self.sel.head)
     }
 
