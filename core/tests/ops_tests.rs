@@ -1187,3 +1187,41 @@ fn paste_plain_into_paragraph_keeps_escapes() {
     assert_eq!(s, r"para \*\*not bold\*\*");
 }
 
+// ---- drag-to-move (move_range) ----
+// "AA BB CC\n": A0 A1 sp2 B3 B4 sp5 C6 C7 nl8 — byte-exact splice checks
+
+#[test]
+fn move_range_forward() {
+    // move "BB" (3..5) to just before the newline (8): adj = 8-2 = 6
+    let (s, sel) = run("AA BB CC\n", 0, |e| e.move_range(3..5, 8));
+    assert_eq!(s, "AA  CCBB\n");
+    assert_eq!(sel, Selection::range(6, 8));
+}
+
+#[test]
+fn move_range_backward() {
+    // move "CC" (6..8) to the start: adj = 0
+    let (s, sel) = run("AA BB CC\n", 0, |e| e.move_range(6..8, 0));
+    assert_eq!(s, "CCAA BB \n");
+    assert_eq!(sel, Selection::range(0, 2));
+}
+
+#[test]
+fn move_range_is_one_undo_step() {
+    let mut ed = Editor::new("AA BB CC\n");
+    ed.sel = Selection::caret(0);
+    ed.move_range(3..5, 8);
+    assert_eq!(ed.source(), "AA  CCBB\n");
+    ed.undo();
+    assert_eq!(ed.source(), "AA BB CC\n");
+}
+
+#[test]
+fn move_range_into_table_row_collapses_newlines() {
+    let src = "| a | b |\n|---|---|\n| 1 | 2 |\n\nxx yy\n";
+    // move "xx yy\n" (31..37) into the first cell (offset 3)
+    let (s, _) = run(src, 0, |e| e.move_range(31..37, 3));
+    assert_eq!(s.lines().next(), Some("| axx yy  | b |"), "got: {s:?}");
+    assert!(!s.contains("xx yy\n"), "got: {s:?}");
+}
+

@@ -131,6 +131,14 @@ impl Editor {
         self.apply(Some(undo::keys::NONE), |d, s, c| ops::insert_newline(d, s, c));
     }
 
+    /// Move the source range `from` to offset `to` (drag-to-move of a
+    /// selection), as one undoable transaction.
+    pub fn move_range(&mut self, from: std::ops::Range<usize>, to: usize) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| {
+            ops::move_range(d, s, from.clone(), to, c)
+        });
+    }
+
     /// Shift+Enter: a hard line break inside the current block.
     pub fn hard_break(&mut self) {
         self.apply(Some(undo::keys::NONE), |d, s, c| ops::insert_hard_break(d, s, c));

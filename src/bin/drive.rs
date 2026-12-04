@@ -418,6 +418,74 @@ fn main() {
                 let c = controller.borrow();
                 println!("move: sel anchor={} head={}", c.ed.sel.anchor, c.ed.sel.head);
             }
+            "selectrange" => {
+                // selectrange <anchor> <head>: set an explicit selection
+                let a: usize = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+                let h: usize = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);
+                let mut c = controller.borrow_mut();
+                c.ed.sel = slint_markdown_core::doc::Selection::range(a, h);
+                c.reproject(&app);
+                headless::pump();
+                println!("selectrange: sel {:?}", c.ed.sel);
+            }
+            "pressat" => {
+                // pressat <substr...>: press at the glyph of the first occurrence
+                // (the current selection is preserved across the caret lookup)
+                let needle = parts[1..].join(" ");
+                let at = controller.borrow().ed.source().find(&needle).unwrap_or(0);
+                let saved = controller.borrow().ed.sel;
+                {
+                    let mut c = controller.borrow_mut();
+                    c.ed.sel = slint_markdown_core::doc::Selection::caret(at);
+                    c.reproject(&app);
+                }
+                headless::pump();
+                let caret = app.get_caret();
+                let (cx, cy) = (caret.x as f32 + 2.0, caret.y as f32 + caret.height as f32 / 2.0);
+                {
+                    let mut c = controller.borrow_mut();
+                    c.ed.sel = saved;
+                    c.reproject(&app);
+                }
+                headless::pump();
+                controller.borrow_mut().press_at(cx, cy, &app);
+                headless::pump();
+                let c = controller.borrow();
+                println!("pressat {needle:?} -> sel {:?}", c.ed.sel);
+            }
+            "moveat" => {
+                // moveat <substr...>: drag to the glyph of the first occurrence
+                let needle = parts[1..].join(" ");
+                let at = controller.borrow().ed.source().find(&needle).unwrap_or(0);
+                let saved = controller.borrow().ed.sel;
+                {
+                    let mut c = controller.borrow_mut();
+                    c.ed.sel = slint_markdown_core::doc::Selection::caret(at);
+                    c.reproject(&app);
+                }
+                headless::pump();
+                let caret = app.get_caret();
+                let (cx, cy) = (caret.x as f32 + 2.0, caret.y as f32 + caret.height as f32 / 2.0);
+                {
+                    let mut c = controller.borrow_mut();
+                    c.ed.sel = saved;
+                    c.reproject(&app);
+                }
+                headless::pump();
+                controller.borrow_mut().drag(-1, cx, cy, &app);
+                headless::pump();
+                let c = controller.borrow();
+                println!("moveat {needle:?} -> sel {:?}", c.ed.sel);
+            }
+            "release" => {
+                // release <cx> <cy>: pointer release at CONTENT-absolute coords
+                let cx: f32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let cy: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                controller.borrow_mut().release_at(cx, cy, &app);
+                headless::pump();
+                let c = controller.borrow();
+                println!("release: sel {:?}", c.ed.sel);
+            }
             "hover" => {
                 // hover <cx> <cy>: pointer hover at CONTENT-absolute coords
                 let cx: f32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0.0);

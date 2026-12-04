@@ -38,7 +38,7 @@ them:
 - **Find & replace** (Ctrl+F, Ctrl+H): case-insensitive in-document search with
   match highlights, next/previous stepping, replace-one and replace-all;
   matches inside concealed markup are skipped.
-- **File**: open a Markdown file with `markdown-editor-v29.exe <file.md>`; Ctrl+S writes back.
+- **File**: open a Markdown file with `markdown-editor-v30.exe <file.md>`; Ctrl+S writes back.
 - **Triple-click** selects the line's visible content.
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition; definitions render in a footnotes section at the end of the document.
 - **Ctrl+Click** a link to open it in the system browser.
@@ -55,6 +55,8 @@ them:
   H1–H3/paragraph, bullet/ordered/task lists, quote, rule, code fence,
   table insert), undo/redo (coalesced typing runs), select-all, clipboard
   via the overlay, mouse wheel scrolling, click-to-position + drag selection,
+  drag-to-move of a selected range (press inside a selection and drag; a plain
+  click inside a selection collapses the caret),
   live re-wrap on window resize, status bar (line/col + block kind + word
   count). Inline styling applies across multi-block selections; the caret
   inside a link opens a URL editor popup; `![alt](file)` renders as a real
@@ -150,7 +152,7 @@ bash build.sh drive [script.txt]     # no script = built-in demo session
 
 ## Testable build
 
-`markdown-editor-v29.exe` at the repo root is a release build of the bench
+`markdown-editor-v30.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).

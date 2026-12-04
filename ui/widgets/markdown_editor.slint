@@ -198,6 +198,7 @@ export component MarkdownEditor inherits Rectangle {
     // content-absolute pointer input (one layer over all blocks)
     callback content-pressed(x: length, y: length, ctrl: bool);
     callback content-dragged(x: length, y: length);
+    callback content-released(x: length, y: length);
     callback content-hover(x: length, y: length);
     callback content-dropped(x: length, y: length, data: data-transfer) -> DragAction;
     callback content-double-clicked(x: length, y: length);
@@ -489,6 +490,8 @@ export component MarkdownEditor inherits Rectangle {
                             root.content-dragged(self.mouse-x, self.mouse-y);
                         } else if (e.kind == PointerEventKind.move) {
                             root.content-hover(self.mouse-x, self.mouse-y);
+                        } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                            root.content-released(self.mouse-x, self.mouse-y);
                         }
                     }
                     double-clicked => { root.content-double-clicked(self.mouse-x, self.mouse-y); }

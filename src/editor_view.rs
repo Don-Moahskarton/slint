@@ -120,6 +120,12 @@ pub struct Controller {
     /// whether the pointer is currently over an interactive element (link,
     /// footnote ref, task checkbox, image) — drives the hand cursor
     hover_interactive: bool,
+    /// drag-to-move state: Some((source range of the selection, press offset))
+    /// while the pointer is down inside a selection; `dragged` records that
+    /// the pointer actually moved (so release performs the move instead of
+    /// collapsing the caret)
+    drag_src: Option<(std::ops::Range<usize>, usize)>,
+    dragged: bool,
     /// link construct the user dismissed the popup for (hidden until the
     /// caret leaves and re-enters a link)
     link_dismissed: Option<std::ops::Range<usize>>,
@@ -238,6 +244,8 @@ impl Controller {
             pending_save: std::cell::Cell::new(false),
             last_press: None,
             hover_interactive: false,
+            drag_src: None,
+            dragged: false,
             pal: Palette::light(),
             link_dismissed: None,
             overlay_is_disp: false,
@@ -1197,6 +1205,20 @@ impl Controller {
         // clicking empty space below/after the content places the caret at
         // the end of the document
         let off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
+        // press inside an existing selection: candidate for drag-to-move.
+        // Keep the selection on press — if the pointer then moves, drag()
+        // shows the drop caret and release_at() performs the move; if it is
+        // released without moving, the caret collapses to the press point.
+        if !ctrl && click_count == 1 && self.ed.sel.start() != self.ed.sel.end() {
+            let (s, e) = (self.ed.sel.start(), self.ed.sel.end());
+            if off > s && off < e {
+                self.drag_src = Some((s..e, off));
+                self.dragged = false;
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return;
+            }
+        }
         // Ctrl+Click on a link opens it in the system browser (web-editor
         // behavior); on a footnote ref, plain click already jumps below
         if ctrl {
@@ -1369,47 +1391,43 @@ impl Controller {
     /// origin), so the drag can cross block boundaries — we hit-test against
     /// whichever block contains y (clamped to the document at the extremes).
     pub fn drag(&mut self, _block_index: i32, x: f32, y: f32, ui: &AppWindow) {
-        let src = self.ed.source();
-        let parsed = self.ed.ctx.parsed.clone();
-        let font = self.font.clone();
-        let width = self.content_width;
-        let caret = self.ed.sel.head;
-        let wf = |b: &Block| block_layout_w(width, b);
-        let doc_end = src.len();
-        let off = self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
-            let mut acc = PAD_TOP;
-            let mut chosen: Option<(usize, f32, f32)> = None; // (block idx, local x, local y)
-            for (i, block) in parsed.blocks.iter().enumerate() {
-                let (top, bottom) = block_spacing(&block.kind, &font);
-                let by = acc + top;
-                let h = layouts.get(i).map(|l| l.height).unwrap_or(0.0);
-                if y >= by && y <= by + h {
-                    chosen = Some((i, x - block_x_for(block), y - by));
-                    break;
-                }
-                if y < by {
-                    chosen = Some((i, x - block_x_for(block), 0.0));
-                    break;
-                }
-                acc = by + h + bottom;
+        let doc_end = self.ed.source().len();
+        let off = self.hit_at(x, y).unwrap_or(doc_end);
+        // dragging a selection: show the drop caret at the target; the actual
+        // move happens once on release (release_at)
+        if let Some((src_range, _)) = self.drag_src.clone() {
+            if off < src_range.start || off > src_range.end {
+                self.dragged = true;
+                self.ed.sel = Selection::caret(off);
+                self.reproject(ui);
             }
-            let Some((bi, lx, ly)) = chosen else {
-                return doc_end; // dragged below the last block
-            };
-            let block = &parsed.blocks[bi];
-            if matches!(block.kind, BlockKind::Table { .. }) {
-                if let Some(grid) = slint_markdown_core::table::parse_table(&src, block) {
-                    let (col_w, col_x, _) = grid_columns(&grid, &font);
-                    let pad = font.size * 0.55 * 2.0;
-                    if let Some(h) = table_hit(block, layouts[bi], &grid, &col_w, &col_x, pad, &font, lx, ly, block.range.start) {
-                        return h;
-                    }
-                }
-            }
-            layouts[bi].hit(lx, ly, block.range.start)
-        });
+            return;
+        }
         self.ed.sel.head = off;
         self.reproject(ui);
+    }
+
+    /// Pointer release at content-absolute (cx, cy): if a drag-to-move was in
+    /// progress, move the source selection to the release point (one undo
+    /// step); if the pointer never moved, collapse the caret to the press
+    /// point (plain click inside a selection).
+    pub fn release_at(&mut self, _cx: f32, _cy: f32, ui: &AppWindow) {
+        if let Some((src_range, press_off)) = self.drag_src.take() {
+            if self.dragged {
+                let to = self.ed.sel.head.min(self.ed.source().len());
+                if to < src_range.start || to > src_range.end {
+                    self.ed.move_range(src_range.clone(), to);
+                } else {
+                    // dropped back onto itself: restore the selection
+                    self.ed.sel = Selection::range(src_range.start, src_range.end);
+                }
+            } else {
+                self.ed.sel = Selection::caret(press_off);
+            }
+            self.dragged = false;
+            self.reproject(ui);
+            ui.invoke_editor_focus();
+        }
     }
 
     /// Double-click: place the caret, then select the word under it.

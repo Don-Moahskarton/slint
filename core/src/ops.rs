@@ -319,6 +319,37 @@ pub fn insert_text(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &mut OpC
     }
 }
 
+/// Move the source range `from` to offset `to` (drag-to-move of a selection)
+/// as a single raw splice. When the target is a table row, newlines in the
+/// moved text collapse to spaces (a row is one line). The selection lands on
+/// the moved text.
+pub fn move_range(
+    doc: &mut Doc,
+    sel: &mut Selection,
+    from: std::ops::Range<usize>,
+    to: usize,
+    ctx: &mut OpCtx,
+) {
+    if from.start >= from.end || from.end > doc.text.len() {
+        return;
+    }
+    let mut text = doc.text.slice(from.clone());
+    let to = to.min(doc.text.len());
+    let (_, block) = ctx.block_at(to);
+    if matches!(block.kind, BlockKind::Table { .. }) {
+        text = text.replace('\n', " ");
+    }
+    let len = from.end - from.start;
+    // `to` is in pre-delete coordinates; if it lies beyond the removed range,
+    // it shifts down by the removed length
+    let adj = if to >= from.end { to - len } else { to };
+    doc.delete(from);
+    doc.insert(adj, &text);
+    sel.anchor = adj;
+    sel.head = adj + text.len();
+    ctx.refresh(doc);
+}
+
 /// Structure-aware Enter (docs/plan.md §3: structure-aware Enter for
 /// lists/quotes/tables/fences).
 pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
