@@ -38,7 +38,7 @@ them:
 - **Find & replace** (Ctrl+F, Ctrl+H): case-insensitive in-document search with
   match highlights, next/previous stepping, replace-one and replace-all;
   matches inside concealed markup are skipped.
-- **File**: open a Markdown file with `markdown-editor-v30.exe <file.md>`; Ctrl+S writes back.
+- **File**: open a Markdown file with `markdown-editor-v31.exe <file.md>`; Ctrl+S writes back.
 - **Triple-click** selects the line's visible content.
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition; definitions render in a footnotes section at the end of the document.
 - **Ctrl+Click** a link to open it in the system browser.
@@ -152,7 +152,7 @@ bash build.sh drive [script.txt]     # no script = built-in demo session
 
 ## Testable build
 
-`markdown-editor-v30.exe` at the repo root is a release build of the bench
+`markdown-editor-v31.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).

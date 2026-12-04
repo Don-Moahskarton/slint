@@ -536,11 +536,12 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     }
 
     if caret == content_start && !prefix.tokens.is_empty() {
-        // Hidden (concealed) markers cannot be deleted with Backspace — the
-        // construct is changed via the toolbar/shortcuts instead. The only
-        // exception is outdenting: the indent spaces are visible, so
-        // removing two of them is allowed.
-        if let Some((_mrange, _kind, _task)) = prefix.list_marker() {
+        // Hidden (concealed) markers cannot be deleted one character at a
+        // time with Backspace. At the content start, Backspace instead removes
+        // the construct (web-editor behavior): a nested list item outdents,
+        // a top-level list item unlists, a heading un-headings, a quote
+        // unquotes (one level per press). Fences are left alone.
+        if let Some((mrange, _kind, _task)) = prefix.list_marker() {
             let indent_before: usize = prefix
                 .tokens
                 .iter()
@@ -556,11 +557,30 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                     doc.delete(r.start..r.start + 2);
                     ctx.refresh(doc);
                     sel.collapse(caret_after_delete(caret, &(r.start..r.start + 2)));
+                    let bi = ctx.block_at(sel.head).0;
+                    renumber_list(doc, sel, ctx, bi);
                 }
+                return;
             }
+            // unlist: delete the whole marker (bullet/number/task box + space)
+            let r = mrange.clone();
+            doc.delete(r.clone());
+            sel.collapse(r.start);
+            ctx.refresh(doc);
+            let bi = ctx.block_at(sel.head).0;
+            renumber_list(doc, sel, ctx, bi);
             return;
         }
-        return; // quote / heading / other markers: no-op, hidden chars stay
+        if let Some(tok) = prefix.tokens.iter().rev().find(|t| !matches!(t, PrefixToken::Indent(_))) {
+            if matches!(tok, PrefixToken::Fence { .. }) {
+                return; // leave code fences alone
+            }
+            let r = tok.range();
+            doc.delete(r.clone());
+            sel.collapse(r.start);
+            ctx.refresh(doc);
+        }
+        return;
     }
 
     // backspace over an empty auto-pair deletes both characters

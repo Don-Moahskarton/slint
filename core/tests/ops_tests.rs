@@ -158,14 +158,25 @@ fn newline_in_code_block_is_plain() {
 // ---- backspace structure-aware ----
 
 #[test]
-fn backspace_never_deletes_concealed_markers() {
-    // hidden markers (list, quote, heading) cannot be deleted with Backspace
-    let (s, _) = run("- item", 2, |e| e.backspace());
-    assert_eq!(s, "- item", "list marker is concealed: backspace is a no-op");
+fn backspace_at_content_start_removes_construct() {
+    // Backspace at the first visible char removes the whole concealed
+    // construct (web-editor un-format) — hidden chars are never deleted
+    // one by one.
+    let (s, sel) = run("- item", 2, |e| e.backspace());
+    assert_eq!(s, "item", "unlist");
+    assert_eq!(sel, Selection::caret(0));
     let (s, _) = run("> q", 2, |e| e.backspace());
-    assert_eq!(s, "> q", "quote marker concealed: no-op");
+    assert_eq!(s, "q", "unquote");
     let (s, _) = run("## t", 3, |e| e.backspace());
-    assert_eq!(s, "## t", "heading marker concealed: no-op");
+    assert_eq!(s, "t", "un-heading");
+    // nested quote: one level per press
+    let (s, _) = run("> > q", 4, |e| e.backspace());
+    assert_eq!(s, "> q");
+    // a caret inside the concealed range (unreachable via keyboard) just
+    // skips to the visible boundary without deleting anything
+    let (s, sel) = run("- item", 1, |e| e.backspace());
+    assert_eq!(s, "- item");
+    assert_eq!(sel, Selection::caret(0));
 }
 
 #[test]
@@ -186,7 +197,7 @@ fn backspace_at_block_start_merges() {
     let (s, _) = run("para\n\n- item", 6, |e| e.backspace());
     assert_eq!(s, "para\n\n- item", "marker line not merged");
     let (s, _) = run("para\n\n- item", 8, |e| e.backspace());
-    assert_eq!(s, "para\n\n- item", "concealed marker not deleted at content start");
+    assert_eq!(s, "para\n\nitem", "content start unlists instead of deleting hidden marker");
 }
 
 // ---- inline toggles ----
