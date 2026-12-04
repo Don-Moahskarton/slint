@@ -145,3 +145,53 @@ fn soft_breaks_render_as_continuation_hard_breaks_keep_line_break() {
     let dt2 = eng.with_block(src2, &p2, 0, 400.0, &font, None, |bl| bl.display_text.clone());
     assert!(dt2.contains("aaa\nbbb") || dt2.contains("aaa \nbbb"), "hard break preserved: {dt2:?}");
 }
+
+#[test]
+fn construct_parts_splits_link_and_image() {
+    use slint_markdown_core::model::construct_parts;
+    let src = "[a](https://x) and ![alt](b.png \"title\")";
+    let c1 = 0..src.find(" and").unwrap();
+    let (t, u) = construct_parts(src, &c1).unwrap();
+    assert_eq!(&src[t.clone()], "a");
+    assert_eq!(u, "https://x");
+    let c2 = src.find("![").unwrap()..src.len();
+    let (t, u) = construct_parts(src, &c2).unwrap();
+    assert_eq!(&src[t.clone()], "alt");
+    assert_eq!(u, "b.png");
+}
+
+#[test]
+fn image_construct_becomes_inline_box() {
+    use slint_markdown_core::layout::FontSpec;
+    use slint_markdown_core::parse::parse;
+    // 1x1 red PNG as data URI
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let src = format!("a ![x]({png}) b\n");
+    let parsed = parse(&src);
+    let mut eng = slint_markdown_core::layout::LayoutEngine::new();
+    let bl = eng.layout_block(&src, &parsed, 0, 400.0, &FontSpec::sans(14.0), None);
+    assert_eq!(bl.image_boxes.len(), 1, "one image box");
+    assert_eq!(bl.display_text, "a  b", "construct replaced by box, no alt text");
+    let b = &bl.image_boxes[0];
+    assert_eq!((b.w, b.h), (1.0, 1.0), "natural 1x1 size (no upscale)");
+    // caret inside the construct maps to the box position
+    let cstart = src.find("![").unwrap();
+    assert_eq!(bl.to_disp(cstart + 2, 0), b.disp);
+}
+
+#[test]
+fn image_sniffing_formats() {
+    use slint_markdown_core::image::sniff_image_size;
+    // PNG header
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend_from_slice(&[0, 0, 0, 13]);
+    png.extend_from_slice(b"IHDR");
+    png.extend_from_slice(&40u32.to_be_bytes());
+    png.extend_from_slice(&30u32.to_be_bytes());
+    assert_eq!(sniff_image_size(&png), Some((40, 30)));
+    // GIF
+    let mut gif = b"GIF89a".to_vec();
+    gif.extend_from_slice(&10u16.to_le_bytes());
+    gif.extend_from_slice(&7u16.to_le_bytes());
+    assert_eq!(sniff_image_size(&gif), Some((10, 7)));
+}

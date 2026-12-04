@@ -43,6 +43,11 @@ export struct MdBtn {
     label: string, payload: string,
 }
 
+export struct MdImage {
+    x: length, y: length, width: length, height: length,
+    source: image,
+}
+
 export struct MdBlockView {
     index: int,
     x: length, y: length, width: length, height: length,
@@ -51,6 +56,7 @@ export struct MdBlockView {
     runs: [MdRun],
     decos: [MdDeco],
     btns: [MdBtn],
+    images: [MdImage],
     source-start: int, source-end: int,
 }
 
@@ -179,10 +185,6 @@ export component MarkdownEditor inherits Rectangle {
     callback overlay-edited(text: string);
     callback overlay-key-pressed(event: KeyEvent) -> EventResult;
     callback overlay-cursor-changed();
-    // pixel position of the overlay's own caret, as computed by Slint's text
-    // engine (relative to the overlay) — used to place the painted caret so
-    // it always matches the painted text
-    callback overlay-cursor-moved(x: length, y: length);
     callback action(name: string);
     callback content-width-changed(width: length);
     callback scrolled(delta-y: length);   // mouse wheel over the viewport
@@ -325,9 +327,6 @@ export component MarkdownEditor inherits Rectangle {
 
                     edited => { root.overlay-edited(self.text); }
                     key-pressed(event) => { return root.overlay-key-pressed(event); }
-                    cursor-position-changed(pos) => {
-                        root.overlay-cursor-moved(pos.x, pos.y);
-                    }
                     changed cursor-position-byte-offset => {
                         root.overlay-cursor = self.cursor-position-byte-offset;
                         root.overlay-cursor-changed();
@@ -411,10 +410,15 @@ export component MarkdownEditor inherits Rectangle {
                     }
                 }
 
-                // text runs (content-absolute)
+                // text runs + inline images (content-absolute)
                 for b in root.blocks: Rectangle {
                     x: 0; y: 0; width: 0; height: 0;
                     visible: true;
+                    for im in b.images: Image {
+                        x: im.x; y: im.y; width: im.width; height: im.height;
+                        source: im.source;
+                        image-fit: contain;
+                    }
                     for r in b.runs: Text {
                         x: r.x; y: r.y; width: r.width; height: r.height;
                         text: r.text;

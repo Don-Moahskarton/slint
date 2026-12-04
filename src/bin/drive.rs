@@ -372,6 +372,9 @@ fn main() {
                         let c = r.color.color();
                         println!("    run {:?} at ({:.1},{:.1}) {:.1}x{:.1} bold={} strike={} rgb=({},{},{}) mono={}", r.text, r.x as f32, r.y as f32, r.width as f32, r.height as f32, r.font_weight, r.strike, c.red(), c.green(), c.blue(), r.mono);
                     }
+                    for im in b.images.iter() {
+                        println!("    image at ({:.1},{:.1}) {:.1}x{:.1} src={}x{}", im.x as f32, im.y as f32, im.width as f32, im.height as f32, im.source.size().width, im.source.size().height);
+                    }
                 }
                 println!("caret {:?}", app.get_caret());
             }

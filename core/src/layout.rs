@@ -65,6 +65,19 @@ pub struct BlockLayout {
     pub height: f32,
     /// Width used for wrapping.
     pub width: f32,
+    /// Inline image boxes (from `![alt](url)` constructs), block-local coords.
+    pub image_boxes: Vec<ImageBox>,
+}
+
+/// A laid-out inline image box.
+pub struct ImageBox {
+    /// Display byte index the box is anchored at.
+    pub disp: usize,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub url: String,
 }
 
 impl BlockLayout {
@@ -322,11 +335,17 @@ pub fn paint_runs_styled(bl: &BlockLayout, block: &Block) -> Vec<RunGeom> {
         let lm = line.metrics();
         let y = lm.block_min_coord;
         let h = lm.block_max_coord - lm.block_min_coord;
-        let mut x = lm.inline_min_coord;
-        for run in line.runs() {
+        // iterate positioned items: inline image boxes are interleaved, and
+        // each glyph run's `offset()` already accounts for boxes before it
+        // (`line.runs()` skips boxes and text after an image would overlap)
+        for item in line.items() {
+            let gr = match item {
+                parley::PositionedLayoutItem::GlyphRun(gr) => gr,
+                parley::PositionedLayoutItem::InlineBox(_) => continue, // painted as images
+            };
+            let run = gr.run();
             let r = run.text_range();
-            let run_x = x;
-            let run_w = run.advance();
+            let run_x = gr.offset();
             // parley does not split runs on brush-only changes (link/image/
             // footnote colors), so split the run ourselves at inline-span
             // boundaries; sub-run widths come from cluster advances
@@ -347,6 +366,7 @@ pub fn paint_runs_styled(bl: &BlockLayout, block: &Block) -> Vec<RunGeom> {
             }
             bounds.sort_unstable();
             bounds.dedup();
+            let mut sub_x = 0.0f32;
             for w in bounds.windows(2) {
                 let (s, e) = (w[0], w[1]);
                 if e <= s {
@@ -389,7 +409,7 @@ pub fn paint_runs_styled(bl: &BlockLayout, block: &Block) -> Vec<RunGeom> {
                 }
                 out.push(RunGeom {
                     text,
-                    x,
+                    x: run_x + sub_x,
                     y,
                     w,
                     h,
@@ -397,11 +417,8 @@ pub fn paint_runs_styled(bl: &BlockLayout, block: &Block) -> Vec<RunGeom> {
                     style: style.clone(),
                     mono: bl.font.family == "monospace" || style.code,
                 });
-                x += w;
+                sub_x += w;
             }
-            // sub-run widths sum to the cluster advances; snap to the exact
-            // run end so rounding never accumulates
-            x = run_x + run_w;
         }
     }
     out
@@ -489,10 +506,27 @@ fn build_block_layout(
         }
     }
 
+    // Inline image constructs that render as real images: the whole
+    // `![alt](url)` construct is replaced by an inline box in the display.
+    let mut img_constructs: Vec<(std::ops::Range<usize>, String, f32, f32)> = Vec::new();
+    for sp in &block.inlines {
+        if let Some(construct) = &sp.style.image {
+            if let Some((_text, url)) = crate::model::construct_parts(src, construct) {
+                if crate::image::url_loadable(&url) {
+                    let max_h = font.size * 1.35 * 6.0;
+                    let (w, h) = crate::image::image_box_size(&url, width.max(10.0), max_h);
+                    img_constructs.push((construct.clone(), url, w, h));
+                }
+            }
+        }
+    }
+    img_constructs.sort_by_key(|c| c.0.start);
+
     // Build display text + maps.
     let mut display_text = String::with_capacity(content_len);
     let mut disp_to_src: Vec<usize> = Vec::with_capacity(content_len + 1);
     let mut src_to_disp: Vec<usize> = vec![0; content_len + 1];
+    let mut pending_boxes: Vec<(usize, String, f32, f32)> = Vec::new(); // (disp, url, w, h)
     let bytes = src.as_bytes();
     // A newline inside a block is a SOFT break in Markdown: it renders as a
     // plain continuation (a space, then natural word wrap), not a line break.
@@ -536,6 +570,24 @@ fn build_block_layout(
     };
     let mut i = bstart;
     while i < bend {
+        // an image construct is replaced wholesale by an inline box
+        if let Some((cr, url, w, h)) = img_constructs.iter().find(|(cr, _, _, _)| i >= cr.start && i < cr.end) {
+            let cr = cr.clone();
+            let url = url.clone();
+            let disp = display_text.len();
+            if i == cr.start {
+                // no disp_to_src push: the box emits no display char, and the
+                // next real char keeps index `disp`
+                pending_boxes.push((disp, url, *w, *h));
+            }
+            for k in cr.start..cr.end.min(bend) {
+                if k - bstart <= content_len {
+                    src_to_disp[k - bstart] = disp;
+                }
+            }
+            i = cr.end.min(bend);
+            continue;
+        }
         // advance over UTF-8 char
         let ch_len = utf8_len(bytes[i]);
         if i - bstart < content_len && !hidden[i - bstart] {
@@ -632,10 +684,41 @@ fn build_block_layout(
             // strikethrough doesn't affect metrics; nothing to push for layout
         }
     }
+    // image inline boxes (in-flow, so text wraps around them)
+    for (k, (disp, _url, w, h)) in pending_boxes.iter().enumerate() {
+        builder.push_inline_box(parley::InlineBox {
+            id: k as u64,
+            kind: parley::InlineBoxKind::InFlow,
+            index: *disp,
+            width: *w,
+            height: *h,
+            baseline: None,
+            vertical_align: parley::style::VerticalAlign::BASELINE,
+        });
+    }
     builder.build_into(&mut layout, &display_text);
     layout.break_all_lines(Some(width.max(10.0)));
 
     let height = layout.height();
+
+    // resolve box positions from the laid-out lines
+    let mut image_boxes: Vec<ImageBox> = Vec::with_capacity(pending_boxes.len());
+    for (k, (disp, url, w, h)) in pending_boxes.iter().enumerate() {
+        let mut x = 0.0f32;
+        let mut y = 0.0f32;
+        'outer: for line in layout.lines() {
+            for item in line.items() {
+                if let parley::PositionedLayoutItem::InlineBox(b) = item {
+                    if b.id == k as u64 {
+                        x = b.x;
+                        y = b.y;
+                        break 'outer;
+                    }
+                }
+            }
+        }
+        image_boxes.push(ImageBox { disp: *disp, x, y, w: *w, h: *h, url: url.clone() });
+    }
 
     BlockLayout {
         block_index,
@@ -647,6 +730,7 @@ fn build_block_layout(
         font: FontSpec { family: base_family.to_string(), size: base_size, line_height: font.line_height },
         height,
         width,
+        image_boxes,
     }
 }
 

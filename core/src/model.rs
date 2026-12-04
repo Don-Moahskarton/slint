@@ -642,3 +642,41 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
     }
     merged
 }
+
+/// Split a link/image construct `[text](url)` / `![alt](url)` (the whole
+/// construct range) into its inner text range and its URL. Byte-scanning for
+/// ASCII `[`/`]`/`(`/`)` is UTF-8 safe. Returns `None` if malformed.
+pub fn construct_parts(src: &str, construct: &ByteRange) -> Option<(ByteRange, String)> {
+    let bytes = src.as_bytes();
+    let mut i = construct.start;
+    if bytes.get(i) == Some(&b'!') {
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'[') {
+        return None;
+    }
+    i += 1;
+    let text_start = i;
+    while i < construct.end {
+        if bytes[i] == b']' && bytes.get(i + 1) == Some(&b'(') {
+            break;
+        }
+        i += 1;
+    }
+    if i >= construct.end || bytes.get(i) != Some(&b']') {
+        return None;
+    }
+    let text_end = i;
+    let url_start = i + 2;
+    let mut url_end = construct.end;
+    if bytes.get(url_end.wrapping_sub(1)) == Some(&b')') {
+        url_end -= 1;
+    }
+    if url_start > url_end {
+        return None;
+    }
+    // strip an optional title: `url "title"` — cut at the first whitespace
+    let raw = &src[url_start..url_end];
+    let url = raw.split_whitespace().next().unwrap_or("");
+    Some((text_start..text_end, url.to_string()))
+}

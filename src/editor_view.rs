@@ -18,7 +18,7 @@ use slint::platform::Key;
 use slint::ComponentHandle;
 use slint::{Brush, Color, Model, ModelRc, SharedString, VecModel};
 
-use crate::{AppWindow, MdBlockView, MdBtn, MdCaret, MdDeco, MdRun, MdSelRect};
+use crate::{AppWindow, MdBlockView, MdBtn, MdCaret, MdDeco, MdImage, MdRun, MdSelRect};
 
 pub const PAD_LEFT: f32 = 12.0;
 pub const PAD_RIGHT: f32 = 12.0;
@@ -36,6 +36,7 @@ struct BlockPaint {
     runs: Vec<MdRun>,
     decos: Vec<MdDeco>,
     btns: Vec<MdBtn>,
+    images: Vec<MdImage>,
     source_start: usize,
     source_end: usize,
 }
@@ -115,12 +116,6 @@ pub struct Controller {
     pending_save: std::cell::Cell<bool>,
     /// last pointer press (time, content x, y) for manual double-click detection
     last_press: Option<(std::time::Instant, f32, f32)>,
-    /// pixel position of the overlay TextInput's caret as reported by Slint's
-    /// own text engine (via `cursor-position-changed`); shared with the wiring
-    /// so it can be written without borrowing the controller. The painted
-    /// caret follows this instead of parley metrics, which can drift from the
-    /// engine that actually paints the runs (visible on long lines).
-    pub overlay_cursor: std::rc::Rc<std::cell::Cell<Option<(f32, f32)>>>,
 }
 
 impl Controller {
@@ -170,7 +165,6 @@ impl Controller {
             pending_save: std::cell::Cell::new(false),
             last_press: None,
             pal: Palette::light(),
-            overlay_cursor: std::rc::Rc::new(std::cell::Cell::new(None)),
         }
     }
 
@@ -319,6 +313,7 @@ impl Controller {
                 runs: ModelRc::new(VecModel::from(p.runs.clone())),
                 decos: ModelRc::new(VecModel::from(p.decos.clone())),
                 btns: ModelRc::new(VecModel::from(p.btns.clone())),
+                images: ModelRc::new(VecModel::from(p.images.clone())),
                 source_start: p.source_start as i32,
                 source_end: p.source_end as i32,
             })
@@ -364,27 +359,10 @@ impl Controller {
         ui.set_editor_active_font_family(SharedString::from(af_family));
         ui.set_editor_active_font_weight(af_weight);
         let bstart = block.range.start;
-        // the overlay reports its caret's pixel position synchronously from
-        // set-selection-offsets; pick it up afterwards and re-place the caret
-        self.overlay_cursor.set(None);
         ui.invoke_editor_set_overlay_selection(
             (sel.anchor.saturating_sub(bstart)) as i32,
             (sel.head.saturating_sub(bstart)) as i32,
         );
-        if let Some((ox, oy)) = self.overlay_cursor.get() {
-            // tables are painted as a grid, not a text flow: keep the
-            // parley-computed grid caret there
-            if !matches!(block.kind, BlockKind::Table { .. }) {
-                let cur = ui.get_caret();
-                ui.set_caret(MdCaret {
-                    x: len(p.x + ox),
-                    y: len(p.y + oy),
-                    width: cur.width,
-                    height: cur.height,
-                    visible: cur.visible,
-                });
-            }
-        }
         ui.set_document(SharedString::from(src.as_str()));
         ui.set_cursor_position(sel.head as i32);
         ui.set_anchor_position(sel.anchor as i32);
@@ -1142,6 +1120,18 @@ fn paint_block(
 ) -> BlockPaint {
     let bstart = block.range.start;
     let mut runs: Vec<MdRun> = Vec::new();
+    let mut images: Vec<MdImage> = Vec::new();
+    for im in &bl.image_boxes {
+        if let Some(img) = slint_image_for(&im.url) {
+            images.push(MdImage {
+                x: len(block_x + im.x),
+                y: len(block_y + im.y),
+                width: len(im.w),
+                height: len(im.h),
+                source: img,
+            });
+        }
+    }
     for r in paint_runs_styled(bl, block) {
         let st = &r.style;
         let color = if st.link.is_some() {
@@ -1509,6 +1499,7 @@ fn paint_block(
         runs,
         decos,
         btns,
+        images,
         source_start: block.range.start,
         source_end: block.range.end,
     }
@@ -1517,4 +1508,41 @@ fn paint_block(
 /// Re-parse helper for the glue.
 pub fn reparse(src: &str) -> ParsedDoc {
     parse(src)
+}
+
+/// Build a `slint::Image` eagerly from a markdown image URL (local file or
+/// data: URI — the bench is offline, remote URLs render as alt text).
+fn slint_image_for(url: &str) -> Option<slint::Image> {
+    if let Some(rest) = url.strip_prefix("data:image/png;base64,") {
+        let bytes = slint_markdown_core::image::image_bytes(url)?;
+        let _ = rest;
+        let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        let mut reader = decoder.read_info().ok()?;
+        let mut buf = vec![0u8; reader.output_buffer_size().unwrap_or(0)];
+        let info = reader.next_frame(&mut buf).ok()?;
+        let rgba = match info.color_type {
+            png::ColorType::Rgba => buf[..info.buffer_size()].to_vec(),
+            png::ColorType::Rgb => {
+                let mut v = Vec::with_capacity(info.buffer_size() / 3 * 4);
+                for px in buf[..info.buffer_size()].chunks(3) {
+                    v.extend_from_slice(px);
+                    v.push(255);
+                }
+                v
+            }
+            _ => return None,
+        };
+        let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(info.width, info.height);
+        for (d, s) in buf.make_mut_slice().iter_mut().zip(rgba.chunks(4)) {
+            *d = slint::Rgba8Pixel { r: s[0], g: s[1], b: s[2], a: s[3] };
+        }
+        return Some(slint::Image::from_rgba8_premultiplied(buf));
+    }
+    let path = url.strip_prefix("file://").unwrap_or(url);
+    let path = if path.len() > 2 && path.starts_with('/') && path.as_bytes()[2] == b':' {
+        &path[1..]
+    } else {
+        path
+    };
+    slint::Image::load_from_path(std::path::Path::new(path)).ok()
 }

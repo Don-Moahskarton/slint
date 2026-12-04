@@ -30,17 +30,6 @@ pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
         slint_markdown_core::layout::LayoutEngine::with_font_context(font_context),
     )));
 
-    // The overlay TextInput reports its caret's pixel position (computed by
-    // Slint's own text engine) via cursor-position-changed. Store it in a
-    // shared cell: the callback fires synchronously while reproject holds
-    // the controller borrow, so it cannot go through the RefCell.
-    {
-        let oc = controller.borrow().overlay_cursor.clone();
-        app.on_editor_overlay_cursor_moved(move |x, y| {
-            oc.set(Some((x as f32, y as f32)));
-        });
-    }
-
     controller.borrow_mut().reproject(&app);
 
     {

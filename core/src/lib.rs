@@ -15,6 +15,7 @@
 //! - [`Editor`]: the convenient facade the view drives.
 
 pub mod doc;
+pub mod image;
 pub mod layout;
 pub mod model;
 pub mod ops;
