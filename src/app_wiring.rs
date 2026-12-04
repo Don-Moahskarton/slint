@@ -85,6 +85,34 @@ pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
             Err(_) => EventResult::Reject,
         });
     }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_link_popup_applied(move |url| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.link_popup_applied(&url.to_string(), &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_link_popup_removed(move || {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.link_popup_removed(&app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_link_popup_dismissed(move || {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.link_popup_dismissed(&app2);
+            }
+        });
+    }
+
     // NOTE: overlay-cursor-changed is intentionally NOT wired to the model.
     // Every caret/selection change is driven through handle_key / clicks /
     // handle_edited, which reproject and re-sync the overlay explicitly; the

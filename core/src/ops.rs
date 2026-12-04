@@ -264,6 +264,11 @@ pub fn insert_text(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &mut OpC
         }
     }
     sel.collapse(at);
+    // a URL followed by the just-inserted trailing whitespace becomes a link
+    if text.ends_with(' ') || text.ends_with('\n') {
+        ctx.refresh(doc); // maybe_autolink reads ctx.src — must be current
+        maybe_autolink(doc, sel, ctx);
+    }
 }
 
 /// Structure-aware Enter (docs/plan.md §3: structure-aware Enter for
@@ -412,8 +417,17 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         }
         // merge with previous line
         if caret > 0 && ctx.src.as_bytes().get(caret - 1) == Some(&b'\n') {
-            doc.delete(caret - 1..caret);
-            sel.collapse(caret - 1);
+            // if the previous line ends in a hard break (two+ spaces or a
+            // backslash before the newline), remove the whole break at once
+            let b = ctx.src.as_bytes();
+            let mut del_start = caret - 1;
+            if caret >= 3 && b[caret - 2] == b' ' && b[caret - 3] == b' ' {
+                del_start = caret - 3;
+            } else if caret >= 2 && b[caret - 2] == b'\\' {
+                del_start = caret - 2;
+            }
+            doc.delete(del_start..caret);
+            sel.collapse(del_start);
             let is_item = matches!(block.kind, BlockKind::ListItem { .. });
             ctx.refresh(doc);
             // merging two list items changes the numbering of the rest
@@ -452,6 +466,20 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             return;
         }
         return; // quote / heading / other markers: no-op, hidden chars stay
+    }
+
+    // backspace over an empty auto-pair deletes both characters
+    let doc_len = doc.text.len();
+    if sel.is_empty() && caret >= 1 && caret < doc_len {
+        let b = ctx.src.as_bytes();
+        if let Some(close) = closer_of(b[caret - 1] as char) {
+            if b[caret] as char == close {
+                doc.delete(caret - 1..caret + 1);
+                sel.collapse(caret - 1);
+                ctx.refresh(doc);
+                return;
+            }
+        }
     }
 
     // inside a table, never delete a real (unescaped) separator pipe
@@ -559,51 +587,138 @@ fn find_construct(markers: &[MarkerRange], kind: MarkerKind, off: usize) -> Opti
         .cloned()
 }
 
-/// Toggle a symmetric inline marker (`**`, `*`, `~~`, backtick) around the
-/// selection (or the word at the caret; or insert an empty pair).
-pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: MarkerKind, ctx: &mut OpCtx) {
+/// Toggle a symmetric inline marker around range `[s, e)` inside a single
+/// block. Returns the new selection range and the edits applied (in original
+/// coordinates) so callers can shift an outer selection.
+fn toggle_marker_range(
+    doc: &mut Doc,
+    s: usize,
+    e: usize,
+    marker: &str,
+    kind: MarkerKind,
+    ctx: &mut OpCtx,
+) -> (usize, usize, Vec<(usize, usize, usize)>) {
     let src = ctx.src.clone();
-    let (s, e) = (sel.start(), sel.end());
-    if s != e {
-        // selection strictly INSIDE a construct of this kind: split the
-        // construct around the selection so only the selection loses the style
-        // (e.g. "**aa bb cc**" with "bb" selected -> "**aa **bb** cc**")
-        let (_, block) = ctx.block_at(s);
-        if let Some(m) = find_construct(&block.markers, kind, s) {
-            // split only when the selection is strictly INSIDE the content
-            // (selecting the whole content or the whole construct unwraps)
-            let cs = m.construct.start + marker.len();
-            let ce = m.construct.end.saturating_sub(marker.len());
-            if cs < s && e < ce {
-                doc.insert(e, marker);
-                doc.insert(s, marker);
-                *sel = Selection::range(s + marker.len(), e + marker.len());
-                ctx.refresh(doc);
-                return;
-            }
-        }
-        // unwrap if the selection is immediately surrounded by the marker, OR
-        // if the selection itself is the whole construct including its markers
-        let outer = s >= marker.len()
-            && e + marker.len() <= src.len()
-            && &src[s - marker.len()..s] == marker
-            && &src[e..e + marker.len()] == marker;
-        let inner = e - s >= 2 * marker.len()
-            && &src[s..s + marker.len()] == marker
-            && &src[e - marker.len()..e] == marker;
-        if outer {
-            doc.delete(e..e + marker.len());
-            doc.delete(s - marker.len()..s);
-            *sel = Selection::range(s - marker.len(), e - marker.len());
-        } else if inner {
-            doc.delete(e - marker.len()..e);
-            doc.delete(s..s + marker.len());
-            *sel = Selection::range(s, e - 2 * marker.len());
-        } else {
+    let mlen = marker.len();
+    // selection strictly INSIDE a construct of this kind: split the
+    // construct around the selection so only the selection loses the style
+    // (e.g. "**aa bb cc**" with "bb" selected -> "**aa **bb** cc**")
+    let (_, block) = ctx.block_at(s);
+    if let Some(m) = find_construct(&block.markers, kind, s) {
+        // split only when the selection is strictly INSIDE the content
+        // (selecting the whole content or the whole construct unwraps)
+        let cs = m.construct.start + mlen;
+        let ce = m.construct.end.saturating_sub(mlen);
+        if cs < s && e < ce {
             doc.insert(e, marker);
             doc.insert(s, marker);
-            *sel = Selection::range(s + marker.len(), e + marker.len());
+            return (s + mlen, e + mlen, vec![(e, 0, mlen), (s, 0, mlen)]);
         }
+    }
+    // the range is fully covered by construct(s) of this kind -> unwrap them
+    // all (e.g. select-all on a bold line toggles the bold off)
+    let mut constructs: Vec<ByteRange> = block
+        .markers
+        .iter()
+        .filter(|m| m.kind == kind && m.construct.start < e && m.construct.end > s)
+        .map(|m| m.construct.clone())
+        .collect();
+    constructs.sort_by_key(|c| c.start);
+    constructs.dedup();
+    if !constructs.is_empty() {
+        let mut pos = s;
+        for c in &constructs {
+            if c.start > pos {
+                break;
+            }
+            pos = pos.max(c.end);
+        }
+        if pos >= e {
+            let mut ms: Vec<ByteRange> = block
+                .markers
+                .iter()
+                .filter(|m| m.kind == kind && constructs.iter().any(|c| *c == m.construct))
+                .map(|m| m.range.clone())
+                .collect();
+            ms.sort_by_key(|r| r.start);
+            let mut edits: Vec<(usize, usize, usize)> = Vec::new();
+            for r in ms.iter().rev() {
+                doc.delete(r.clone());
+                edits.push((r.start, r.end - r.start, 0));
+            }
+            let ns = map_point(s, &edits);
+            let ne = map_point(e, &edits);
+            return (ns, ne, edits);
+        }
+    }
+    // unwrap if the selection is immediately surrounded by the marker, OR
+    // if the selection itself is the whole construct including its markers
+    let outer = s >= mlen
+        && e + mlen <= src.len()
+        && &src[s - mlen..s] == marker
+        && &src[e..e + mlen] == marker;
+    let inner = e - s >= 2 * mlen && &src[s..s + mlen] == marker && &src[e - mlen..e] == marker;
+    if outer {
+        doc.delete(e..e + mlen);
+        doc.delete(s - mlen..s);
+        (s - mlen, e - mlen, vec![(e, mlen, 0), (s - mlen, mlen, 0)])
+    } else if inner {
+        doc.delete(e - mlen..e);
+        doc.delete(s..s + mlen);
+        (s, e - 2 * mlen, vec![(e - mlen, mlen, 0), (s, mlen, 0)])
+    } else {
+        doc.insert(e, marker);
+        doc.insert(s, marker);
+        (s + mlen, e + mlen, vec![(e, 0, mlen), (s, 0, mlen)])
+    }
+}
+
+/// Toggle a symmetric inline marker (`**`, `*`, `~~`, backtick) around the
+/// selection (or the word at the caret; or insert an empty pair). A selection
+/// spanning several blocks is styled block by block.
+pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: MarkerKind, ctx: &mut OpCtx) {
+    let (s, e) = (sel.start(), sel.end());
+    if s != e {
+        // blocks intersecting the selection
+        let mut bis: Vec<usize> = Vec::new();
+        for (i, b) in ctx.parsed.blocks.iter().enumerate() {
+            if b.range.start < e && b.range.end > s {
+                bis.push(i);
+            }
+        }
+        if bis.len() > 1 {
+            // per-block application, last-to-first so original offsets stay valid
+            let mut all_edits: Vec<(usize, usize, usize)> = Vec::new();
+            for &bi in bis.iter().rev() {
+                let b = &ctx.parsed.blocks[bi];
+                let first_line = b.lines.first().cloned().unwrap_or(b.range.clone());
+                let last_line = b.lines.last().cloned().unwrap_or(b.range.clone());
+                let first_le = line_end_no_nl(&ctx.src, &first_line);
+                let last_le = line_end_no_nl(&ctx.src, &last_line);
+                let prefix = scan_line_prefix(&ctx.src, first_line.start, first_le);
+                let mut bs = s.max(b.range.start);
+                let mut be = e.min(b.range.end);
+                // never wrap the line's concealed prefix marker or the newline
+                if bs <= prefix.range.start {
+                    bs = prefix.range.end;
+                }
+                if be >= b.range.end || be > last_le {
+                    be = last_le;
+                }
+                if bs >= be {
+                    continue;
+                }
+                let (_, _, edits) = toggle_marker_range(doc, bs, be, marker, kind, ctx);
+                all_edits.extend(edits);
+                ctx.refresh(doc);
+            }
+            sel.anchor = map_point(sel.anchor, &all_edits);
+            sel.head = map_point(sel.head, &all_edits);
+            ctx.refresh(doc);
+            return;
+        }
+        let (ns, ne, _edits) = toggle_marker_range(doc, s, e, marker, kind, ctx);
+        *sel = Selection::range(ns, ne);
     } else {
         // empty selection: unwrap the construct containing the caret, else
         // wrap the word, else insert an empty pair with the caret inside
@@ -779,6 +894,21 @@ fn caret_after_delete(caret: usize, range: &std::ops::Range<usize>) -> usize {
     } else {
         caret
     }
+}
+
+/// Map a point through a list of (at, del, ins) edits given in ORIGINAL
+/// coordinates (any order, non-overlapping): deletions/insertions fully before
+/// the point shift it; a point inside an edit maps to the edit's new start.
+fn map_point(o: usize, edits: &[(usize, usize, usize)]) -> usize {
+    let mut shift = 0i64;
+    for &(at, del, ins) in edits {
+        if at + del <= o {
+            shift += ins as i64 - del as i64;
+        } else if at < o {
+            return at + ins;
+        }
+    }
+    (o as i64 + shift).max(0) as usize
 }
 
 fn shift_offset(o: usize, edits: &[(usize, usize, usize)]) -> usize {
@@ -1257,4 +1387,196 @@ pub fn in_last_cell(ctx: &OpCtx, off: usize) -> bool {
         return r + 1 >= grid.rows.len() && c + 1 >= grid.rows[r].len();
     }
     false
+}
+
+// ---------------------------------------------------------------------------
+// Link inspection / editing (popup UI support)
+// ---------------------------------------------------------------------------
+
+/// The link construct containing `off` (caret inside link text or markers),
+/// as (construct range, text range, url).
+pub fn link_at(ctx: &OpCtx, off: usize) -> Option<(ByteRange, ByteRange, String)> {
+    let (_, block) = ctx.block_at(off);
+    let m = block
+        .markers
+        .iter()
+        .find(|m| m.kind == MarkerKind::Link && m.construct.start <= off && off <= m.construct.end)?;
+    let (text, url) = crate::model::construct_parts(&ctx.src, &m.construct)?;
+    Some((m.construct.clone(), text, url))
+}
+
+/// Replace the URL of an existing link construct, keeping its text.
+pub fn set_link_url(doc: &mut Doc, sel: &mut Selection, construct: &ByteRange, url: &str, ctx: &mut OpCtx) {
+    let Some((text, _old)) = crate::model::construct_parts(&ctx.src, construct) else {
+        return;
+    };
+    // url occupies text.end+2 .. construct.end-1 (inside the parens)
+    let url_start = text.end + 2;
+    let mut url_end = construct.end;
+    if ctx.src.as_bytes().get(url_end.wrapping_sub(1)) == Some(&b')') {
+        url_end -= 1;
+    }
+    if url_start > url_end {
+        return;
+    }
+    let old_len = url_end - url_start;
+    doc.replace(url_start..url_end, url);
+    let edits = [(url_start, old_len, url.len())];
+    sel.anchor = shift_offset(sel.anchor, &edits);
+    sel.head = shift_offset(sel.head, &edits);
+    ctx.refresh(doc);
+}
+
+/// Remove a link construct, keeping its text.
+pub fn remove_link(doc: &mut Doc, sel: &mut Selection, construct: &ByteRange, ctx: &mut OpCtx) {
+    let Some((text, _url)) = crate::model::construct_parts(&ctx.src, construct) else {
+        return;
+    };
+    let text_str = ctx.src[text.clone()].to_string();
+    let clen = construct.end - construct.start;
+    doc.replace(construct.clone(), &text_str);
+    let edits = [(construct.start, clen, text_str.len())];
+    sel.anchor = shift_offset(sel.anchor, &edits);
+    sel.head = shift_offset(sel.head, &edits);
+    ctx.refresh(doc);
+}
+
+/// Shift+Enter: insert a hard line break (two trailing spaces + newline),
+/// which renders as an actual line break within the same block. No-op in
+/// tables (a row is a single line).
+pub fn insert_hard_break(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    delete_selection(doc, sel);
+    let caret = sel.head;
+    let (_, block) = ctx.block_at(caret);
+    if matches!(block.kind, BlockKind::Table { .. }) {
+        return;
+    }
+    doc.insert(caret, "  \n");
+    sel.collapse(caret + 3);
+    ctx.refresh(doc);
+}
+
+// ---------------------------------------------------------------------------
+// Typing conveniences: auto-pairing and URL autolinking
+// ---------------------------------------------------------------------------
+
+/// Bracket/quote pairs that auto-close when typed (backtick included).
+pub const PAIRS: [(char, char); 6] = [
+    ('(', ')'),
+    ('[', ']'),
+    ('{', '}'),
+    ('"', '"'),
+    ('\'', '\''),
+    ('`', '`'),
+];
+
+fn closer_of(open: char) -> Option<char> {
+    PAIRS.iter().find(|(o, _)| *o == open).map(|(_, c)| *c)
+}
+
+/// Type a single character with auto-pairing: an opener typed before
+/// whitespace/EOL/a closer (and outside code) inserts the closing char too,
+/// with the caret between them. Returns true if a pair was inserted.
+pub fn insert_char_paired(doc: &mut Doc, sel: &mut Selection, ch: char, ctx: &mut OpCtx) -> bool {
+    if !sel.is_empty() {
+        return false;
+    }
+    let caret = sel.head;
+    let b0 = ctx.src.as_bytes();
+    // typing a closer over the auto-inserted one just moves past it
+    if PAIRS.iter().any(|(_, c)| *c == ch) && b0.get(caret) == Some(&(ch as u8)) {
+        sel.collapse(caret + 1);
+        ctx.refresh(doc);
+        return true;
+    }
+    let Some(close) = closer_of(ch) else {
+        return false;
+    };
+    let (_, block) = ctx.block_at(caret);
+    // no pairing inside code blocks or code spans
+    if matches!(block.kind, BlockKind::CodeBlock { .. }) {
+        return false;
+    }
+    if find_construct(&block.markers, MarkerKind::Code, caret).is_some() {
+        return false;
+    }
+    let b = ctx.src.as_bytes();
+    let next = b.get(caret).copied();
+    let ok_next = match next {
+        None => true,
+        Some(nb) => {
+            let nc = nb as char;
+            nc.is_whitespace() || PAIRS.iter().any(|(_, c)| *c as u8 == nb) || nc == ch && ch == '"' || nc == ch && ch == '\''
+        }
+    };
+    // quotes only pair after whitespace/start/an opener (avoid "don't")
+    let ok_prev = if ch == '"' || ch == '\'' {
+        match caret {
+            0 => true,
+            _ => {
+                let pb = b[caret - 1];
+                pb.is_ascii_whitespace() || PAIRS.iter().any(|(o, _)| *o as u8 == pb)
+            }
+        }
+    } else {
+        true
+    };
+    if !(ok_next && ok_prev) {
+        return false;
+    }
+    let mut s = String::new();
+    s.push(ch);
+    s.push(close);
+    doc.insert(caret, &s);
+    sel.collapse(caret + 1);
+    ctx.refresh(doc);
+    true
+}
+
+/// If the word just before `caret` is a bare URL (not already linked), wrap
+/// it as `[url](url)`. Called after inserting a trailing space/newline.
+pub fn maybe_autolink(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    let caret = sel.head;
+    if caret == 0 {
+        return;
+    }
+    let (_, block) = ctx.block_at(caret);
+    if matches!(block.kind, BlockKind::CodeBlock { .. } | BlockKind::Table { .. }) {
+        return;
+    }
+    let b = ctx.src.as_bytes();
+    // skip the trailing whitespace back to the word end, then scan the URL
+    let is_url_char = |c: u8| c.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=%".contains(&c);
+    let mut end = caret;
+    while end > 0 && (b[end - 1] as char).is_whitespace() {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0 && is_url_char(b[start - 1]) {
+        start -= 1;
+    }
+    let word = &ctx.src[start..end];
+    let is_url = (word.starts_with("https://") || word.starts_with("http://"))
+        && word.len() > 8
+        || word.starts_with("www.") && word.len() > 4;
+    if !is_url || word.contains('[') || word.contains(']') || word.contains('(') {
+        return;
+    }
+    // already inside a link or code span?
+    if find_construct(&block.markers, MarkerKind::Link, start).is_some() {
+        return;
+    }
+    if find_construct(&block.markers, MarkerKind::Code, start).is_some() {
+        return;
+    }
+    let href = if word.starts_with("www.") {
+        format!("https://{word}")
+    } else {
+        word.to_string()
+    };
+    let repl = format!("[{word}]({href})");
+    let delta = repl.len() as i64 - (end - start) as i64;
+    doc.replace(start..end, &repl);
+    sel.collapse((caret as i64 + delta).max(0) as usize);
+    ctx.refresh(doc);
 }

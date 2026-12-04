@@ -846,3 +846,128 @@ fn delete_forward_never_exposes_concealed_markers() {
     let (s, _) = run("aa\nbb\n", 2, |e| e.delete_forward());
     assert_eq!(s, "aabb\n");
 }
+
+#[test]
+fn link_at_set_url_remove() {
+    let src = "see [the docs](https://slint.dev) now\n";
+    let mut ed = Editor::new(src);
+    // caret inside link text
+    ed.sel = Selection::caret(8);
+    let (construct, text, url) = ed.link_at_caret().expect("caret in link");
+    assert_eq!(&src[text.clone()], "the docs");
+    assert_eq!(url, "https://slint.dev");
+    // set a new URL
+    ed.set_link_url(&construct, "https://example.org");
+    assert_eq!(ed.source(), "see [the docs](https://example.org) now\n");
+    // remove the link, text stays
+    let (construct, _, _) = ed.link_at_caret().unwrap();
+    ed.remove_link(&construct);
+    assert_eq!(ed.source(), "see the docs now\n");
+    // caret outside any link
+    ed.sel = Selection::caret(1);
+    assert!(ed.link_at_caret().is_none());
+}
+
+#[test]
+fn toggle_strong_across_blocks() {
+    // selection spanning two paragraphs: each gets wrapped
+    // ("aa bb\n\ncc dd\n", sel 1..9 covers "a bb" of para 1 and "cc" of para 2)
+    let src = "aa bb\n\ncc dd\n";
+    let mut ed = Editor::new(src);
+    ed.sel = Selection::range(1, 9);
+    ed.toggle_strong();
+    assert_eq!(ed.source(), "a**a bb**\n\n**cc** dd\n");
+    // fully-marked lines + select-all unwraps them (ProseMirror semantics)
+    let src2 = "**aa**\n\n**bb**\n";
+    let mut ed2 = Editor::new(src2);
+    ed2.sel = Selection::range(0, src2.len());
+    ed2.toggle_strong();
+    assert_eq!(ed2.source(), "aa\n\nbb\n");
+}
+
+#[test]
+fn toggle_strong_across_heading_does_not_wrap_marker() {
+    let src = "## head\n\nbody\n";
+    let mut ed = Editor::new(src);
+    // select from the heading line start through the whole body line
+    ed.sel = Selection::range(0, 14);
+    ed.toggle_strong();
+    let s = ed.source();
+    assert!(s.contains("## **head**"), "heading marker not wrapped: {s:?}");
+    assert!(s.contains("**body**"), "body wrapped: {s:?}");
+}
+
+#[test]
+fn hard_break_insert_and_render() {
+    let src = "aa bb\n";
+    let mut ed = Editor::new(src);
+    ed.sel = Selection::caret(2);
+    ed.hard_break();
+    assert_eq!(ed.source(), "aa  \n bb\n");
+    // backspace at the start of the continuation removes the whole break
+    ed.sel = Selection::caret(5);
+    ed.backspace();
+    assert_eq!(ed.source(), "aa bb\n");
+}
+
+#[test]
+fn hard_break_renders_as_line_break_not_space() {
+    use slint_markdown_core::layout::{FontSpec, LayoutEngine};
+    use slint_markdown_core::parse::parse;
+    let src = "aa  \nbb\n";
+    let parsed = parse(src);
+    let mut eng = LayoutEngine::new();
+    let bl = eng.layout_block(src, &parsed, 0, 400.0, &FontSpec::sans(14.0), None);
+    assert_eq!(bl.display_text, "aa\nbb", "hard break keeps the newline");
+    assert_eq!(bl.layout.lines().count(), 2);
+}
+
+#[test]
+fn autopair_brackets_and_quotes() {
+    let mut ed = Editor::new("ab\n");
+    ed.sel = Selection::caret(2); // end of "ab"
+    ed.type_char('(');
+    assert_eq!(ed.source(), "ab()\n");
+    assert_eq!(ed.sel.head, 3, "caret between the pair");
+    // typing the closer over the auto-inserted one just moves past it
+    ed.type_char(')');
+    assert_eq!(ed.source(), "ab()\n", "no doubling when typing the closer");
+    // backspace over the empty pair deletes both
+    ed.backspace();
+    ed.backspace();
+    assert_eq!(ed.source(), "ab\n");
+    // quotes don't pair mid-word (apostrophe in "don't")
+    let mut ed2 = Editor::new("dont\n");
+    ed2.sel = Selection::caret(3);
+    ed2.type_char('\'');
+    assert_eq!(ed2.source(), "don't\n", "no pair after a letter");
+    // ...but do pair after whitespace
+    let mut ed3 = Editor::new("say \n");
+    ed3.sel = Selection::caret(4);
+    ed3.type_char('"');
+    assert_eq!(ed3.source(), "say \"\"\n");
+    assert_eq!(ed3.sel.head, 5);
+    // no pairing inside code spans: a plain insert happens instead
+    let mut ed4 = Editor::new("`x` y\n");
+    ed4.sel = Selection::caret(2); // inside the code span
+    ed4.type_char('(');
+    assert_eq!(ed4.source(), "`x(` y\n");
+}
+
+#[test]
+fn autolink_url_on_space() {
+    let mut ed = Editor::new("see \n");
+    ed.sel = Selection::caret(4);
+    ed.insert_text("https://slint.dev ");
+    assert_eq!(ed.source(), "see [https://slint.dev](https://slint.dev) \n");
+    // a second bare URL right after a link also linkifies
+    let mut ed2 = Editor::new("[https://slint.dev](https://slint.dev) \n");
+    ed2.sel = Selection::caret(ed2.source().len() - 1); // before the newline
+    ed2.insert_text("https://x.org ");
+    assert_eq!(ed2.source(), "[https://slint.dev](https://slint.dev) [https://x.org](https://x.org) \n");
+    // not a URL: no link
+    let mut ed3 = Editor::new("hello \n");
+    ed3.sel = Selection::caret(6);
+    ed3.insert_text("world ");
+    assert_eq!(ed3.source(), "hello world \n");
+}

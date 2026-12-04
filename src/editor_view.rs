@@ -18,7 +18,7 @@ use slint::platform::Key;
 use slint::ComponentHandle;
 use slint::{Brush, Color, Model, ModelRc, SharedString, VecModel};
 
-use crate::{AppWindow, MdBlockView, MdBtn, MdCaret, MdDeco, MdImage, MdRun, MdSelRect};
+use crate::{AppWindow, MdBlockView, MdBtn, MdCaret, MdDeco, MdImage, MdLinkPopup, MdRun, MdSelRect};
 
 pub const PAD_LEFT: f32 = 12.0;
 pub const PAD_RIGHT: f32 = 12.0;
@@ -116,6 +116,9 @@ pub struct Controller {
     pending_save: std::cell::Cell<bool>,
     /// last pointer press (time, content x, y) for manual double-click detection
     last_press: Option<(std::time::Instant, f32, f32)>,
+    /// link construct the user dismissed the popup for (hidden until the
+    /// caret leaves and re-enters a link)
+    link_dismissed: Option<std::ops::Range<usize>>,
 }
 
 impl Controller {
@@ -165,6 +168,7 @@ impl Controller {
             pending_save: std::cell::Cell::new(false),
             last_press: None,
             pal: Palette::light(),
+            link_dismissed: None,
         }
     }
 
@@ -358,6 +362,25 @@ impl Controller {
         ui.set_editor_active_font_size(len(af_size));
         ui.set_editor_active_font_family(SharedString::from(af_family));
         ui.set_editor_active_font_weight(af_weight);
+        // link editor popup: shown when the caret sits inside a link
+        let link = self.ed.link_at_caret();
+        let popup = match &link {
+            Some((construct, _text, url)) if self.link_dismissed.as_ref() != Some(construct) => {
+                let layout_w = block_layout_w(width, block);
+                let rect = self.eng.with_block(&src, &parsed, ab, layout_w, &font, Some(caret), |bl| {
+                    bl.caret_rect(construct.start, block.range.start)
+                });
+                MdLinkPopup {
+                    visible: true,
+                    x: len(p.x + rect.0),
+                    y: len(p.y + rect.1 + rect.3 + 4.0),
+                    width: len(280.0),
+                    url: SharedString::from(url.as_str()),
+                }
+            }
+            _ => MdLinkPopup { visible: false, x: len(0.0), y: len(0.0), width: len(280.0), url: SharedString::new() },
+        };
+        ui.set_editor_link_popup(popup);
         let bstart = block.range.start;
         ui.invoke_editor_set_overlay_selection(
             (sel.anchor.saturating_sub(bstart)) as i32,
@@ -382,7 +405,8 @@ impl Controller {
             BlockKind::Blank => "blank".into(),
             BlockKind::Paragraph => "paragraph".into(),
         };
-        ui.set_status(SharedString::from(format!("Ln {line}, Col {col} · {kind_name}")));
+        let words = src.split_whitespace().count();
+        ui.set_status(SharedString::from(format!("Ln {line}, Col {col} · {kind_name} · {words} words")));
         self.last_overlay_text = atext;
         self.syncing = false;
 
@@ -512,7 +536,11 @@ impl Controller {
         } else if is(Key::Delete) {
             self.ed.delete_forward();
         } else if is(Key::Return) {
-            self.ed.newline();
+            if shift {
+                self.ed.hard_break();
+            } else {
+                self.ed.newline();
+            }
         } else if is(Key::Tab) {
             if slint_markdown_core::ops::in_table(&self.ed.ctx, self.ed.sel.head).is_some() {
                 if !shift && slint_markdown_core::ops::in_last_cell(&self.ed.ctx, self.ed.sel.head) {
@@ -589,7 +617,13 @@ impl Controller {
             if shift && text.chars().all(|c| c.is_whitespace()) {
                 return EventResult::Accept;
             }
-            self.ed.insert_text(&text);
+            // single characters go through type_char for auto-pairing
+            let mut chars = text.chars();
+            if let (Some(c), None) = (chars.next(), chars.next()) {
+                self.ed.type_char(c);
+            } else {
+                self.ed.insert_text(&text);
+            }
         } else {
             return EventResult::Reject;
         }
@@ -952,6 +986,32 @@ impl Controller {
         let max_scroll = (ui.get_content_height() as f32 - self.viewport_height(ui)).max(0.0);
         let vp = (ui.get_viewport_y() as f32 - delta_y).clamp(0.0, max_scroll);
         ui.set_viewport_y(len(vp));
+    }
+
+    pub fn link_popup_applied(&mut self, url: &str, ui: &AppWindow) {
+        if let Some((construct, _, _)) = self.ed.link_at_caret() {
+            self.ed.set_link_url(&construct, url);
+        }
+        self.link_dismissed = None;
+        self.reproject(ui);
+        ui.invoke_editor_focus();
+    }
+
+    pub fn link_popup_removed(&mut self, ui: &AppWindow) {
+        if let Some((construct, _, _)) = self.ed.link_at_caret() {
+            self.ed.remove_link(&construct);
+        }
+        self.link_dismissed = None;
+        self.reproject(ui);
+        ui.invoke_editor_focus();
+    }
+
+    pub fn link_popup_dismissed(&mut self, ui: &AppWindow) {
+        if let Some((construct, _, _)) = self.ed.link_at_caret() {
+            self.link_dismissed = Some(construct);
+        }
+        self.reproject(ui);
+        ui.invoke_editor_focus();
     }
 
     pub fn action(&mut self, name: &str, ui: &AppWindow) {

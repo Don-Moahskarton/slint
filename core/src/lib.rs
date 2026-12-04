@@ -122,6 +122,11 @@ impl Editor {
         self.apply(Some(undo::keys::NONE), |d, s, c| ops::insert_newline(d, s, c));
     }
 
+    /// Shift+Enter: a hard line break inside the current block.
+    pub fn hard_break(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::insert_hard_break(d, s, c));
+    }
+
     pub fn backspace(&mut self) {
         self.apply(Some(undo::keys::DELETE_BACKWARD), |d, s, c| ops::delete_backward(d, s, c));
     }
@@ -262,9 +267,42 @@ impl Editor {
         self.doc.text.slice(self.sel.ordered_range())
     }
 
+    /// Type a single character, auto-pairing brackets/quotes/backtick.
+    pub fn type_char(&mut self, ch: char) {
+        let paired = std::cell::Cell::new(false);
+        self.apply(Some(undo::keys::INSERT), |d, s, c| {
+            if ops::insert_char_paired(d, s, ch, c) {
+                paired.set(true);
+            }
+        });
+        if !paired.get() {
+            let mut buf = [0u8; 4];
+            let text = ch.encode_utf8(&mut buf).to_string();
+            self.apply(Some(undo::keys::INSERT), |d, s, c| ops::insert_text(d, s, &text, c));
+        }
+    }
+
     /// Replace the selection with `text` (paste).
     pub fn paste(&mut self, text: &str) {
         let text = text.to_string();
         self.apply(Some(undo::keys::INSERT), |d, s, c| ops::insert_text(d, s, &text, c));
+    }
+
+    /// The link construct at the caret, if any: (construct, text range, url).
+    pub fn link_at_caret(&self) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>, String)> {
+        ops::link_at(&self.ctx, self.sel.head)
+    }
+
+    /// Replace the URL of an existing link construct.
+    pub fn set_link_url(&mut self, construct: &std::ops::Range<usize>, url: &str) {
+        let construct = construct.clone();
+        let url = url.to_string();
+        self.apply(Some(undo::keys::INSERT), |d, s, c| ops::set_link_url(d, s, &construct, &url, c));
+    }
+
+    /// Remove a link construct, keeping its text.
+    pub fn remove_link(&mut self, construct: &std::ops::Range<usize>) {
+        let construct = construct.clone();
+        self.apply(Some(undo::keys::DELETE_BACKWARD), |d, s, c| ops::remove_link(d, s, &construct, c));
     }
 }

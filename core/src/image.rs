@@ -158,8 +158,8 @@ pub fn image_box_size(url: &str, max_w: f32, max_h: f32) -> (f32, f32) {
     let natural = image_bytes(url).and_then(|b| sniff_image_size(&b));
     match natural {
         Some((w, h)) if w > 0 && h > 0 => {
-            let mut bw = w as f32;
-            let mut bh = h as f32;
+            let bw = w as f32;
+            let bh = h as f32;
             let scale = (max_w / bw).min(max_h / bh).min(1.0);
             (bw * scale, bh * scale)
         }

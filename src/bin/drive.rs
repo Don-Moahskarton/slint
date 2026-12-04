@@ -194,6 +194,23 @@ fn main() {
                 controller.borrow_mut().action(name, &app);
                 headless::pump();
             }
+            "linkpopup" => {
+                let lp = app.get_editor_link_popup();
+                println!("link-popup visible={} x={:.1} y={:.1} url={:?}", lp.visible, lp.x as f32, lp.y as f32, lp.url.to_string());
+            }
+            "linkset" => {
+                let url = parts[1..].join(" ");
+                controller.borrow_mut().link_popup_applied(&url, &app);
+                headless::pump();
+            }
+            "linkrm" => {
+                controller.borrow_mut().link_popup_removed(&app);
+                headless::pump();
+            }
+            "linkesc" => {
+                controller.borrow_mut().link_popup_dismissed(&app);
+                headless::pump();
+            }
             "drag" => {
                 eprintln!("[drive-drag] start");
                 // drag <block> <x1> <y1> <x2> <y2>: press, move, release (content coords)

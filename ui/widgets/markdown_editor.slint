@@ -68,6 +68,12 @@ export struct MdSelRect {
     x: length, y: length, width: length, height: length,
 }
 
+export struct MdLinkPopup {
+    visible: bool,
+    x: length, y: length, width: length,
+    url: string,
+}
+
 
 /// Full styling configuration for the editor: fonts plus a color for every
 /// markdown-styled element and the whole render surface / chrome. Two presets
@@ -167,6 +173,8 @@ export component MarkdownEditor inherits Rectangle {
     in property <int> active-font-weight: 400;
     in-out property <bool> caret-blink: true;
     in-out property <string> status: "";
+    // link editor popup (shown when the caret is inside a link)
+    in-out property <MdLinkPopup> link-popup: { visible: false, x: 0px, y: 0px, width: 280px, url: "" };
     in-out property <length> viewport-y: 0px;
     // pointer position at the last press, to distinguish click from drag
     property <length> press-x: 0px;
@@ -185,6 +193,9 @@ export component MarkdownEditor inherits Rectangle {
     callback overlay-edited(text: string);
     callback overlay-key-pressed(event: KeyEvent) -> EventResult;
     callback overlay-cursor-changed();
+    callback link-popup-applied(url: string);
+    callback link-popup-removed();
+    callback link-popup-dismissed();
     callback action(name: string);
     callback content-width-changed(width: length);
     callback scrolled(delta-y: length);   // mouse wheel over the viewport
@@ -444,6 +455,59 @@ export component MarkdownEditor inherits Rectangle {
                     width: 2px; height: root.caret.height;
                     background: root.theme.caret;
                     visible: root.caret.visible && root.caret-blink;
+                }
+
+                // link editor popup (on top of everything in content)
+                if root.link-popup.visible: Rectangle {
+                    x: root.link-popup.x; y: root.link-popup.y;
+                    width: root.link-popup.width; height: 30px;
+                    background: root.theme.toolbar-bg;
+                    border-color: root.theme.toolbar-border;
+                    border-width: 1px;
+                    border-radius: 5px;
+                    drop-shadow-blur: 6px;
+                    drop-shadow-color: #00000033;
+                    lp := TextInput {
+                        x: 5px; y: 4px;
+                        width: parent.width - 70px; height: parent.height - 8px;
+                        text: root.link-popup.url;
+                        font-size: 12px;
+                        color: root.theme.toolbar-text;
+                        accepted => { root.link-popup-applied(self.text); }
+                        key-pressed(e) => {
+                            if (e.text == Key.Escape) {
+                                root.link-popup-dismissed();
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                    ok-btn := Rectangle {
+                        x: parent.width - 62px; y: 4px;
+                        width: 28px; height: parent.height - 8px;
+                        border-radius: 3px;
+                        background: ok-ta.has-hover ? root.theme.toolbar-hover : transparent;
+                        Text {
+                            text: "OK"; font-size: 11px; color: root.theme.toolbar-text;
+                            x: parent.width / 2 - self.width / 2; y: parent.height / 2 - self.height / 2;
+                        }
+                        ok-ta := TouchArea {
+                            clicked => { root.link-popup-applied(lp.text); }
+                        }
+                    }
+                    rm-btn := Rectangle {
+                        x: parent.width - 30px; y: 4px;
+                        width: 26px; height: parent.height - 8px;
+                        border-radius: 3px;
+                        background: rm-ta.has-hover ? root.theme.toolbar-hover : transparent;
+                        Text {
+                            text: "X"; font-size: 11px; color: root.theme.toolbar-text;
+                            x: parent.width / 2 - self.width / 2; y: parent.height / 2 - self.height / 2;
+                        }
+                        rm-ta := TouchArea {
+                            clicked => { root.link-popup-removed(); }
+                        }
+                    }
                 }
 
                 // NOTE: there is deliberately NO plain-text/source mode in
