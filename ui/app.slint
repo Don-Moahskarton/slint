@@ -24,6 +24,10 @@ export component AppWindow inherits Window {
     in-out property <string> active-text <=> editor.active-text;
     in-out property <string> status <=> editor.status;
     in-out property <MdLinkPopup> editor-link-popup <=> editor.link-popup;
+    in-out property <bool> editor-find-visible <=> editor.find-visible;
+    in-out property <string> editor-find-query <=> editor.find-query;
+    in-out property <string> editor-find-count <=> editor.find-count;
+    in-out property <[MdSelRect]> editor-match-rects <=> editor.match-rects;
     in-out property <length> viewport-y <=> editor.viewport-y;
     in-out property <int> overlay-cursor <=> editor.overlay-cursor;
     in-out property <int> overlay-anchor <=> editor.overlay-anchor;
@@ -54,12 +58,19 @@ export component AppWindow inherits Window {
     callback editor-scrolled(delta-y: length);
     callback editor-window-resized(width: length);
     callback editor-save-requested();
+    callback editor-find-changed(text: string);
+    callback editor-find-next();
+    callback editor-find-prev();
+    callback editor-find-replace(text: string);
+    callback editor-find-replace-all(text: string);
+    callback editor-find-close();
     callback document-synced();
 
     changed document => { root.document-synced(); }
     changed width => { root.editor-window-resized(self.width); }
 
     public function editor-focus() { editor.focus-editor(); }
+    public function editor-focus-find() { editor.focus-find(); }
     public function editor-set-overlay-selection(anchor: int, focus: int) {
         editor.set-overlay-selection(anchor, focus);
     }
@@ -92,5 +103,11 @@ export component AppWindow inherits Window {
         theme-changed() => { root.editor-theme-changed(); }
         scrolled(dy) => { root.editor-scrolled(dy); }
         save-requested() => { root.editor-save-requested(); }
+        find-changed(t) => { root.editor-find-changed(t); }
+        find-next() => { root.editor-find-next(); }
+        find-prev() => { root.editor-find-prev(); }
+        find-replace(t) => { root.editor-find-replace(t); }
+        find-replace-all(t) => { root.editor-find-replace-all(t); }
+        find-close() => { root.editor-find-close(); }
     }
 }

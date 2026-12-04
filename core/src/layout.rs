@@ -331,36 +331,76 @@ pub fn paint_runs(bl: &BlockLayout) -> Vec<RunGeom> {
 pub fn paint_runs_styled(bl: &BlockLayout, block: &Block) -> Vec<RunGeom> {
     let mut out = Vec::new();
     let bstart = block.range.start;
-    for line in bl.layout.lines() {
+    // parley's `line.items()` splits runs into glyph runs at STYLE boundaries,
+    // but every glyph run still reports its PARENT run's `text_range()` — so
+    // we group each run's clusters by `style_index()` ourselves to recover
+    // the sub-range each positioned glyph run actually covers (LTR order).
+    use std::collections::HashMap;
+    // key: (line index, run index) — a run split across lines appears once per
+    // line with a different text slice, so groups must be computed per line
+    let mut groups_cache: HashMap<(usize, usize), (Vec<(u16, usize, usize)>, Vec<(std::ops::Range<usize>, f32)>)> =
+        HashMap::new();
+    let mut cursors: HashMap<(usize, usize), usize> = HashMap::new();
+    for (li, line) in bl.layout.lines().enumerate() {
         let lm = line.metrics();
         let y = lm.block_min_coord;
         let h = lm.block_max_coord - lm.block_min_coord;
         // iterate positioned items: inline image boxes are interleaved, and
         // each glyph run's `offset()` already accounts for boxes before it
-        // (`line.runs()` skips boxes and text after an image would overlap)
         for item in line.items() {
             let gr = match item {
                 parley::PositionedLayoutItem::GlyphRun(gr) => gr,
                 parley::PositionedLayoutItem::InlineBox(_) => continue, // painted as images
             };
             let run = gr.run();
-            let r = run.text_range();
+            let ri = (li, run.index());
+            let (groups, clusters) = groups_cache.entry(ri).or_insert_with(|| {
+                let clusters: Vec<(std::ops::Range<usize>, f32)> = run
+                    .clusters()
+                    .map(|c| (c.text_range(), c.advance()))
+                    .collect();
+                let mut groups: Vec<(u16, usize, usize)> = Vec::new();
+                let mut cur: Option<(u16, usize, usize)> = None;
+                for c in run.clusters() {
+                    let si = c.style_index();
+                    let tr = c.text_range();
+                    match &mut cur {
+                        Some(g) if g.0 == si => g.2 = tr.end,
+                        _ => {
+                            if let Some(g) = cur.take() {
+                                groups.push(g);
+                            }
+                            cur = Some((si, tr.start, tr.end));
+                        }
+                    }
+                }
+                if let Some(g) = cur {
+                    groups.push(g);
+                }
+                (groups, clusters)
+            });
+            let pos = cursors.entry(ri).or_insert(0);
+            if *pos >= groups.len() {
+                continue;
+            }
+            let (_, s0, e0) = groups[*pos];
+            *pos += 1;
+            // gr.offset() is the glyph run's absolute x within the line
+            // (parley accumulates advances of preceding runs AND of preceding
+            // same-style splits of this run), so sub-runs start at 0 relative
             let run_x = gr.offset();
-            // parley does not split runs on brush-only changes (link/image/
-            // footnote colors), so split the run ourselves at inline-span
-            // boundaries; sub-run widths come from cluster advances
-            let clusters: Vec<(std::ops::Range<usize>, f32)> = run
-                .clusters()
-                .map(|c| (c.text_range(), c.advance()))
-                .collect();
-            let mut bounds: Vec<usize> = vec![r.start, r.end];
+            // split the glyph run further at inline-span boundaries that
+            // parley doesn't know about (strike, underline); sub-run widths
+            // come from cluster advances, assigned by cluster start so no
+            // advance is lost at a boundary (no drift)
+            let mut bounds: Vec<usize> = vec![s0, e0];
             for sp in &block.inlines {
                 let ds = bl.to_disp(sp.range.start, bstart);
                 let de = bl.to_disp(sp.range.end, bstart);
-                if ds > r.start && ds < r.end {
+                if ds > s0 && ds < e0 {
                     bounds.push(ds);
                 }
-                if de > r.start && de < r.end {
+                if de > s0 && de < e0 {
                     bounds.push(de);
                 }
             }
@@ -373,9 +413,9 @@ pub fn paint_runs_styled(bl: &BlockLayout, block: &Block) -> Vec<RunGeom> {
                     continue;
                 }
                 let text = bl.display_text[s..e].to_string();
-                let w = clusters
+                let w: f32 = clusters
                     .iter()
-                    .filter(|(cr, _)| cr.start >= s && cr.end <= e)
+                    .filter(|(cr, _)| cr.start >= s && cr.start < e)
                     .map(|(_, a)| a)
                     .sum();
                 // style = merge of spans covering the sub-run's source range

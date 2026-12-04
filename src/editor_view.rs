@@ -126,6 +126,11 @@ pub struct Controller {
     overlay_bstart: usize,
     overlay_src_to_disp: Vec<usize>,
     overlay_disp_to_src: Vec<usize>,
+    /// find & replace bar state
+    pub find_open: bool,
+    pub find_query: String,
+    pub find_matches: Vec<std::ops::Range<usize>>,
+    pub find_idx: usize,
 }
 
 impl Controller {
@@ -180,6 +185,10 @@ impl Controller {
             overlay_bstart: 0,
             overlay_src_to_disp: Vec::new(),
             overlay_disp_to_src: Vec::new(),
+            find_open: false,
+            find_query: String::new(),
+            find_matches: Vec::new(),
+            find_idx: 0,
         }
     }
 
@@ -311,6 +320,30 @@ impl Controller {
                         }
                     });
                 }
+            }
+        }
+
+        // find & replace: recompute matches and their highlight rects
+        let mut match_rects: Vec<MdSelRect> = Vec::new();
+        if self.find_open && !self.find_query.is_empty() {
+            self.find_matches = self.ed.find_ranges(&self.find_query);
+            if !self.find_matches.is_empty() && self.find_idx >= self.find_matches.len() {
+                self.find_idx = self.find_matches.len() - 1;
+            }
+            for m in self.find_matches.iter() {
+                let bi = parsed.block_index_for_offset(m.start);
+                let b = &parsed.blocks[bi];
+                let layout_w = block_layout_w(width, b);
+                self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(caret), |bl| {
+                    for (x, yy, w, h) in selection_rects(bl, b, m.start, m.end) {
+                        match_rects.push(MdSelRect {
+                            x: len(paints[bi].x + x),
+                            y: len(paints[bi].y + yy),
+                            width: len(w),
+                            height: len(h),
+                        });
+                    }
+                });
             }
         }
 
@@ -450,6 +483,18 @@ impl Controller {
         };
         let words = src.split_whitespace().count();
         ui.set_status(SharedString::from(format!("Ln {line}, Col {col} · {kind_name} · {words} words")));
+        // find bar state
+        ui.set_editor_find_visible(self.find_open);
+        ui.set_editor_find_query(SharedString::from(self.find_query.as_str()));
+        let count = if !self.find_open || self.find_query.is_empty() {
+            String::new()
+        } else if self.find_matches.is_empty() {
+            "0/0".to_string()
+        } else {
+            format!("{}/{}", self.find_idx + 1, self.find_matches.len())
+        };
+        ui.set_editor_find_count(SharedString::from(count.as_str()));
+        ui.set_editor_match_rects(ModelRc::new(VecModel::from(match_rects)));
         self.last_overlay_text = atext;
         self.syncing = false;
 
@@ -501,6 +546,10 @@ impl Controller {
 
         // Ctrl/Cmd shortcuts
         if ctrl && !alt {
+            if is_ci(Key::F) || (shift && is_ci(Key::H)) {
+                self.find_open_bar(ui);
+                return EventResult::Accept;
+            }
             let name = if is_ci(Key::B) {
                 Some("bold")
             } else if shift && is_ci(Key::I) {
@@ -651,6 +700,10 @@ impl Controller {
         } else if is(Key::PageDown) {
             self.page(false, shift, ui);
         } else if is(Key::Escape) {
+            if self.find_open {
+                self.find_close(ui);
+                return EventResult::Accept;
+            }
             // no plain-text mode exists; Esc just collapses the selection
             self.ed.sel = Selection::caret(self.ed.sel.head);
         } else if !text.is_empty() && !ctrl && !alt {
@@ -1068,6 +1121,125 @@ impl Controller {
         if let Some((_, construct, _, _)) = self.ed.link_at_caret() {
             self.link_dismissed = Some(construct);
         }
+        self.reproject(ui);
+        ui.invoke_editor_focus();
+    }
+
+    // ------------------------------------------------------------------
+    // Find & replace bar
+    // ------------------------------------------------------------------
+
+    pub fn find_open_bar(&mut self, ui: &AppWindow) {
+        self.find_open = true;
+        // pre-fill the query with the current selection (single line only)
+        let sel = self.ed.sel;
+        if sel.start() != sel.end() {
+            let s = self.ed.source();
+            let t = &s[sel.start()..sel.end()];
+            if !t.contains('\n') && t.chars().count() <= 200 {
+                self.find_query = t.to_string();
+                self.find_idx = 0;
+            }
+        }
+        self.reproject(ui);
+        // jump to the match nearest the caret
+        if !self.find_matches.is_empty() {
+            let caret = self.ed.sel.head;
+            let mut best = 0usize;
+            for (i, m) in self.find_matches.iter().enumerate() {
+                if m.end <= caret {
+                    best = i;
+                } else {
+                    best = i;
+                    break;
+                }
+            }
+            self.find_idx = best;
+            let m = self.find_matches[best].clone();
+            self.ed.sel = Selection::range(m.start, m.end);
+            self.reproject(ui);
+        }
+        ui.invoke_editor_focus_find();
+    }
+
+    pub fn find_set_query(&mut self, q: &str, ui: &AppWindow) {
+        if self.find_query == q {
+            return;
+        }
+        self.find_query = q.to_string();
+        self.find_idx = 0;
+        self.reproject(ui);
+        if !self.find_matches.is_empty() {
+            let caret = self.ed.sel.head;
+            let mut best = 0usize;
+            for (i, m) in self.find_matches.iter().enumerate() {
+                if m.end <= caret {
+                    best = i;
+                } else {
+                    best = i;
+                    break;
+                }
+            }
+            self.find_idx = best;
+            let m = self.find_matches[best].clone();
+            self.ed.sel = Selection::range(m.start, m.end);
+            self.reproject(ui);
+        }
+    }
+
+    /// Step to the next/previous match (wrapping) and select it.
+    pub fn find_step(&mut self, prev: bool, ui: &AppWindow) {
+        if !self.find_open || self.find_matches.is_empty() {
+            return;
+        }
+        let n = self.find_matches.len();
+        if prev {
+            self.find_idx = (self.find_idx + n - 1) % n;
+        } else {
+            self.find_idx = (self.find_idx + 1) % n;
+        }
+        let m = self.find_matches[self.find_idx].clone();
+        self.ed.sel = Selection::range(m.start, m.end);
+        self.reproject(ui);
+        ui.invoke_editor_focus();
+    }
+
+    /// Replace the current match with `text`, then advance to the next.
+    pub fn find_replace(&mut self, text: &str, ui: &AppWindow) {
+        if !self.find_open || self.find_query.is_empty() || self.find_matches.is_empty() {
+            return;
+        }
+        let m = self.find_matches[self.find_idx.min(self.find_matches.len() - 1)].clone();
+        self.ed.replace_range(&m, text);
+        self.reproject(ui); // recomputes matches after the edit
+        if !self.find_matches.is_empty() {
+            if self.find_idx >= self.find_matches.len() {
+                self.find_idx = self.find_matches.len() - 1;
+            }
+            let m2 = self.find_matches[self.find_idx].clone();
+            self.ed.sel = Selection::range(m2.start, m2.end);
+        }
+        self.reproject(ui);
+        ui.invoke_editor_focus();
+    }
+
+    /// Replace every match of the query with `text`.
+    pub fn find_replace_all(&mut self, text: &str, ui: &AppWindow) {
+        if !self.find_open || self.find_query.is_empty() {
+            return;
+        }
+        let q = self.find_query.clone();
+        self.ed.replace_all(&q, text);
+        self.find_matches.clear();
+        self.find_idx = 0;
+        self.reproject(ui);
+        ui.invoke_editor_focus();
+    }
+
+    pub fn find_close(&mut self, ui: &AppWindow) {
+        self.find_open = false;
+        self.find_matches.clear();
+        self.find_idx = 0;
         self.reproject(ui);
         ui.invoke_editor_focus();
     }

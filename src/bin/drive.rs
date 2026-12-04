@@ -211,6 +211,58 @@ fn main() {
                 controller.borrow_mut().link_popup_dismissed(&app);
                 headless::pump();
             }
+            "find" => {
+                // find <query...>: open the bar and set the query
+                let q = parts[1..].join(" ");
+                {
+                    let mut c = controller.borrow_mut();
+                    c.find_open_bar(&app);
+                    c.find_set_query(&q, &app);
+                }
+                headless::pump();
+                let c = controller.borrow();
+                println!("find {:?}: matches={} idx={} count={:?}", q, c.find_matches.len(), c.find_idx, app.get_editor_find_count().to_string());
+            }
+            "findnext" => {
+                controller.borrow_mut().find_step(false, &app);
+                headless::pump();
+                let c = controller.borrow();
+                println!("findnext: idx={} count={:?} sel={:?}", c.find_idx, app.get_editor_find_count().to_string(), c.ed.sel);
+            }
+            "findprev" => {
+                controller.borrow_mut().find_step(true, &app);
+                headless::pump();
+                let c = controller.borrow();
+                println!("findprev: idx={} count={:?} sel={:?}", c.find_idx, app.get_editor_find_count().to_string(), c.ed.sel);
+            }
+            "replace" => {
+                let t = parts[1..].join(" ");
+                controller.borrow_mut().find_replace(&t, &app);
+                headless::pump();
+                let c = controller.borrow();
+                println!("replace {:?}: matches={} idx={}", t, c.find_matches.len(), c.find_idx);
+            }
+            "replaceall" => {
+                let t = parts[1..].join(" ");
+                controller.borrow_mut().find_replace_all(&t, &app);
+                headless::pump();
+                let c = controller.borrow();
+                println!("replaceall {:?}: remaining matches={}", t, c.find_matches.len());
+            }
+            "findclose" => {
+                controller.borrow_mut().find_close(&app);
+                headless::pump();
+                println!("find closed, visible={}", app.get_editor_find_visible());
+            }
+            "findinfo" => {
+                let c = controller.borrow();
+                println!(
+                    "findinfo: open={} query={:?} matches={} idx={} count={:?} visible={} match-rects={}",
+                    c.find_open, c.find_query, c.find_matches.len(), c.find_idx,
+                    app.get_editor_find_count().to_string(), app.get_editor_find_visible(),
+                    app.get_editor_match_rects().iter().count()
+                );
+            }
             "drag" => {
                 eprintln!("[drive-drag] start");
                 // drag <block> <x1> <y1> <x2> <y2>: press, move, release (content coords)

@@ -971,3 +971,75 @@ fn autolink_url_on_space() {
     ed3.insert_text("world ");
     assert_eq!(ed3.source(), "hello world \n");
 }
+
+// ---------------------------------------------------------------------------
+// find & replace
+// ---------------------------------------------------------------------------
+
+#[test]
+fn find_ranges_basic_and_case_insensitive() {
+    let ed = Editor::new("Foo foo FOO bar\nfoo\n");
+    let m = ed.find_ranges("foo");
+    assert_eq!(m.len(), 4);
+    let src = ed.source();
+    for r in &m {
+        assert_eq!(src[r.clone()].to_lowercase(), "foo");
+    }
+    assert!(ed.find_ranges("").is_empty());
+    assert!(ed.find_ranges("zzz").is_empty());
+}
+
+#[test]
+fn find_ranges_skips_concealed_markers() {
+    // "##" of a heading is concealed: searching for "#" must not match it
+    let ed = Editor::new("# Title\n- item\n");
+    assert!(ed.find_ranges("#").is_empty());
+    assert!(ed.find_ranges("- ").is_empty());
+    // but visible text is found
+    assert_eq!(ed.find_ranges("Title").len(), 1);
+    assert_eq!(ed.find_ranges("item").len(), 1);
+}
+
+#[test]
+fn find_ranges_unicode() {
+    let ed = Editor::new("héllo wörld hÉLLO\n");
+    let m = ed.find_ranges("héllo");
+    assert_eq!(m.len(), 2);
+}
+
+#[test]
+fn replace_all_replaces_every_match() {
+    let mut ed = Editor::new("cat dog cat\ncat\n");
+    let n = ed.replace_all("cat", "fox");
+    assert_eq!(n, 3);
+    assert_eq!(ed.source(), "fox dog fox\nfox\n");
+}
+
+#[test]
+fn replace_all_empty_query_is_noop() {
+    let mut ed = Editor::new("abc\n");
+    assert_eq!(ed.replace_all("", "x"), 0);
+    assert_eq!(ed.source(), "abc\n");
+}
+
+#[test]
+fn replace_range_replaces_one_and_moves_selection() {
+    let mut ed = Editor::new("hello world hello\n");
+    ed.sel = Selection::caret(17);
+    let m = ed.find_ranges("hello");
+    assert_eq!(m.len(), 2);
+    ed.replace_range(&m[0], "bye");
+    assert_eq!(ed.source(), "bye world hello\n");
+    // selection was at the end, past the replaced range: shifted by -2
+    assert_eq!(ed.sel.head, 15);
+}
+
+#[test]
+fn find_then_replace_all_roundtrip_undo() {
+    let mut ed = Editor::new("a b a b a\n");
+    let n = ed.replace_all("a", "c");
+    assert_eq!(n, 3);
+    assert_eq!(ed.source(), "c b c b c\n");
+    ed.undo();
+    assert_eq!(ed.source(), "a b a b a\n");
+}

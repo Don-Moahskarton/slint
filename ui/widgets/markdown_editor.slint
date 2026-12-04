@@ -90,6 +90,7 @@ export struct MdTheme {
     checkbox: brush, checkbox-check: brush,
     // chrome
     selection: brush, caret: brush, active-band: brush,
+    match-bg: brush, match-current: brush,
     toolbar-bg: brush, toolbar-border: brush, toolbar-hover: brush,
     toolbar-active: brush, toolbar-text: brush,
 }
@@ -102,6 +103,7 @@ global MdThemes {
         grid: #d8d8d8, rule: #b4b4b4, bullet: #3c3c3c,
         checkbox: #3c3c3c, checkbox-check: white,
         selection: #3b82f655, caret: #222222, active-band: #f4f7ff,
+        match-bg: #ffd54f88, match-current: #ff9800aa,
         toolbar-bg: #fafafa, toolbar-border: #e0e0e0, toolbar-hover: #e8e8e8,
         toolbar-active: #cfe0ff, toolbar-text: #222222,
     };
@@ -112,6 +114,7 @@ global MdThemes {
         grid: #44444e, rule: #55555f, bullet: #c8c8d0,
         checkbox: #c8c8d0, checkbox-check: #1e1e22,
         selection: #3b82f644, caret: #e8e8ee, active-band: #2c3550,
+        match-bg: #8a6d0088, match-current: #ff9800aa,
         toolbar-bg: #26262c, toolbar-border: #3a3a44, toolbar-hover: #34343e,
         toolbar-active: #3d4a6b, toolbar-text: #d8d8de,
     };
@@ -175,6 +178,10 @@ export component MarkdownEditor inherits Rectangle {
     in-out property <string> status: "";
     // link editor popup (shown when the caret is inside a link)
     in-out property <MdLinkPopup> link-popup: { visible: false, x: 0px, y: 0px, width: 280px, url: "" };
+    in-out property <bool> find-visible: false;
+    in-out property <string> find-query: "";
+    in-out property <string> find-count: "";
+    in-out property <[MdSelRect]> match-rects: [];
     in-out property <length> viewport-y: 0px;
     // pointer position at the last press, to distinguish click from drag
     property <length> press-x: 0px;
@@ -200,9 +207,20 @@ export component MarkdownEditor inherits Rectangle {
     callback content-width-changed(width: length);
     callback scrolled(delta-y: length);   // mouse wheel over the viewport
     callback save-requested();
+    callback find-changed(text: string);
+    callback find-next();
+    callback find-prev();
+    callback find-replace(text: string);
+    callback find-replace-all(text: string);
+    callback find-close();
 
     public function focus-editor() {
         overlay.focus();
+    }
+
+    public function focus-find() {
+        find-input.focus();
+        find-input.select-all();
     }
 
     public function set-overlay-selection(anchor: int, focus: int) {
@@ -291,12 +309,96 @@ export component MarkdownEditor inherits Rectangle {
             }
         }
 
+    // find & replace bar (Ctrl+F / Ctrl+H), sits between toolbar and viewport
+    find-bar := Rectangle {
+        x: 0; y: toolbar.height; width: parent.width; height: 34px;
+        visible: root.find-visible;
+        background: root.theme.toolbar-bg;
+        border-width: 0px;
+        find-bottom-border := Rectangle { y: parent.height - 1px; height: 1px; background: root.theme.toolbar-border; }
+
+        HorizontalLayout {
+            x: 8px; y: 5px; height: 24px; spacing: 6px;
+            Text {
+                text: "Find:";
+                font-size: 12px;
+                color: root.theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: 220px; height: 24px;
+                background: root.theme.page-bg;
+                border-width: 1px;
+                border-color: root.theme.toolbar-border;
+                border-radius: 3px;
+                find-input := TextInput {
+                    x: 4px; y: 0; width: parent.width - 8px; height: parent.height;
+                    text: root.find-query;
+                    font-size: 12px;
+                    color: root.theme.text;
+                    changed text => {
+                        if (self.text != root.find-query) {
+                            root.find-changed(self.text);
+                        }
+                    }
+                    key-pressed(e) => {
+                        if (e.text == Key.Return) {
+                            if (e.modifiers.shift) { root.find-prev(); } else { root.find-next(); }
+                            return accept;
+                        }
+                        if (e.text == Key.Escape) { root.find-close(); return accept; }
+                        return reject;
+                    }
+                }
+            }
+            count-lbl := Text {
+                text: root.find-count;
+                font-size: 11px;
+                color: root.theme.muted;
+                vertical-alignment: center;
+                min-width: 44px;
+            }
+            ToolbarButton { th: root.theme; label: "^"; tip: "Previous match (Shift+Enter)"; clicked => { root.find-prev(); } }
+            ToolbarButton { th: root.theme; label: "v"; tip: "Next match (Enter)"; clicked => { root.find-next(); } }
+            Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
+            Text {
+                text: "Replace:";
+                font-size: 12px;
+                color: root.theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: 180px; height: 24px;
+                background: root.theme.page-bg;
+                border-width: 1px;
+                border-color: root.theme.toolbar-border;
+                border-radius: 3px;
+                repl-input := TextInput {
+                    x: 4px; y: 0; width: parent.width - 8px; height: parent.height;
+                    font-size: 12px;
+                    color: root.theme.text;
+                    key-pressed(e) => {
+                        if (e.text == Key.Return) {
+                            root.find-replace(self.text);
+                            return accept;
+                        }
+                        if (e.text == Key.Escape) { root.find-close(); return accept; }
+                        return reject;
+                    }
+                }
+            }
+            ToolbarButton { th: root.theme; label: "repl"; tip: "Replace current match (Enter)"; clicked => { root.find-replace(repl-input.text); } }
+            ToolbarButton { th: root.theme; label: "all"; tip: "Replace all matches"; clicked => { root.find-replace-all(repl-input.text); } }
+            ToolbarButton { th: root.theme; label: "x"; tip: "Close find bar (Esc)"; clicked => { root.find-close(); } }
+        }
+    }
+
     // viewport: we drive scrolling ourselves via `viewport-y` (the Rust
     // side calls ensure_caret_visible), so a clipped rectangle is used
     // instead of a Flickable — no implicit auto-scrolling of the overlay.
     viewport := Rectangle {
-        x: 0; y: toolbar.height; width: parent.width;
-        height: parent.height - toolbar.height;
+        x: 0; y: toolbar.height + (root.find-visible ? 34px : 0px); width: parent.width;
+        height: parent.height - toolbar.height - (root.find-visible ? 34px : 0px);
         clip: true;
             background: root.theme.page-bg;
             changed width => { root.content-width-changed(self.width); }
@@ -376,6 +478,13 @@ export component MarkdownEditor inherits Rectangle {
                         }
                     }
                     double-clicked => { root.content-double-clicked(self.mouse-x, self.mouse-y); }
+                }
+
+                // find-match highlights: under selection and text runs
+                for m in root.match-rects: Rectangle {
+                    visible: true;
+                    x: m.x; y: m.y; width: m.width; height: m.height;
+                    background: root.theme.match-bg;
                 }
 
                 // selection highlight: above the active-block band, under

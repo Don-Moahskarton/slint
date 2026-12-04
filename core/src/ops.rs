@@ -1586,3 +1586,70 @@ pub fn maybe_autolink(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     sel.collapse((caret as i64 + delta).max(0) as usize);
     ctx.refresh(doc);
 }
+
+// ---------------------------------------------------------------------------
+// Find & replace
+// ---------------------------------------------------------------------------
+
+/// All source ranges matching `query` (case-insensitive), skipping matches
+/// that lie entirely inside concealed (invisible) marker ranges.
+pub fn find_ranges(ctx: &OpCtx, query: &str) -> Vec<ByteRange> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let src = &ctx.src;
+    let qchars: Vec<char> = query.chars().collect();
+    let schars: Vec<(usize, char)> = src.char_indices().collect();
+    let mut out: Vec<ByteRange> = Vec::new();
+    let mut i = 0;
+    while i < schars.len() {
+        let mut m = true;
+        for (k, qc) in qchars.iter().enumerate() {
+            match schars.get(i + k) {
+                Some((_, c)) if c.to_lowercase().eq(qc.to_lowercase()) => {}
+                _ => {
+                    m = false;
+                    break;
+                }
+            }
+        }
+        if m {
+            let start = schars[i].0;
+            let end = schars[i + qchars.len() - 1].0 + schars[i + qchars.len() - 1].1.len_utf8();
+            out.push(start..end);
+            i += qchars.len();
+        } else {
+            i += 1;
+        }
+    }
+    // drop matches fully inside a concealed range
+    out.retain(|r| {
+        let (_, block) = ctx.block_at(r.start);
+        !all_conceal_ranges(block, src).iter().any(|c| c.start <= r.start && r.end <= c.end)
+    });
+    out
+}
+
+/// Replace one source range with plain text (replace-one).
+pub fn replace_range(doc: &mut Doc, sel: &mut Selection, range: &ByteRange, text: &str, ctx: &mut OpCtx) {
+    doc.replace(range.clone(), text);
+    let edits = [(range.start, range.end - range.start, text.len())];
+    sel.anchor = map_point(sel.anchor, &edits);
+    sel.head = map_point(sel.head, &edits);
+    ctx.refresh(doc);
+}
+
+/// Replace every match of `query` with `text`. Returns the number replaced.
+pub fn replace_all(doc: &mut Doc, sel: &mut Selection, query: &str, text: &str, ctx: &mut OpCtx) -> usize {
+    let ranges = find_ranges(ctx, query);
+    let n = ranges.len();
+    let mut edits: Vec<(usize, usize, usize)> = Vec::new();
+    for r in ranges.iter().rev() {
+        doc.replace(r.clone(), text);
+        edits.push((r.start, r.end - r.start, text.len()));
+    }
+    sel.anchor = map_point(sel.anchor, &edits);
+    sel.head = map_point(sel.head, &edits);
+    ctx.refresh(doc);
+    n
+}

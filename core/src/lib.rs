@@ -309,3 +309,30 @@ impl Editor {
         self.apply(Some(undo::keys::DELETE_BACKWARD), |d, s, c| ops::remove_link(d, s, &construct, c));
     }
 }
+
+impl Editor {
+    /// All visible matches of `query` (case-insensitive) as source ranges.
+    pub fn find_ranges(&self, query: &str) -> Vec<std::ops::Range<usize>> {
+        ops::find_ranges(&self.ctx, query)
+    }
+
+    /// Replace one range with plain text.
+    pub fn replace_range(&mut self, range: &std::ops::Range<usize>, text: &str) {
+        let range = range.clone();
+        let text = text.to_string();
+        self.apply(Some(undo::keys::DELETE_BACKWARD), |d, s, c| {
+            ops::replace_range(d, s, &range, &text, c)
+        });
+    }
+
+    /// Replace all matches of `query` with `text`; returns the count.
+    pub fn replace_all(&mut self, query: &str, text: &str) -> usize {
+        let query = query.to_string();
+        let text = text.to_string();
+        let mut n = 0;
+        self.apply(Some(undo::keys::DELETE_BACKWARD), |d, s, c| {
+            n = ops::replace_all(d, s, &query, &text, c);
+        });
+        n
+    }
+}

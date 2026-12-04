@@ -186,6 +186,60 @@ pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
+        app.on_editor_find_changed(move |t| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.find_set_query(&t.to_string(), &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_find_next(move || {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.find_step(false, &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_find_prev(move || {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.find_step(true, &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_find_replace(move |t| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.find_replace(&t.to_string(), &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_find_replace_all(move |t| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.find_replace_all(&t.to_string(), &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_find_close(move || {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.find_close(&app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
         app.on_document_synced(move || {
             if let Ok(mut c) = c.try_borrow_mut() {
                 let doc = app2.get_document().to_string();
