@@ -146,7 +146,7 @@ caret's own line, so raw Markdown is never visible.
 
 ## 7. Testing strategy
 
-- Headless unit tests for `core` (154 tests in `core/tests/`): offset-mapping
+- Headless unit tests for `core` (159 tests in `core/tests/`): offset-mapping
   invariants, conceal/reveal rules, ops semantics, and Markdown round-trip
   fuzzing — the fuzz invariant is that undoing every edit restores the
   original source byte-exactly and redoing restores the final one.
