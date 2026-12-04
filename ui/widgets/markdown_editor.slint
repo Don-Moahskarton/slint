@@ -432,6 +432,9 @@ export component MarkdownEditor inherits Rectangle {
                     }
                     for r in b.runs: Text {
                         x: r.x; y: r.y; width: r.width; height: r.height;
+                        // wrapping is done by the parley layout (one Text per
+                        // laid-out run segment); never re-wrap inside the box
+                        wrap: no-wrap;
                         text: r.text;
                         color: r.color;
                         font-size: r.font-size;
