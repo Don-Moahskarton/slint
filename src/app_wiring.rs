@@ -193,6 +193,24 @@ pub fn wire(
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
+        app.on_editor_scroll_thumb_dragged(move |dy, th, hh| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.scroll_thumb_dragged(dy as f32, th as f32, hh as f32, &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_scroll_page(move |up| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.scroll_page(up, &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
         app.on_editor_window_resized(move |w| {
             if let Ok(mut c) = c.try_borrow_mut() {
                 c.set_width(w as f32 - 2.0);

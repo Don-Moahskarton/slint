@@ -207,6 +207,8 @@ export component MarkdownEditor inherits Rectangle {
     callback action(name: string);
     callback content-width-changed(width: length);
     callback scrolled(delta-y: length);   // mouse wheel over the viewport
+    callback scroll-thumb-dragged(dy: length, track-h: length, thumb-h: length);
+    callback scroll-page(up: bool);       // click on the scrollbar track
     callback save-requested();
     callback find-changed(text: string);
     callback find-next();
@@ -296,6 +298,10 @@ export component MarkdownEditor inherits Rectangle {
                 Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
                 ToolbarButton { th: root.theme; label: "undo"; tip: "Undo (Ctrl+Z)"; clicked => { root.action("undo"); } }
                 ToolbarButton { th: root.theme; label: "redo"; tip: "Redo (Ctrl+Y / Ctrl+Shift+Z)"; clicked => { root.action("redo"); } }
+                Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
+                ToolbarButton { th: root.theme; label: "A-"; tip: "Zoom out (Ctrl+-)"; clicked => { root.action("zoom-out"); } }
+                ToolbarButton { th: root.theme; label: "A+"; tip: "Zoom in (Ctrl+=)"; clicked => { root.action("zoom-in"); } }
+                ToolbarButton { th: root.theme; label: "A0"; tip: "Reset zoom (Ctrl+Shift+0)"; clicked => { root.action("zoom-reset"); } }
                 Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
                 ToolbarButton { th: root.theme; label: root.dark ? "light" : "dark"; tip: "Toggle light/dark theme"; clicked => { root.dark = !root.dark; } }
             }
@@ -643,6 +649,40 @@ export component MarkdownEditor inherits Rectangle {
                 // NOTE: there is deliberately NO plain-text/source mode in
                 // this widget: the formatted rendering is the only surface
                 // (the `source` property is a programmatic load/save API).
+            }
+
+            // scrollbar on the right edge of the viewport (custom: we drive
+            // viewport-y ourselves). Track click pages; thumb drags scroll.
+            sb := Rectangle {
+                x: parent.width - 10px; y: 0; width: 10px; height: parent.height;
+                visible: root.content-height > parent.height + 2px;
+                sb-ta := TouchArea {
+                    width: parent.width; height: parent.height;
+                    clicked => { root.scroll-page(self.mouse-y < thumb.y); }
+                }
+                Rectangle {
+                    width: parent.width; height: parent.height;
+                    background: sb-ta.has-hover ? root.theme.toolbar-hover : transparent;
+                }
+                thumb := Rectangle {
+                    x: 1.5px; width: parent.width - 3px;
+                    height: max(26px, parent.height * parent.height / max(1px, root.content-height));
+                    y: min(parent.height - self.height,
+                           max(0px, root.viewport-y / max(1px, root.content-height - parent.height) * (parent.height - self.height)));
+                    background: (sb-ta.has-hover || thumb-ta.has-hover) ? root.theme.muted : root.theme.toolbar-border;
+                    border-radius: 3px;
+                    thumb-ta := TouchArea {
+                        property <length> press-y: 0px;
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                self.press-y = self.mouse-y;
+                            } else if (e.kind == PointerEventKind.move && self.pressed) {
+                                root.scroll-thumb-dragged(self.mouse-y - self.press-y, sb.height, thumb.height);
+                                self.press-y = self.mouse-y;
+                            }
+                        }
+                    }
+                }
             }
         }
 

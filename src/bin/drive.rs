@@ -454,6 +454,21 @@ fn main() {
                 headless::pump();
                 println!("wheel {dy}: viewport-y={}", app.get_viewport_y());
             }
+            "sbdrag" => {
+                // sbdrag <dy> <track-h> <thumb-h>: scrollbar thumb drag
+                let dy: f32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let th: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(600.0);
+                let hh: f32 = parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(100.0);
+                controller.borrow_mut().scroll_thumb_dragged(dy, th, hh, &app);
+                headless::pump();
+                println!("sbdrag {dy}: viewport-y={}", app.get_viewport_y());
+            }
+            "sbpage" => {
+                let up = parts.get(1).map(|s| *s == "up").unwrap_or(false);
+                controller.borrow_mut().scroll_page(up, &app);
+                headless::pump();
+                println!("sbpage {}: viewport-y={}", if up { "up" } else { "down" }, app.get_viewport_y());
+            }
             "nexpect" => {
                 let needle = parts[1..].join(" ");
                 let src = controller.borrow().ed.source();

@@ -33,7 +33,7 @@ export component AppWindow inherits Window {
     in-out property <int> overlay-anchor <=> editor.overlay-anchor;
     in-out property <int> cursor-position <=> editor.cursor-position;
     in-out property <int> anchor-position <=> editor.anchor-position;
-    in-out property <length> editor-font-size <=> editor.font-size;
+    in-out property <length> editor-font-size;
     in-out property <string> editor-font-family <=> editor.font-family;
     in-out property <string> editor-mono-font-family <=> editor.mono-font-family;
     in-out property <length> editor-active-font-size <=> editor.active-font-size;
@@ -57,6 +57,8 @@ export component AppWindow inherits Window {
     callback editor-action(name: string);
     callback editor-content-width-changed(width: length);
     callback editor-scrolled(delta-y: length);
+    callback editor-scroll-thumb-dragged(dy: length, track-h: length, thumb-h: length);
+    callback editor-scroll-page(up: bool);
     callback editor-window-resized(width: length);
     callback editor-save-requested();
     callback editor-find-changed(text: string);
@@ -88,7 +90,7 @@ export component AppWindow inherits Window {
 
     editor := MarkdownEditor {
         source <=> root.document;
-        font-size: 14px;
+        font-size: root.editor-font-size;
         content-pressed(x, y, c) => { root.editor-content-pressed(x, y, c); }
         content-dragged(x, y) => { root.editor-content-dragged(x, y); }
         content-dropped(x, y, d) => { return root.editor-content-dropped(x, y, d); }
@@ -104,6 +106,8 @@ export component AppWindow inherits Window {
         content-width-changed(w) => { root.editor-content-width-changed(w); }
         theme-changed() => { root.editor-theme-changed(); }
         scrolled(dy) => { root.editor-scrolled(dy); }
+        scroll-thumb-dragged(dy, th, hh) => { root.editor-scroll-thumb-dragged(dy, th, hh); }
+        scroll-page(u) => { root.editor-scroll-page(u); }
         save-requested() => { root.editor-save-requested(); }
         find-changed(t) => { root.editor-find-changed(t); }
         find-next() => { root.editor-find-next(); }

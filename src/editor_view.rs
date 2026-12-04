@@ -473,6 +473,7 @@ impl Controller {
         };
 
         self.syncing = true;
+        ui.set_editor_font_size(len(self.font.size));
         ui.set_blocks(ModelRc::new(VecModel::from(views)));
         ui.set_caret(caret_out.clone());
         ui.set_selection_rects(ModelRc::new(VecModel::from(sel_rects)));
@@ -605,6 +606,19 @@ impl Controller {
         if ctrl && !alt {
             if is_ci(Key::F) || (shift && is_ci(Key::H)) {
                 self.find_open_bar(ui);
+                return EventResult::Accept;
+            }
+            // zoom: Ctrl+= / Ctrl++ in, Ctrl+- out, Ctrl+Shift+0 reset
+            if text == "=" || text == "+" {
+                self.zoom(1.15, ui);
+                return EventResult::Accept;
+            }
+            if text == "-" || text == "_" {
+                self.zoom(1.0 / 1.15, ui);
+                return EventResult::Accept;
+            }
+            if shift && is(Key::Digit0) {
+                self.zoom_reset(ui);
                 return EventResult::Accept;
             }
             let name = if is_ci(Key::B) {
@@ -804,7 +818,12 @@ impl Controller {
     }
 
     fn viewport_height(&self, ui: &AppWindow) -> f32 {
-        (ui.window().size().height as f32 / ui.window().scale_factor()) - 34.0
+        // window height minus toolbar (34px) and the find bar when open (34px)
+        let mut h = ui.window().size().height as f32 / ui.window().scale_factor() - 34.0;
+        if ui.get_editor_find_visible() {
+            h -= 34.0;
+        }
+        h
     }
 
     fn vertical(&mut self, up: bool, shift: bool) {
@@ -1226,6 +1245,47 @@ impl Controller {
         }
     }
 
+    /// Scrollbar thumb drag: dy is the thumb's pixel movement within a track of
+    /// `track_h` px with a thumb of `thumb_h` px — map linearly to scroll range.
+    pub fn scroll_thumb_dragged(&mut self, dy: f32, track_h: f32, thumb_h: f32, ui: &AppWindow) {
+        let vp_h = self.viewport_height(ui);
+        let max_scroll = (ui.get_content_height() as f32 - vp_h).max(0.0);
+        let denom = (track_h - thumb_h).max(1.0);
+        let cur = ui.get_viewport_y() as f32;
+        let new = (cur + dy * max_scroll / denom).clamp(0.0, max_scroll);
+        ui.set_viewport_y(len(new));
+    }
+
+    /// Click on the scrollbar track: page up/down.
+    pub fn scroll_page(&mut self, up: bool, ui: &AppWindow) {
+        let vp_h = self.viewport_height(ui);
+        let max_scroll = (ui.get_content_height() as f32 - vp_h).max(0.0);
+        let cur = ui.get_viewport_y() as f32;
+        let new = if up {
+            (cur - vp_h * 0.9).max(0.0)
+        } else {
+            (cur + vp_h * 0.9).min(max_scroll)
+        };
+        ui.set_viewport_y(len(new));
+    }
+
+    /// Zoom the editor font (Ctrl +/- , Ctrl+Shift+0 resets, toolbar A-/A+/A0).
+    pub fn zoom(&mut self, factor: f32, ui: &AppWindow) {
+        let size = (self.font.size * factor).clamp(9.0, 34.0);
+        if (size - self.font.size).abs() < 0.01 {
+            return;
+        }
+        self.font.size = size;
+        self.eng.invalidate();
+        self.reproject(ui);
+    }
+
+    pub fn zoom_reset(&mut self, ui: &AppWindow) {
+        self.font.size = 14.0;
+        self.eng.invalidate();
+        self.reproject(ui);
+    }
+
     /// Mouse wheel over the viewport: scroll `viewport-y` (clamped).
     pub fn scroll(&mut self, delta_y: f32, ui: &AppWindow) {
         // winit reports wheel deltas in logical pixels with POSITIVE delta_y
@@ -1422,6 +1482,9 @@ impl Controller {
                 self.pending_save.set(true);
             }
             "select-all" => self.ed.select_all(),
+            "zoom-in" => self.zoom(1.15, ui),
+            "zoom-out" => self.zoom(1.0 / 1.15, ui),
+            "zoom-reset" => self.zoom_reset(ui),
             _ => {}
         }
         self.reproject(ui);
