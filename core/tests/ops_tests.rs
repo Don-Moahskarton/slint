@@ -523,9 +523,18 @@ fn quote_applies_to_all_selected_lines() {
 // ---- paste with newlines ----
 
 #[test]
-fn paste_multiline_in_list_continues_items() {
+fn paste_is_raw_source_single_newline_is_soft_break() {
+    // pasting "x\ny" into a list item: raw splice — the newline is a soft
+    // break inside the item, NOT a new list item (markers in the pasted
+    // text itself would still make items)
     let (s, _) = run("- one", 5, |e| e.paste("x\ny"));
-    assert_eq!(s, "- onex\n- y");
+    assert_eq!(s, "- onex\ny");
+    // in a paragraph, single \n stays a soft break; blank lines make paragraphs
+    let (s, _) = run("p", 1, |e| e.paste("a\nb\n\nc"));
+    assert_eq!(s, "pa\nb\n\nc");
+    // pasting actual markdown source renders as that markdown
+    let (s, _) = run("p", 1, |e| e.paste("**b**\n- i"));
+    assert_eq!(s, "p**b**\n- i");
 }
 
 // ---- regression tests for bugs found by review agents ----
@@ -1317,3 +1326,13 @@ fn reference_style_image_resolves() {
     let img_at = src.find("![alt]").unwrap();
     assert_eq!(doc.link_urls.get(&img_at).map(|s| s.as_str()), Some("shots/red.png"));
 }
+
+#[test]
+fn paste_normalizes_crlf() {
+    let (s, _) = run("x", 1, |e| e.insert_text("a\r\nb\rc\n"));
+    assert_eq!(s, "xa\nb\nc\n");
+    // inside a table cell all line breaks collapse to spaces
+    let (s, _) = run("| a |\n|---|\n| 1 |\n", 3, |e| e.insert_text("x\r\ny\nz"));
+    assert_eq!(s, "| ax y z |\n|---|\n| 1 |\n");
+}
+

@@ -309,28 +309,32 @@ pub fn insert_text(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &mut OpC
     let in_table = matches!(block.kind, BlockKind::Table { .. });
     let owned: String;
     let text: &str = if in_table {
-        owned = text.replace('\n', " ");
+        owned = text.replace("\r\n", " ").replace('\n', " ").replace('\r', " ");
         &owned
     } else {
         text
     };
-    let mut at = sel.head;
-    let parts: Vec<&str> = text.split('\n').collect();
-    for (i, part) in parts.iter().enumerate() {
-        if !part.is_empty() {
-            doc.insert(at, part);
-            at += part.len();
-            sel.collapse(at);
-        }
-        if i + 1 < parts.len() {
-            insert_newline(doc, sel, ctx);
-            at = sel.head;
-        }
+    // normalize CRLF/CR to LF so pasted Windows text doesn't leave stray
+    // carriage returns in the source
+    let owned2: String;
+    let text: &str = if text.contains('\r') {
+        owned2 = text.replace("\r\n", "\n").replace('\r', "\n");
+        &owned2
+    } else {
+        text
+    };
+    // Raw source splice: pasted Markdown renders as-is — a single newline is
+    // a soft break (rendered as a continuation space), and only blank lines
+    // make paragraph breaks. (Enter the key keeps its structure-aware 
+    // semantics; this is paste.)
+    let at = sel.head;
+    if !text.is_empty() {
+        doc.insert(at, text);
+        sel.collapse(at + text.len());
     }
-    sel.collapse(at);
+    ctx.refresh(doc);
     // a URL followed by the just-inserted trailing whitespace becomes a link
     if text.ends_with(' ') || text.ends_with('\n') {
-        ctx.refresh(doc); // maybe_autolink reads ctx.src — must be current
         maybe_autolink(doc, sel, ctx);
     }
 }
