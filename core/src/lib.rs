@@ -180,7 +180,7 @@ impl Editor {
         self.apply(None, |d, s, _| ops::select_all(d, s));
     }
     pub fn select_word(&mut self) {
-        self.apply(None, |d, s, _| ops::select_word(d, s));
+        self.apply(None, |d, s, c| ops::select_word(d, s, c));
     }
 
     /// Select the whole source line containing the caret (triple-click),

@@ -1270,3 +1270,18 @@ fn footnote_jump_both_ways() {
     let back = ed.footnote_def_target(def_at + 2).unwrap();
     assert_eq!(back, ref_at, "def label jumps back to the ref");
 }
+
+#[test]
+fn double_click_word_trims_concealed_markers() {
+    // "**native** WYSIWYG": double-click inside "native" selects just the
+    // visible word, not the concealed ** markers
+    let src = "A **native** WYSIWYG\n";
+    let word_at = src.find("native").unwrap();
+    let (s, sel) = run(src, word_at, |e| e.select_word());
+    assert_eq!(s, src);
+    assert_eq!(&src[sel.start()..sel.end()], "native");
+    // plain word unchanged
+    let w2 = src.find("WYSIWYG").unwrap();
+    let (_, sel2) = run(src, w2, |e| e.select_word());
+    assert_eq!(&src[sel2.start()..sel2.end()], "WYSIWYG");
+}

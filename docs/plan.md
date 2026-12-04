@@ -125,9 +125,10 @@ virtualized if documents ever grow large.
 ## 6. Scope ladder (incremental milestones)
 
 Status: 2, 3 and 4 are implemented in this bench (see `ui/widgets/`,
-`src/editor_view.rs`). The bench deliberately has **no preview panel**: the
-single surface is the formatted document itself (a plain-source mode exists
-only as a full-screen toggle, never side by side).
+`src/editor_view.rs`). The bench deliberately has **no preview panel and no
+plain-source mode of any kind**: the single surface is always the formatted
+document itself — markup symbols are concealed at all times, even on the
+caret's own line, so raw Markdown is never visible.
 
 1. **Source/preview split** — the original minimal bench (`TextEdit` source
    + `StyledText` `@markdown` preview). Superseded by 2–4; kept only as the
@@ -145,7 +146,7 @@ only as a full-screen toggle, never side by side).
 
 ## 7. Testing strategy
 
-- Headless unit tests for `core` (85 tests in `core/tests/`): offset-mapping
+- Headless unit tests for `core` (154 tests in `core/tests/`): offset-mapping
   invariants, conceal/reveal rules, ops semantics, and Markdown round-trip
   fuzzing — the fuzz invariant is that undoing every edit restores the
   original source byte-exactly and redoing restores the final one.

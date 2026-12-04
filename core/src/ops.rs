@@ -224,10 +224,26 @@ pub fn select_all(doc: &mut Doc, sel: &mut Selection) {
     sel.head = doc.text.len();
 }
 
-pub fn select_word(doc: &mut Doc, sel: &mut Selection) {
-    // double-click semantics: select up to the next whitespace on each side
+pub fn select_word(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx) {
+    // double-click semantics: select up to the next whitespace on each side,
+    // then trim concealed markup bytes at the edges so the selection covers
+    // exactly the visible word ("**native**" -> "native", not "**native**")
     if let Some(w) = doc.text.ws_word_range_at(sel.head) {
-        *sel = Selection::range(w.start, w.end);
+        let (_, block) = ctx.block_at(w.start);
+        let concealed = all_conceal_ranges(&block, &ctx.src);
+        let mut s = w.start;
+        let mut e = w.end;
+        while let Some(r) = concealed.iter().find(|r| r.start <= s && s < r.end) {
+            s = r.end;
+        }
+        while let Some(r) = concealed.iter().find(|r| r.start < e && e <= r.end) {
+            e = r.start;
+        }
+        if s < e {
+            *sel = Selection::range(s, e);
+        } else {
+            *sel = Selection::range(w.start, w.end);
+        }
     }
 }
 
