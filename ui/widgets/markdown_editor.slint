@@ -196,7 +196,7 @@ export component MarkdownEditor inherits Rectangle {
 
     // input routing (wired from Rust)
     // content-absolute pointer input (one layer over all blocks)
-    callback content-pressed(x: length, y: length, ctrl: bool);
+    callback content-pressed(x: length, y: length, ctrl: bool, shift: bool);
     callback content-dragged(x: length, y: length);
     callback content-released(x: length, y: length);
     callback content-hover(x: length, y: length);
@@ -485,7 +485,7 @@ export component MarkdownEditor inherits Rectangle {
                         if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
                             root.press-x = self.mouse-x;
                             root.press-y = self.mouse-y;
-                            root.content-pressed(self.mouse-x, self.mouse-y, e.modifiers.control);
+                            root.content-pressed(self.mouse-x, self.mouse-y, e.modifiers.control, e.modifiers.shift);
                         } else if (e.kind == PointerEventKind.move && self.pressed) {
                             root.content-dragged(self.mouse-x, self.mouse-y);
                         } else if (e.kind == PointerEventKind.move) {

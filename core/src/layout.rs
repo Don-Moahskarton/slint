@@ -662,19 +662,30 @@ fn build_block_layout(
             // Code blocks are exempt — entities there are literal text.
             if bytes[i] == b'&' && !matches!(block.kind, BlockKind::CodeBlock { .. }) {
                 if let Some((decoded, elen)) = crate::model::decode_entity(src, i, bend) {
+                    // disp_to_src is indexed by DISPLAY BYTE: push one entry per
+                    // emitted byte (the decoded char may itself be multibyte)
                     for k in 0..elen {
                         if i + k - bstart <= content_len {
                             src_to_disp[i + k - bstart] = display_text.len();
                         }
                     }
-                    disp_to_src.push(i);
+                    for _ in 0..decoded.len() {
+                        disp_to_src.push(i);
+                    }
                     display_text.push_str(&decoded);
                     i += elen;
                     continue;
                 }
             }
             src_to_disp[i - bstart] = display_text.len();
-            disp_to_src.push(i);
+            // one disp_to_src entry per display BYTE (parley cursor indices are
+            // byte indices); all bytes of a multibyte char map to its start
+            for k in 0..ch_len {
+                if i + k - bstart <= content_len {
+                    src_to_disp[i + k - bstart] = display_text.len();
+                }
+                disp_to_src.push(i);
+            }
             display_text.push_str(ch);
         } else {
             // hidden: map to the current display position (before next visible char)

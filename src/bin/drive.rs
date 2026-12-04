@@ -403,10 +403,39 @@ fn main() {
                         break;
                     }
                 }
-                controller.borrow_mut().press_at_mods(bx + x, by + y, true, &app);
+                // ctrlpress <block> <x> <y> [shift]: press with ctrl, and
+                // optionally shift (shift+click extends the selection)
+                let shift = parts.get(4).map(|s| *s == "shift").unwrap_or(false);
+                controller.borrow_mut().press_at_mods(bx + x, by + y, true, shift, &app);
                 headless::pump();
                 let c = controller.borrow();
                 println!("ctrlpress: sel anchor={} head={}", c.ed.sel.anchor, c.ed.sel.head);
+            }
+            "shiftpress" => {
+                // shiftpress <substr...>: shift+click at the glyph of the first
+                // occurrence (extends the selection from the anchor)
+                let needle = parts[1..].join(" ");
+                let at = controller.borrow().ed.source().find(&needle).unwrap_or(0);
+                let saved = controller.borrow().ed.sel;
+                {
+                    let mut c = controller.borrow_mut();
+                    c.ed.sel = slint_markdown_core::doc::Selection::caret(at);
+                    c.reproject(&app);
+                }
+                headless::pump();
+                let caret = app.get_caret();
+                let (cx, cy) = (caret.x as f32 + 2.0, caret.y as f32 + caret.height as f32 / 2.0);
+                println!("shiftpress coords ({cx},{cy}) from caret {:?}", caret);
+                {
+                    let mut c = controller.borrow_mut();
+                    c.ed.sel = saved;
+                    c.reproject(&app);
+                }
+                headless::pump();
+                controller.borrow_mut().press_at_mods(cx, cy, false, true, &app);
+                headless::pump();
+                let c = controller.borrow();
+                println!("shiftpress {needle:?} -> sel {:?}", c.ed.sel);
             }
             "move" => {
                 // move <block> <cx> <cy>: drag to CONTENT-absolute coords
@@ -485,6 +514,16 @@ fn main() {
                 headless::pump();
                 let c = controller.borrow();
                 println!("release: sel {:?}", c.ed.sel);
+            }
+            "hitprobe" => {
+                // hitprobe <cx> <cy>: print block_at_point + hit_at internals
+                let cx: f32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let cy: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let mut c = controller.borrow_mut();
+                let bap = c.debug_block_at_point(cx, cy);
+                let hit = c.debug_hit_at(cx, cy);
+                println!("hitprobe ({cx},{cy}) -> block_at_point {:?} hit_at {:?}", bap, hit);
+                println!("hitdetail: {}", c.debug_hit_detail(cx, cy));
             }
             "hover" => {
                 // hover <cx> <cy>: pointer hover at CONTENT-absolute coords

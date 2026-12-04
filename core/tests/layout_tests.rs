@@ -195,3 +195,48 @@ fn image_sniffing_formats() {
     gif.extend_from_slice(&7u16.to_le_bytes());
     assert_eq!(sniff_image_size(&gif), Some((10, 7)));
 }
+
+#[test]
+fn hit_matches_caret_rect_across_concealed_markers() {
+    let src = "A **native WYSIWYG** Markdown editor in *Rust + Slint*\n";
+    let parsed = parse(src);
+    let mut eng = LayoutEngine::new();
+    let font = FontSpec::sans(14.0);
+    eng.with_block(src, &parsed, 0, 894.0, &font, None, |bl| {
+        let bstart = parsed.blocks[0].range.start;
+        assert_eq!(bl.display_text, "A native WYSIWYG Markdown editor in Rust + Slint");
+        // every visible source offset: hit at its caret x must land within 1
+        for (di, _) in bl.display_text.char_indices() {
+            let s = bl.to_src(di, bstart);
+            let (x, y, _, h) = bl.caret_rect(s, bstart);
+            let hit = bl.hit(x + 0.5, y + h / 2.0, bstart);
+            let diff = (hit as isize - s as isize).abs();
+            assert!(diff <= 1, "disp {di} src {s} caret-x {x} hit {hit}");
+        }
+    });
+}
+
+#[test]
+fn hit_in_paragraph_after_heading_block() {
+    // replicate the controller scenario: heading block 0, blank 1, paragraph 2,
+    // caret inside the paragraph — hit must still map through display text
+    let src = "# Slint Markdown\n\nA **native WYSIWYG** Markdown editor in *Rust + Slint* — no WebView.\n";
+    let parsed = parse(src);
+    let mut eng = LayoutEngine::new();
+    let font = FontSpec::sans(14.0);
+    let caret = src.find("WYSIWYG").unwrap();
+    eng.with_block(src, &parsed, 2, 894.0, &font, Some(caret), |bl| {
+        let bstart = parsed.blocks[2].range.start;
+        let mut bad = Vec::new();
+        for (di, _) in bl.display_text.char_indices() {
+            let s = bl.to_src(di, bstart);
+            let (x, y, _, h) = bl.caret_rect(s, bstart);
+            let hit = bl.hit(x + 0.5, y + h / 2.0, bstart);
+            let diff = (hit as isize - s as isize).abs();
+            if diff > 1 {
+                bad.push((di, s, x, hit));
+            }
+        }
+        assert!(bad.is_empty(), "mismatches: {bad:?}");
+    });
+}

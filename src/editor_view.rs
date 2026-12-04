@@ -1004,6 +1004,31 @@ impl Controller {
 
     /// Find the block at content-absolute (cx, cy) and return (block index,
     /// block-local x, block-local y), clamping to the document at the edges.
+    /// Test hooks for the drive harness.
+    pub fn debug_block_at_point(&mut self, cx: f32, cy: f32) -> Option<(usize, f32, f32)> {
+        self.block_at_point(cx, cy)
+    }
+
+    pub fn debug_hit_at(&mut self, cx: f32, cy: f32) -> Option<usize> {
+        self.hit_at(cx, cy)
+    }
+
+    pub fn debug_hit_detail(&mut self, cx: f32, cy: f32) -> String {
+        let Some((bi, x, y)) = self.block_at_point(cx, cy) else {
+            return "no block".to_string();
+        };
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let font = self.font.clone();
+        let block = parsed.blocks[bi].clone();
+        let layout_w = block_layout_w(self.content_width, &block);
+        let s = format!("bi={bi} local=({x},{y}) layout_w={layout_w} bstart={} display=", block.range.start);
+        let detail = self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+            format!("{:?} hit={} caret31={:?}", bl.display_text, bl.hit(x, y, block.range.start), bl.caret_rect(31, block.range.start))
+        });
+        s + &detail
+    }
+
     fn block_at_point(&mut self, cx: f32, cy: f32) -> Option<(usize, f32, f32)> {
         let src = self.ed.source();
         let parsed = self.ed.ctx.parsed.clone();
@@ -1062,7 +1087,7 @@ impl Controller {
     /// double-click and selects the word — detected here so it works on every
     /// backend, not just ones that report click counts.
     pub fn press_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
-        self.press_at_mods(cx, cy, false, ui);
+        self.press_at_mods(cx, cy, false, false, ui);
     }
 
     /// If content-absolute (cx, cy) is over a task-list checkbox in the
@@ -1180,7 +1205,7 @@ impl Controller {
         self.ed.link_at_offset(off).is_some() || self.ed.footnote_def_target(off).is_some()
     }
 
-    pub fn press_at_mods(&mut self, cx: f32, cy: f32, ctrl: bool, ui: &AppWindow) {
+    pub fn press_at_mods(&mut self, cx: f32, cy: f32, ctrl: bool, shift: bool, ui: &AppWindow) {
         let now = std::time::Instant::now();
         let click_count = match self.last_press {
             Some((t, px, py, n))
@@ -1205,6 +1230,15 @@ impl Controller {
         // clicking empty space below/after the content places the caret at
         // the end of the document
         let off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
+        // Shift+Click extends the selection from the anchor (web-editor
+        // behavior); it never triggers word-select, footnote jumps or
+        // drag-to-move
+        if shift {
+            self.ed.sel.head = off;
+            self.reproject(ui);
+            ui.invoke_editor_focus();
+            return;
+        }
         // press inside an existing selection: candidate for drag-to-move.
         // Keep the selection on press — if the pointer then moves, drag()
         // shows the drop caret and release_at() performs the move; if it is
