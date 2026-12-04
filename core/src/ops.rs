@@ -748,9 +748,30 @@ fn toggle_marker_range(
         let cs = m.construct.start + mlen;
         let ce = m.construct.end.saturating_sub(mlen);
         if cs < s && e < ce {
-            doc.insert(e, marker);
-            doc.insert(s, marker);
-            return (s + mlen, e + mlen, vec![(e, 0, mlen), (s, 0, mlen)]);
+            // Expand the plain range over adjacent whitespace (except for
+            // code spans, whose backtick runs pair by length): a delimiter
+            // touching a word on the inner side pairs as NESTED emphasis
+            // ("**aa **bb** cc**" renders all-bold), while whitespace-flanked
+            // delimiters pair as siblings ("**aa** bb **cc**").
+            let (mut s2, mut e2) = (s, e);
+            if marker != "`" {
+                let bytes = src.as_bytes();
+                while s2 > cs && s2 - 1 < bytes.len() && (bytes[s2 - 1] as char).is_whitespace() {
+                    s2 -= 1;
+                }
+                while e2 < ce && e2 < bytes.len() && (bytes[e2] as char).is_whitespace() {
+                    e2 += 1;
+                }
+                if s2 <= cs {
+                    s2 = s;
+                }
+                if e2 >= ce {
+                    e2 = e;
+                }
+            }
+            doc.insert(e2, marker);
+            doc.insert(s2, marker);
+            return (s2 + mlen, e2 + mlen, vec![(e2, 0, mlen), (s2, 0, mlen)]);
         }
     }
     // the range is fully covered by construct(s) of this kind -> unwrap them

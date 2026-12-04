@@ -814,17 +814,37 @@ fn caret_skips_concealed_markers() {
 
 #[test]
 fn toggle_strong_splits_partial_selection() {
-    // "**aa bb cc**", select "bb" (5..7), toggle -> only "bb" loses bold
+    // "**aa bb cc**", select "bb" (5..7), toggle -> only "bb" loses bold.
+    // The split expands over the adjacent spaces so the delimiters stay
+    // whitespace-flanked and CommonMark pairs them as siblings, not nested
+    // ("**aa **bb** cc**" would render all-bold).
     let (s, sel) = run_sel("**aa bb cc**", 5, 7, |e| e.toggle_strong());
-    assert_eq!(s, "**aa **bb** cc**");
-    assert_eq!(sel, Selection::range(7, 9));
+    assert_eq!(s, "**aa** bb **cc**");
+    // selection covers the expanded plain range " bb " (markers included)
+    assert_eq!(sel, Selection::range(6, 10));
+    // the result really parses as bold/plain/bold
+    let ed = Editor::new(&s);
+    let b = &ed.ctx.parsed.blocks[0];
+    let styles: Vec<(String, bool)> = b
+        .inlines
+        .iter()
+        .map(|sp| (ed.source()[sp.range.clone()].to_string(), sp.style.bold))
+        .collect();
+    assert_eq!(
+        styles,
+        vec![
+            ("aa".to_string(), true),
+            (" bb ".to_string(), false),
+            ("cc".to_string(), true)
+        ]
+    );
     // italic too
     let (s, _) = run_sel("*aa bb cc*", 4, 6, |e| e.toggle_emphasis());
-    assert_eq!(s, "*aa *bb* cc*");
+    assert_eq!(s, "*aa* bb *cc*");
     // strike
     let (s, _) = run_sel("~~aa bb cc~~", 5, 7, |e| e.toggle_strikethrough());
-    assert_eq!(s, "~~aa ~~bb~~ cc~~");
-    // code span
+    assert_eq!(s, "~~aa~~ bb ~~cc~~");
+    // code span (backtick runs pair by length; no whitespace expansion)
     let (s, _) = run_sel("`aa bb cc`", 4, 6, |e| e.toggle_inline_code());
     assert_eq!(s, "`aa `bb` cc`");
 }
