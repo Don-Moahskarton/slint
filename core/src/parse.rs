@@ -70,7 +70,7 @@ enum OpenTag {
     List(Option<u32>),
     Item(Range<usize>),
     BlockQuote,
-    FootnoteDefinition,
+    FootnoteDefinition(Range<usize>, String),
     Other,
 }
 
@@ -171,8 +171,41 @@ impl<'a> ParserState<'a> {
                 self.add_child_range(range.clone());
                 match tag {
                     Tag::Paragraph => {
-                        let bi = self.start_block(range.clone(), BlockKind::Paragraph);
+                        // a paragraph directly inside a footnote definition is
+                        // the definition's content: mark the block and set up
+                        // the `[^label]:` conceal markers + superscript label
+                        let fn_def = self
+                            .stack
+                            .iter()
+                            .rev()
+                            .find_map(|t| match t {
+                                OpenTag::FootnoteDefinition(r, l) => Some((r.clone(), l.clone())),
+                                _ => None,
+                            });
+                        let kind = match &fn_def {
+                            Some((_, label)) => BlockKind::FootnoteDef { label: label.clone() },
+                            None => BlockKind::Paragraph,
+                        };
+                        let bi = self.start_block(range.clone(), kind);
                         self.inline_target = Some(bi);
+                        if let Some((dr, label)) = &fn_def {
+                            let label_start = dr.start + 2; // after "[^"
+                            let label_end = label_start + label.len();
+                            let bytes = self.src.as_bytes();
+                            // conceal "[^" and "]:" + following spaces; the label
+                            // itself stays visible and renders superscript
+                            self.push_marker(dr.start..label_start, dr.clone(), MarkerKind::Footnote);
+                            // conceal "]:" only — the following space stays
+                            // visible so the rendered line reads "1 text…"
+                            let _ = bytes;
+                            if label_end + 2 <= dr.end {
+                                self.push_marker(label_end..label_end + 2, dr.clone(), MarkerKind::Footnote);
+                            }
+                            self.push_inline_span(
+                                label_start..label_end,
+                                Style { footnote: Some(dr.clone()), ..Default::default() },
+                            );
+                        }
                         self.stack.push(OpenTag::Paragraph(range));
                     }
                     Tag::Heading { level, .. } => {
@@ -335,8 +368,8 @@ impl<'a> ParserState<'a> {
                         ));
                         self.stack.push(OpenTag::Image(range.clone(), Vec::new(), range));
                     }
-                    Tag::FootnoteDefinition(_) => {
-                        self.stack.push(OpenTag::FootnoteDefinition);
+                    Tag::FootnoteDefinition(label) => {
+                        self.stack.push(OpenTag::FootnoteDefinition(range.clone(), label.to_string()));
                     }
                     _ => {
                         self.stack.push(OpenTag::Other);
@@ -564,6 +597,14 @@ impl<'a> ParserState<'a> {
                 let mut style = self.cur_style();
                 style.footnote = Some(range.clone());
                 self.push_inline_span(range.clone(), style);
+                // conceal "[^" and "]"; the label between them stays visible
+                // (and renders superscript via the footnote style)
+                if range.end - range.start >= 3 {
+                    let label_start = range.start + 2;
+                    let label_end = range.end - 1;
+                    self.push_marker(range.start..label_start, range.clone(), MarkerKind::Footnote);
+                    self.push_marker(label_end..range.end, range.clone(), MarkerKind::Footnote);
+                }
             }
         }
     }
@@ -692,6 +733,21 @@ impl<'a> ParserState<'a> {
                 inlines: Vec::new(),
                 markers: Vec::new(),
             });
+        }
+        // footnote definitions render in a section at the END of the
+        // document (Typora/web-editor behavior), not at their source position
+        if blocks.iter().any(|b| matches!(b.kind, BlockKind::FootnoteDef { .. })) {
+            let mut main: Vec<Block> = Vec::with_capacity(blocks.len());
+            let mut defs: Vec<Block> = Vec::new();
+            for b in blocks {
+                if matches!(b.kind, BlockKind::FootnoteDef { .. }) {
+                    defs.push(b);
+                } else {
+                    main.push(b);
+                }
+            }
+            main.extend(defs);
+            blocks = main;
         }
         ParsedDoc { blocks }
     }

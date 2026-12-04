@@ -229,6 +229,25 @@ impl Controller {
             });
             let mut paint = paint;
             paint.h = h;
+            // a rule above the footnotes section (first FootnoteDef block
+            // that doesn't directly follow another one)
+            if matches!(block.kind, BlockKind::FootnoteDef { .. })
+                && (i == 0 || !matches!(parsed.blocks[i - 1].kind, BlockKind::FootnoteDef { .. }))
+            {
+                paint.decos.push(MdDeco {
+                    kind: SharedString::from("line"),
+                    x: len(block_x),
+                    y: len(block_y - 8.0),
+                    width: len(layout_w),
+                    height: len(1.0),
+                    text: SharedString::new(),
+                    color: pal.rule.clone(),
+                    bg: Brush::default(),
+                    font_size: len(font.size),
+                    font_weight: 400,
+                    mono: false,
+                });
+            }
             paints.push(paint);
             y = block_y + h + bottom;
         }
@@ -481,6 +500,7 @@ impl Controller {
             BlockKind::Html => "html".into(),
             BlockKind::Blank => "blank".into(),
             BlockKind::Paragraph => "paragraph".into(),
+            BlockKind::FootnoteDef { .. } => "footnote".into(),
         };
         let words = src.split_whitespace().count();
         ui.set_status(SharedString::from(format!("Ln {line}, Col {col} · {kind_name} · {words} words")));
@@ -948,6 +968,9 @@ impl Controller {
         // clicking empty space below/after the content places the caret at
         // the end of the document
         let off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
+        // click on a footnote reference jumps to its definition (section at
+        // the end of the document)
+        let off = self.ed.footnote_def_target(off).unwrap_or(off);
         self.ed.sel = Selection::caret(off);
         if click_count >= 3 {
             self.ed.select_line();
@@ -1437,7 +1460,7 @@ fn paint_block(
     }
     for r in paint_runs_styled(bl, block) {
         let st = &r.style;
-        let color = if st.link.is_some() {
+        let color = if st.link.is_some() || st.footnote.is_some() {
             pal.link.clone()
         } else if st.image.is_some() {
             pal.image.clone()

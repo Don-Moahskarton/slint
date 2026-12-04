@@ -1061,3 +1061,16 @@ fn select_line_selects_whole_line_without_newline() {
     ed.select_line();
     assert_eq!(&ed.source()[ed.sel.start()..ed.sel.end()], "second line here");
 }
+
+#[test]
+fn footnote_def_target_jump() {
+    let ed = Editor::new("See[^a] and[^b].\n\n[^a]: Alpha.\n[^b]: Beta.\n");
+    // caret inside the first ref ("[^a]" at 4..8): jump to def label
+    let src = ed.source();
+    let def_a = src.find("[^a]:").unwrap();
+    assert_eq!(ed.footnote_def_target(5), Some(def_a + 2));
+    let def_b = src.find("[^b]:").unwrap();
+    assert_eq!(ed.footnote_def_target(12), Some(def_b + 2));
+    // caret in plain text: no jump
+    assert_eq!(ed.footnote_def_target(1), None);
+}

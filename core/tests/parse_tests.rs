@@ -18,6 +18,7 @@ fn kinds(src: &str) -> Vec<String> {
             BlockKind::Table { .. } => "table".into(),
             BlockKind::Rule { .. } => "rule".into(),
             BlockKind::Html => "html".into(),
+            BlockKind::FootnoteDef { .. } => "fndef".into(),
         })
         .collect()
 }
@@ -258,4 +259,29 @@ fn table_delimiter_always_concealed() {
     assert!(c.iter().any(|r| r.start <= d.start && d.end <= r.end), "delimiter concealed when caret in a row");
     let c2 = conceal_ranges(b, src, Some(d.start + 1));
     assert!(c2.iter().any(|r| r.start <= d.start && d.end <= r.end), "delimiter concealed even with caret on it");
+}
+
+#[test]
+fn footnote_refs_concealed_and_defs_moved_to_end() {
+    let src = "Text with a footnote[^1] here.\n\nBody para.\n\n[^1]: The definition.\n";
+    let p = parse(src);
+    // def block moved after the body paragraph
+    let kinds: Vec<&str> = p.blocks.iter().map(|b| match &b.kind {
+        BlockKind::Paragraph => "para",
+        BlockKind::FootnoteDef { .. } => "fndef",
+        BlockKind::Blank => "blank",
+        _ => "other",
+    }).collect();
+    assert_eq!(kinds, vec!["para", "blank", "para", "blank", "fndef"]);
+    // ref block: markers conceal "[^" and "]"
+    let b0 = &p.blocks[0];
+    let marker_ranges: Vec<_> = b0.markers.iter().map(|m| m.range.clone()).collect();
+    assert!(marker_ranges.contains(&(20..22)));
+    assert!(marker_ranges.contains(&(23..24)));
+    // def block: markers conceal "[^" and "]:"
+    let fd = p.blocks.iter().find(|b| matches!(b.kind, BlockKind::FootnoteDef { .. })).unwrap();
+    let fm: Vec<_> = fd.markers.iter().map(|m| m.range.clone()).collect();
+    let dstart = fd.range.start;
+    assert!(fm.contains(&(dstart..dstart + 2)));
+    assert!(fm.contains(&(dstart + 3..dstart + 5)));
 }

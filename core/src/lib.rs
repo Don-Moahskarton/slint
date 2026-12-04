@@ -302,6 +302,31 @@ impl Editor {
         ops::link_at(&self.ctx, self.sel.head)
     }
 
+    /// If `off` is inside a footnote reference `[^label]`, return the caret
+    /// offset of the matching footnote definition's label (click-to-jump).
+    pub fn footnote_def_target(&self, off: usize) -> Option<usize> {
+        let src = self.ctx.src.clone();
+        let parsed = &self.ctx.parsed;
+        let (_, block) = self.ctx.block_at(off);
+        for sp in &block.inlines {
+            if sp.style.footnote.is_some() && off >= sp.range.start && off <= sp.range.end {
+                let r = sp.range.clone();
+                if r.end - r.start >= 4 {
+                    let label = &src[r.start + 2..r.end - 1];
+                    for b in &parsed.blocks {
+                        if let crate::model::BlockKind::FootnoteDef { label: l } = &b.kind {
+                            if l == label {
+                                // land on the visible label inside the def
+                                return Some(b.range.start + 2);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
     /// Replace the URL of an existing link construct.
     pub fn set_link_url(&mut self, construct: &std::ops::Range<usize>, url: &str) {
         let construct = construct.clone();

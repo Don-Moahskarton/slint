@@ -720,7 +720,13 @@ fn build_block_layout(
         if st.image.is_some() {
             builder.push(StyleProperty::Brush([120, 60, 160, 255]), ds..de);
         }
-        if st.strike || st.footnote.is_some() {
+        if st.footnote.is_some() {
+            // footnote refs/labels render as a raised superscript in link color
+            builder.push(StyleProperty::FontSize(base_size * 0.62), ds..de);
+            builder.push(StyleProperty::VerticalAlign(parley::style::VerticalAlign::SUPER), ds..de);
+            builder.push(StyleProperty::Brush([10, 80, 200, 255]), ds..de);
+        }
+        if st.strike {
             // strikethrough doesn't affect metrics; nothing to push for layout
         }
     }

@@ -339,6 +339,10 @@ pub enum BlockKind {
     Rule { marker: ByteRange },
     /// Raw HTML block — dropped by the sanitizing renderer.
     Html,
+    /// A footnote definition (`[^label]: text`). Rendered in a footnotes
+    /// section at the end of the document; the `[^` … `]:` markers are
+    /// concealed, the label renders as a superscript.
+    FootnoteDef { label: String },
 }
 
 impl BlockKind {
@@ -458,6 +462,7 @@ pub enum MarkerKind {
     Link,
     Image,
     HardBreak,
+    Footnote,
 }
 
 /// A source range that is a markup marker; concealed (rendered zero-width)
