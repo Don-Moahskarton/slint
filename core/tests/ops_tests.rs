@@ -833,15 +833,21 @@ fn move_right_into_line_leading_marker_lands_at_content_start() {
 
 #[test]
 fn delete_forward_never_exposes_concealed_markers() {
-    // end of "para": delete merges the blank line up, then must stop at the
-    // heading instead of pulling "## " into the paragraph
+    // end of "para": delete merges the blank line up, then joins the heading
+    // content WITHOUT exposing the "## " marker (ProseMirror join semantics)
     let (s, _) = run("para\n\n## Head\n", 4, |e| e.delete_forward());
     assert_eq!(s, "para\n## Head\n");
     let (s, _) = run("para\n## Head\n", 4, |e| e.delete_forward());
-    assert_eq!(s, "para\n## Head\n", "must not merge the heading marker up");
-    // same for a list item following an ordered item
+    assert_eq!(s, "paraHead\n", "heading content joins, marker is consumed");
+    // joining a list item into the previous item consumes the marker too
     let (s, _) = run("1. a\n2. b\n", 4, |e| e.delete_forward());
-    assert_eq!(s, "1. a\n2. b\n", "must not merge the next item up");
+    assert_eq!(s, "1. ab\n", "next item's marker is consumed on join");
+    // joining a task item consumes "- [ ] " as well
+    let (s, _) = run("- a\n- [ ] b\n", 3, |e| e.delete_forward());
+    assert_eq!(s, "- ab\n");
+    // a code fence is never pulled up
+    let (s, _) = run("para\n```\nx\n```\n", 4, |e| e.delete_forward());
+    assert_eq!(s, "para\n```\nx\n```\n");
     // but merging two plain paragraph lines still works
     let (s, _) = run("aa\nbb\n", 2, |e| e.delete_forward());
     assert_eq!(s, "aabb\n");
@@ -1042,4 +1048,16 @@ fn find_then_replace_all_roundtrip_undo() {
     assert_eq!(ed.source(), "c b c b c\n");
     ed.undo();
     assert_eq!(ed.source(), "a b a b a\n");
+}
+
+#[test]
+fn select_line_selects_whole_line_without_newline() {
+    let mut ed = Editor::new("first line\nsecond line here\nthird\n");
+    ed.sel = Selection::caret(15); // inside "second line here"
+    ed.select_line();
+    assert_eq!(&ed.source()[ed.sel.start()..ed.sel.end()], "second line here");
+    // caret at line start still selects that line
+    ed.sel = Selection::caret(11);
+    ed.select_line();
+    assert_eq!(&ed.source()[ed.sel.start()..ed.sel.end()], "second line here");
 }

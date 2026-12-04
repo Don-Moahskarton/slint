@@ -8,7 +8,10 @@ use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
+pub fn wire(
+    app: &AppWindow,
+    save_path: Rc<RefCell<Option<std::path::PathBuf>>>,
+) -> Rc<RefCell<Controller>> {
     let app: AppWindow = app.clone_strong();
     let scale = app.window().scale_factor();
     let mut width = app.window().size().width as f32 / scale - 2.0;
@@ -80,9 +83,22 @@ pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
-        app.on_editor_overlay_key_pressed(move |ev| match c.try_borrow_mut() {
-            Ok(mut c) => c.handle_key(&ev, &app2),
-            Err(_) => EventResult::Reject,
+        app.on_editor_overlay_key_pressed(move |ev| {
+            let mut save = false;
+            let r = match c.try_borrow_mut() {
+                Ok(mut c) => {
+                    let r = c.handle_key(&ev, &app2);
+                    save = c.take_save_requested();
+                    r
+                }
+                Err(_) => EventResult::Reject,
+            };
+            if save {
+                // invoke AFTER the borrow is dropped: the save handler borrows
+                // the controller to read the source
+                app2.invoke_editor_save_requested();
+            }
+            r
         });
     }
     {
@@ -179,7 +195,15 @@ pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
         app.on_editor_save_requested(move || {
             if let Ok(c) = c.try_borrow() {
                 let doc = c.ed.source();
-                println!("[save] {} bytes", doc.len());
+                let target = save_path
+                    .borrow()
+                    .clone()
+                    .unwrap_or_else(|| std::path::PathBuf::from("document.md"));
+                let n = doc.len();
+                match std::fs::write(&target, doc) {
+                    Ok(()) => println!("[save] {} bytes -> {}", n, target.display()),
+                    Err(e) => eprintln!("[save] failed to write {}: {e}", target.display()),
+                }
             }
         });
     }
@@ -255,11 +279,20 @@ pub fn wire(app: &AppWindow) -> Rc<RefCell<Controller>> {
 }
 
 pub fn run() -> Result<(), slint::PlatformError> {
+    // optional CLI arg: a Markdown file to open; Ctrl+S writes back to it
+    let file = std::env::args().nth(1);
     let app = AppWindow::new()?;
     // size + show BEFORE wiring so the controller's initial content width is
     // the real window width (otherwise layouts clamp to the 40px minimum)
     app.window().set_size(slint::WindowSize::Logical(slint::LogicalSize::new(920.0, 660.0)));
+    let save_path = Rc::new(RefCell::new(file.clone().map(std::path::PathBuf::from)));
+    if let Some(p) = &file {
+        match std::fs::read_to_string(p) {
+            Ok(content) => app.set_document(slint::SharedString::from(content.as_str())),
+            Err(e) => eprintln!("[open] {}: {e} — starting with the demo document", p),
+        }
+    }
     app.show()?;
-    let _controller = wire(&app);
+    let _controller = wire(&app, save_path);
     app.run()
 }

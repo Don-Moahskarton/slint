@@ -231,6 +231,24 @@ pub fn select_word(doc: &mut Doc, sel: &mut Selection) {
     }
 }
 
+/// Triple-click semantics: select the whole source line containing the
+/// caret, excluding the trailing newline.
+pub fn select_line(_doc: &Doc, sel: &mut Selection, ctx: &OpCtx) {
+    let src = &ctx.src;
+    let head = sel.head.min(src.len());
+    let mut ls = src[..head].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let mut le = src[ls..].find('\n').map(|i| ls + i).unwrap_or(src.len());
+    // exclude a trailing \r as well
+    if le > ls && src.as_bytes()[le - 1] == b'\r' {
+        le -= 1;
+    }
+    // skip the concealed line prefix (heading #s, list marker, quote >):
+    // triple-click selects the visible content, not the raw markers
+    let prefix = scan_line_prefix(src, ls, le);
+    ls = prefix.content_start().max(ls);
+    *sel = Selection::range(ls, le);
+}
+
 // ---------------------------------------------------------------------------
 // Insert / newline / delete
 // ---------------------------------------------------------------------------
@@ -531,12 +549,35 @@ pub fn delete_forward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         }
         // at end of line content: delete the newline (merge next line up)
         if le < len && ctx.src.as_bytes().get(le) == Some(&b'\n') {
-            // never pull a line whose start is a concealed marker (heading,
-            // list item, quote, fence, table pipe) up into this line — the
-            // merge would expose the hidden characters
             let ns = le + 1;
-            if ns < len && byte_hidden(&conceal_at(ctx, ns), ns) {
-                return;
+            if ns < len {
+                // never pull a table row or a code fence up into this line
+                let (_, nblock) = ctx.block_at(ns);
+                if matches!(nblock.kind, BlockKind::Table { .. }) {
+                    return;
+                }
+                let nline_end = nblock
+                    .lines
+                    .iter()
+                    .find(|l| ns >= l.start && ns <= l.end)
+                    .map(|l| line_end_no_nl(&ctx.src, l))
+                    .unwrap_or(ns);
+                let prefix = scan_line_prefix(&ctx.src, ns, nline_end);
+                if prefix.tokens.iter().any(|t| matches!(t, PrefixToken::Fence { .. })) {
+                    return;
+                }
+                if byte_hidden(&conceal_at(ctx, ns), ns) {
+                    // the next line starts with a concealed marker (heading #,
+                    // list marker, quote >): join the blocks the WYSIWYG way —
+                    // delete the newline AND the hidden prefix, so the next
+                    // line's content merges into this line without exposing
+                    // the raw markers (ProseMirror join semantics)
+                    let end = prefix.content_start().max(ns).min(len);
+                    doc.delete(le..end);
+                    sel.collapse(caret);
+                    ctx.refresh(doc);
+                    return;
+                }
             }
             doc.delete(le..le + 1);
             sel.collapse(caret);

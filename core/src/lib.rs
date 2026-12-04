@@ -166,6 +166,12 @@ impl Editor {
         self.apply(None, |d, s, _| ops::select_word(d, s));
     }
 
+    /// Select the whole source line containing the caret (triple-click),
+    /// excluding the trailing newline.
+    pub fn select_line(&mut self) {
+        self.apply(None, |d, s, c| ops::select_line(d, s, c));
+    }
+
     pub fn toggle_strong(&mut self) {
         self.apply(Some(undo::keys::NONE), |d, s, c| ops::toggle_strong(d, s, c));
     }

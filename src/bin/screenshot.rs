@@ -22,7 +22,7 @@ fn main() {
         let text = std::fs::read_to_string(f).unwrap();
         app.set_document(slint::SharedString::from(text.as_str()));
     }
-    let _controller = app_wiring::wire(&app);
+    let _controller = app_wiring::wire(&app, std::rc::Rc::new(std::cell::RefCell::new(None)));
     headless::pump();
     std::fs::create_dir_all(std::path::Path::new(&out).parent().unwrap_or(std::path::Path::new("."))).ok();
     headless::render_png(&shared, &app, &out, width, height);

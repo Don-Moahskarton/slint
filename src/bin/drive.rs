@@ -88,7 +88,7 @@ fn main() {
     app.window().set_size(slint::WindowSize::Logical(slint::LogicalSize::new(920.0, 660.0)));
     app.show().unwrap();
     headless::pump();
-    let controller: Rc<RefCell<slint_markdown_bench::editor_view::Controller>> = app_wiring::wire(&app);
+    let controller: Rc<RefCell<slint_markdown_bench::editor_view::Controller>> = app_wiring::wire(&app, std::rc::Rc::new(std::cell::RefCell::new(None)));
     headless::pump();
     app.invoke_editor_focus();
     headless::pump();

@@ -114,8 +114,9 @@ pub struct Controller {
     /// set by action("save"); the wiring invokes the callback after dropping
     /// its RefCell borrow (re-entrant invoke would be dropped)
     pending_save: std::cell::Cell<bool>,
-    /// last pointer press (time, content x, y) for manual double-click detection
-    last_press: Option<(std::time::Instant, f32, f32)>,
+    /// last pointer press (time, content x, y, click count) for manual
+    /// double/triple-click detection
+    last_press: Option<(std::time::Instant, f32, f32, u32)>,
     /// link construct the user dismissed the popup for (hidden until the
     /// caret leaves and re-enters a link)
     link_dismissed: Option<std::ops::Range<usize>>,
@@ -899,15 +900,17 @@ impl Controller {
     /// backend, not just ones that report click counts.
     pub fn press_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
         let now = std::time::Instant::now();
-        let is_double = self
-            .last_press
-            .map(|(t, px, py)| {
-                now.duration_since(t).as_millis() < 500
+        let click_count = match self.last_press {
+            Some((t, px, py, n))
+                if now.duration_since(t).as_millis() < 500
                     && (px - cx).abs() < 6.0
-                    && (py - cy).abs() < 6.0
-            })
-            .unwrap_or(false);
-        self.last_press = Some((now, cx, cy));
+                    && (py - cy).abs() < 6.0 =>
+            {
+                n + 1
+            }
+            _ => 1,
+        };
+        self.last_press = Some((now, cx, cy, click_count));
 
         // task checkbox in the gutter?
         if let Some((bi, x, y)) = self.block_at_point(cx, cy) {
@@ -946,7 +949,9 @@ impl Controller {
         // the end of the document
         let off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
         self.ed.sel = Selection::caret(off);
-        if is_double {
+        if click_count >= 3 {
+            self.ed.select_line();
+        } else if click_count == 2 {
             self.ed.select_word();
         }
         self.reproject(ui);
