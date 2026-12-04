@@ -285,3 +285,23 @@ fn footnote_refs_concealed_and_defs_moved_to_end() {
     assert!(fm.contains(&(dstart..dstart + 2)));
     assert!(fm.contains(&(dstart + 3..dstart + 5)));
 }
+
+#[test]
+fn link_ref_def_lines_are_concealed() {
+    let src = "See [the docs][docs].\n\n[docs]: https://example.com \"Title\"\n\nplain line\n";
+    let p = parse(src);
+    // the def line block has a LinkDef marker covering the whole line
+    let def_block = p
+        .blocks
+        .iter()
+        .find(|b| b.markers.iter().any(|m| m.kind == MarkerKind::LinkDef))
+        .expect("def line concealed");
+    let m = def_block.markers.iter().find(|m| m.kind == MarkerKind::LinkDef).unwrap();
+    assert_eq!(&src[m.range.clone()], "[docs]: https://example.com \"Title\"");
+    // conceal hides the whole line: display of that block is empty
+    let c = all_conceal_ranges(def_block, src);
+    assert!(c.iter().any(|r| r.start == def_block.range.start));
+    // a normal bracketed text line is NOT a def
+    assert!(!line_is_link_def("see [x] now", 0, 12));
+    assert!(line_is_link_def("  [a]: /url", 0, 11));
+}

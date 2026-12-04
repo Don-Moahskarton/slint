@@ -101,6 +101,40 @@ impl LinePrefix {
 
 /// Scan the prefix of the source line `[line_start, line_end)`
 /// (`line_end` may include the trailing `\n`; it is not consumed).
+/// Heuristic matching CommonMark link reference definitions: up to 3 leading
+/// spaces, `[label]` (non-empty, no `]` inside), `:`, then a destination.
+/// pulldown-cmark consumes these lines silently, so the block model sees them
+/// only as gaps — this scan lets us conceal them like other markers.
+pub fn line_is_link_def(src: &str, start: usize, end_no_nl: usize) -> bool {
+    let b = src.as_bytes();
+    let mut i = start;
+    let mut spaces = 0;
+    while i < end_no_nl && b[i] == b' ' && spaces < 3 {
+        i += 1;
+        spaces += 1;
+    }
+    if i >= end_no_nl || b[i] != b'[' {
+        return false;
+    }
+    i += 1;
+    let label_start = i;
+    while i < end_no_nl && b[i] != b']' && b[i] != b'\n' {
+        i += 1;
+    }
+    if i >= end_no_nl || i == label_start {
+        return false;
+    }
+    i += 1; // past ']'
+    if i >= end_no_nl || b[i] != b':' {
+        return false;
+    }
+    i += 1;
+    while i < end_no_nl && (b[i] == b' ' || b[i] == b'\t') {
+        i += 1;
+    }
+    i < end_no_nl
+}
+
 pub fn scan_line_prefix(src: &str, line_start: usize, line_end: usize) -> LinePrefix {
     let bytes = src.as_bytes();
     let end = line_end.min(src.len());
@@ -463,6 +497,8 @@ pub enum MarkerKind {
     Image,
     HardBreak,
     Footnote,
+    /// A link reference definition line (`[label]: url`) — fully concealed.
+    LinkDef,
 }
 
 /// A source range that is a markup marker; concealed (rendered zero-width)

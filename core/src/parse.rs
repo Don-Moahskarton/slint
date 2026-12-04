@@ -666,6 +666,15 @@ impl<'a> ParserState<'a> {
                     }
                 }
                 blank.lines = split_lines(src, blank.range.clone());
+                // a link reference definition line (`[label]: url`) is consumed
+                // by pulldown and lands here as a gap: conceal the whole line
+                if line_is_link_def(src, cursor, le_nl) {
+                    blank.markers.push(MarkerRange {
+                        range: cursor..le_nl,
+                        construct: cursor..le_nl,
+                        kind: MarkerKind::LinkDef,
+                    });
+                }
                 blocks.push(blank);
                 cursor = le;
             }
@@ -721,6 +730,17 @@ impl<'a> ParserState<'a> {
                 markers: Vec::new(),
             };
             blank.lines = split_lines(src, blank.range.clone());
+            let tle_nl = {
+                let e = blank.range.end;
+                if e > blank.range.start && src.as_bytes()[e - 1] == b'\n' { e - 1 } else { e }
+            };
+            if line_is_link_def(src, blank.range.start, tle_nl) {
+                blank.markers.push(MarkerRange {
+                    range: blank.range.start..tle_nl,
+                    construct: blank.range.start..tle_nl,
+                    kind: MarkerKind::LinkDef,
+                });
+            }
             blocks.push(blank);
             cursor = le.max(cursor + 1).min(len);
         }
