@@ -47,6 +47,9 @@ export component AppWindow inherits Window {
     in-out property <bool> dark <=> editor.dark;
     in-out property <MdTheme> editor-theme <=> editor.theme;
     in-out property <bool> editor-hover-interactive <=> editor.hover-interactive;
+    in-out property <string> editor-hover-tip <=> editor.hover-tip;
+    in-out property <length> editor-hover-tip-x <=> editor.hover-tip-x;
+    in-out property <length> editor-hover-tip-y <=> editor.hover-tip-y;
     callback editor-theme-changed();
 
     callback editor-content-pressed(x: length, y: length, ctrl: bool, shift: bool);

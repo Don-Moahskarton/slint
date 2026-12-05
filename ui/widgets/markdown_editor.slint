@@ -102,6 +102,7 @@ export struct MdTheme {
     match-bg: brush, match-current: brush,
     toolbar-bg: brush, toolbar-border: brush, toolbar-hover: brush,
     toolbar-active: brush, toolbar-text: brush,
+    tooltip-bg: brush, tooltip-text: brush,
 }
 
 global MdThemes {
@@ -115,6 +116,7 @@ global MdThemes {
         match-bg: #ffd54f88, match-current: #ff9800aa,
         toolbar-bg: #fafafa, toolbar-border: #e0e0e0, toolbar-hover: #e8e8e8,
         toolbar-active: #cfe0ff, toolbar-text: #222222,
+        tooltip-bg: #ffffe1, tooltip-text: #333333,
     };
     in property <MdTheme> dark: {
         page-bg: #1e1e22, text: #d8d8de, heading: #f0f0f5, muted: #8a8a94,
@@ -126,6 +128,7 @@ global MdThemes {
         match-bg: #8a6d0088, match-current: #ff9800aa,
         toolbar-bg: #26262c, toolbar-border: #3a3a44, toolbar-hover: #34343e,
         toolbar-active: #3d4a6b, toolbar-text: #d8d8de,
+        tooltip-bg: #3a3a44, tooltip-text: #e8e8ee,
     };
 }
 
@@ -187,6 +190,11 @@ export component MarkdownEditor inherits Rectangle {
     // hand cursor while hovering an interactive element (link, footnote,
     // checkbox, image); driven from Rust via content-hover
     in-out property <bool> hover-interactive: false;
+    // hover tooltip text (URL for links/images, hints for footnotes/checkboxes);
+    // anchor is content-absolute, the tooltip renders screen-fixed
+    in-out property <string> hover-tip: "";
+    in-out property <length> hover-tip-x: 0px;
+    in-out property <length> hover-tip-y: 0px;
     in-out property <string> status: "";
     // link editor popup (shown when the caret is inside a link)
     in-out property <MdLinkPopup> link-popup: { visible: false, x: 0px, y: 0px, width: 280px, url: "" };
@@ -726,6 +734,26 @@ export component MarkdownEditor inherits Rectangle {
                 }
             }
         }
+
+    // hover tooltip (screen-fixed, above content, below the context menu)
+    if root.hover-tip != "": Rectangle {
+        x: min(root.hover-tip-x + 14px, root.width - self.width - 4px);
+        y: min(max(viewport.y + root.hover-tip-y - root.viewport-y + 20px, 0px), root.height - self.height - 4px);
+        width: tip-txt.width + 14px;
+        height: 22px;
+        background: root.theme.tooltip-bg;
+        border-color: root.theme.toolbar-border;
+        border-width: 1px;
+        border-radius: 4px;
+        drop-shadow-blur: 5px;
+        drop-shadow-color: #00000033;
+        tip-txt := Text {
+            x: 7px; y: parent.height / 2 - self.height / 2;
+            text: root.hover-tip;
+            font-size: 11px;
+            color: root.theme.tooltip-text;
+        }
+    }
 
     // right-click context menu (screen-fixed, on top of everything)
     if root.ctx-visible: Rectangle {

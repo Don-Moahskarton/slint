@@ -128,6 +128,8 @@ pub struct Controller {
     dragged: bool,
     /// right-click context menu open
     ctx_visible: bool,
+    /// current hover tooltip text ("" = none)
+    hover_tip: String,
     /// link construct the user dismissed the popup for (hidden until the
     /// caret leaves and re-enters a link)
     link_dismissed: Option<std::ops::Range<usize>>,
@@ -249,6 +251,7 @@ impl Controller {
             drag_src: None,
             dragged: false,
             ctx_visible: false,
+            hover_tip: String::new(),
             pal: Palette::light(),
             link_dismissed: None,
             overlay_is_disp: false,
@@ -1183,6 +1186,36 @@ impl Controller {
             self.hover_interactive = interactive;
             ui.set_editor_hover_interactive(interactive);
         }
+        // hover tooltip (web-editor style): URL for links/images, hint for
+        // footnote refs and task checkboxes
+        let tip = self.hover_tip_at(cx, cy);
+        let changed = tip != self.hover_tip;
+        self.hover_tip = tip;
+        if changed {
+            ui.set_editor_hover_tip(slint::SharedString::from(self.hover_tip.as_str()));
+            ui.set_editor_hover_tip_x(len(cx));
+            ui.set_editor_hover_tip_y(len(cy));
+        }
+    }
+
+    fn hover_tip_at(&mut self, cx: f32, cy: f32) -> String {
+        if self.task_checkbox_hit(cx, cy).is_some() {
+            return "Toggle task".to_string();
+        }
+        let Some(off) = self.hit_at(cx, cy) else { return String::new() };
+        if let Some((kind, _, _, url)) = self.ed.link_at_offset(off) {
+            if !url.is_empty() {
+                return match kind {
+                    slint_markdown_core::model::MarkerKind::Image => format!("Image: {url}  (Ctrl+Click to open)"),
+                    _ => format!("{url}  (Ctrl+Click to open)"),
+                };
+            }
+            return "Edit link".to_string();
+        }
+        if self.ed.footnote_def_target(off).is_some() {
+            return "Jump to footnote".to_string();
+        }
+        String::new()
     }
 
     fn interactive_at(&mut self, cx: f32, cy: f32) -> bool {
