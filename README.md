@@ -72,7 +72,13 @@ them:
   brackets/quotes auto-pair while typing; bare URLs autolink on space.
   In tables: Tab/Shift-Tab move between cells, Tab in the last cell appends a
   row, Enter moves to the next row, Alt+arrows add/remove rows/columns;
-  column alignments (`:--`/`--:`) render left/center/right.
+  column alignments (`:--`/`--:`) render left/center/right. Enter at the end
+  of a pipe line auto-inserts the `|---|` delimiter row so tables can be
+  built by typing; typing `|` in a cell auto-escapes to `\|`; structural
+  table edits preserve your cell spacing. Clicking a rendered image selects
+  the whole `![alt](url)` construct (blue highlight; Delete removes it).
+  Line-based toolbar ops (heading/list/quote) skip blank lines and convert
+  the block type (list item + H1 → `# one`, not `# - one`).
 - **Headless harness**: a minimal software-renderer platform
   (`src/headless.rs`) plus `src/bin/screenshot.rs` (golden PNGs),
   `src/bin/drive.rs` (scripted typing/keys/clicks with `expect` assertions),
