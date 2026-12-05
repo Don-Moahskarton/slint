@@ -159,10 +159,10 @@ impl Editor {
         self.apply(None, |d, s, c| ops::move_right(d, s, c, select));
     }
     pub fn move_word_left(&mut self, select: bool) {
-        self.apply(None, |d, s, _| ops::move_word_left(d, s, select));
+        self.apply(None, |d, s, c| ops::move_word_left(d, s, c, select));
     }
     pub fn move_word_right(&mut self, select: bool) {
-        self.apply(None, |d, s, _| ops::move_word_right(d, s, select));
+        self.apply(None, |d, s, c| ops::move_word_right(d, s, c, select));
     }
     pub fn move_line_start(&mut self, select: bool) {
         self.apply(None, |d, s, c| ops::move_line_start(d, s, c, select));

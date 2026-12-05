@@ -159,24 +159,32 @@ pub fn move_right(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool)
     }
 }
 
-pub fn move_word_left(doc: &mut Doc, sel: &mut Selection, select: bool) {
+pub fn move_word_left(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
     if !select && !sel.is_empty() {
         sel.collapse(sel.start());
         return;
     }
     let h = doc.text.prev_word_boundary(sel.head);
+    // never land inside concealed markup: snap to the previous visible offset
+    let (_, block) = ctx.block_at(h);
+    let concealed = all_conceal_ranges(&block, &ctx.src);
+    let h = if byte_hidden(&concealed, h) { prev_visible(doc, ctx, h) } else { h };
     sel.head = h;
     if !select {
         sel.anchor = h;
     }
 }
 
-pub fn move_word_right(doc: &mut Doc, sel: &mut Selection, select: bool) {
+pub fn move_word_right(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
     if !select && !sel.is_empty() {
         sel.collapse(sel.end());
         return;
     }
     let h = doc.text.next_word_boundary(sel.head);
+    // never land inside concealed markup: snap to the next visible offset
+    let (_, block) = ctx.block_at(h);
+    let concealed = all_conceal_ranges(&block, &ctx.src);
+    let h = if byte_hidden(&concealed, h) { next_visible(doc, ctx, h) } else { h };
     sel.head = h;
     if !select {
         sel.anchor = h;

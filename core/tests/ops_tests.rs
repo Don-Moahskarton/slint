@@ -1336,3 +1336,17 @@ fn paste_normalizes_crlf() {
     assert_eq!(s, "| ax y z |\n|---|\n| 1 |\n");
 }
 
+
+#[test]
+fn word_movement_skips_concealed_markers() {
+    // "**bold** x": ctrl+left from end must stop at word starts, never
+    // inside the concealed ** markers (0..2 and 6..8)
+    let src = "**bold** x\n";
+    let (s, sel) = run(src, src.len() - 1, |e| e.move_word_left(false));
+    assert_eq!(s, src);
+    assert_eq!(sel.head, 9, "start of x");
+    let (_, sel) = run(src, sel.head, |e| e.move_word_left(false));
+    assert_eq!(sel.head, 2, "start of bold (past the opening **)");
+    let (_, sel) = run(src, 2, |e| e.move_word_right(false));
+    assert_eq!(sel.head, 9, "ctrl+right from bold start skips the closing ** to x");
+}

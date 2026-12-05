@@ -764,6 +764,20 @@ impl Controller {
                 }
                 return EventResult::Accept;
             }
+            // word-wise movement (Ctrl+Left/Right) lives here because this
+            // block otherwise swallows all remaining ctrl combos
+            if is(Key::LeftArrow) {
+                self.ed.move_word_left(shift);
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return EventResult::Accept;
+            }
+            if is(Key::RightArrow) {
+                self.ed.move_word_right(shift);
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return EventResult::Accept;
+            }
             // word-delete: select to the word boundary, then delete the range
             if is(Key::Backspace) {
                 self.ed.move_word_left(true);
