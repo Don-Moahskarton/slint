@@ -144,6 +144,29 @@ caret's own line, so raw Markdown is never visible.
    overlay exists (on the caret's block), so the whole document is rich
    text with a single hidden input surface.
 
+### Editing semantics worth knowing (all in `core/src/ops.rs`, unit-tested)
+
+- Enter is structure-aware: paragraph/heading → blank line (`\n\n`, so the
+  new block really breaks off), list → `\n` + marker copy (ordered items
+  renumber, nested levels restart at 1), quote → `\n` + `> ` copy, code →
+  raw `\n`, table → cell navigation (last row appends a row). Enter at the
+  end of a pipe line that is not a table yet auto-inserts the `|---|`
+  delimiter row, so tables can be built by typing. Backspace at a block's
+  content start un-formats one level (un-heading / un-quote / un-list /
+  outdent); Delete at a line end joins the next line consuming its
+  concealed prefix.
+- Typing in a table cell collapses newlines to spaces and escapes unescaped
+  pipes (`|` → `\|`); structural table edits re-serialize preserving each
+  cell's raw spacing. Backtick auto-pairing never fires next to another
+  backtick, so ` ``` ` fences are typeable; `(` `[` `{` `"` `'` still pair.
+- Reference-style links/images (`[t][l]`, `[t][]`, `[t]`) have their trailing
+  bracket pair concealed (pulldown's tag range covers only the text
+  bracket). Block-level raw HTML is always fully concealed; whitelisted
+  inline tags (`<b> <i> <del> <code>` …) style their content.
+- A single `\n` is a soft break (renders as a continuation space); only a
+  blank line makes a paragraph break. Hard breaks: two+ trailing spaces or a
+  backslash before the newline (the backslash is concealed).
+
 ## 7. Testing strategy
 
 - Headless unit tests for `core` (159 tests in `core/tests/`): offset-mapping
