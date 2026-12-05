@@ -577,6 +577,7 @@ impl Controller {
         };
         let words = src.split_whitespace().count();
         ui.set_status(SharedString::from(format!("Ln {line}, Col {col} · {kind_name} · {words} words")));
+        ui.set_editor_doc_empty(src.trim().is_empty());
         // find bar state
         ui.set_editor_find_visible(self.find_open);
         ui.set_editor_find_query(SharedString::from(self.find_query.as_str()));

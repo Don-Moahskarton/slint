@@ -196,6 +196,8 @@ export component MarkdownEditor inherits Rectangle {
     in-out property <length> hover-tip-x: 0px;
     in-out property <length> hover-tip-y: 0px;
     in-out property <string> status: "";
+    // true when the document has no visible content — shows a placeholder
+    in-out property <bool> doc-empty: false;
     // link editor popup (shown when the caret is inside a link)
     in-out property <MdLinkPopup> link-popup: { visible: false, x: 0px, y: 0px, width: 280px, url: "" };
     in-out property <bool> find-visible: false;
@@ -497,6 +499,17 @@ export component MarkdownEditor inherits Rectangle {
                 for b in root.blocks: Rectangle {
                     x: b.x; y: b.y; width: b.width; height: b.height;
                     background: b.active ? root.theme.active-band : transparent;
+                }
+
+                // placeholder on an empty document (web-editor parity)
+                if root.doc-empty: Text {
+                    x: 12px; y: 10px;
+                    width: parent.width - 24px;
+                    text: "Type here — Markdown renders as you write…";
+                    color: root.theme.text;
+                    opacity: 0.35;
+                    font-size: root.font-size;
+                    wrap: word-wrap;
                 }
 
                 // Single input layer over ALL blocks (content-absolute coords):
