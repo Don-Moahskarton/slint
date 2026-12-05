@@ -309,6 +309,45 @@ pub fn plain_text_to_source(text: &str) -> String {
     out
 }
 
+/// Escape pipes that are not already escaped (`|` -> `\|`, but `\|` stays).
+pub fn escape_unescaped_pipes(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'|' {
+            // count the backslash run immediately before
+            let mut bs = 0;
+            let mut j = i;
+            while j > 0 && b[j - 1] == b'\\' {
+                bs += 1;
+                j -= 1;
+            }
+            if bs % 2 == 0 {
+                out.push('\\');
+            }
+        }
+        // copy the UTF-8 char at i
+        let ch_len = utf8_len_at(b, i);
+        out.push_str(&text[i..i + ch_len]);
+        i += ch_len;
+    }
+    out
+}
+
+fn utf8_len_at(b: &[u8], i: usize) -> usize {
+    let c = b[i];
+    if c < 0x80 {
+        1
+    } else if c >> 5 == 0b110 {
+        2
+    } else if c >> 4 == 0b1110 {
+        3
+    } else {
+        4
+    }
+}
+
 pub fn insert_text(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &mut OpCtx) {
     delete_selection(doc, sel);
     // Pasted text with newlines inside a table cell cannot contain raw
@@ -317,7 +356,11 @@ pub fn insert_text(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &mut OpC
     let in_table = matches!(block.kind, BlockKind::Table { .. });
     let owned: String;
     let text: &str = if in_table {
-        owned = text.replace("\r\n", " ").replace('\n', " ").replace('\r', " ");
+        // a table row is one line: collapse newlines to spaces, and escape
+        // unescaped pipes (`|` -> `\|`) so typed/pasted pipes don't split
+        // the cell — the renderer conceals the backslash and shows `|`
+        let t = text.replace("\r\n", " ").replace('\n', " ").replace('\r', " ");
+        owned = escape_unescaped_pipes(&t);
         &owned
     } else {
         text

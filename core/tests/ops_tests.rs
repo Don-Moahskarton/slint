@@ -633,6 +633,22 @@ fn insert_text_newlines_in_table_become_spaces() {
 }
 
 #[test]
+fn insert_text_pipes_in_table_are_escaped() {
+    let src = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+    let cell = src.find("1").unwrap();
+    // a typed/pasted pipe must not split the cell
+    let (s, _) = run(src, cell, |e| e.insert_text("x|y"));
+    assert!(s.contains("x\\|y"), "pipe escaped: {s}");
+    assert!(s.lines().count() == 3, "table must stay 3 lines, got: {s}");
+    // an already-escaped pipe is not double-escaped
+    let (s2, _) = run(src, cell, |e| e.insert_text("x\\|y"));
+    assert!(s2.contains("x\\|y") && !s2.contains("x\\\\|y"), "no double escape: {s2}");
+    // multibyte text around the pipe stays intact
+    let (s3, _) = run(src, cell, |e| e.insert_text("é|ü"));
+    assert!(s3.contains("é\\|ü"), "utf-8 safe: {s3}");
+}
+
+#[test]
 fn toggle_marker_unwraps_when_selection_includes_markers() {
     let (s, sel) = run_sel("**b**", 0, 5, |e| e.toggle_strong());
     assert_eq!(s, "b");

@@ -976,6 +976,19 @@ impl Controller {
         }
         let old_mid = &old[p..old.len() - s];
         let new_mid = &new_text[p..new_text.len() - s];
+        // inside a table row, escape unescaped pipes in inserted text so the
+        // cell doesn't split (keyboard input already goes through
+        // ops::insert_text; this covers the overlay's own edits: IME, paste)
+        let new_mid_owned: String;
+        let new_mid: &str = {
+            let (_, blk) = self.ed.ctx.block_at(self.ed.sel.head);
+            if matches!(blk.kind, slint_markdown_core::model::BlockKind::Table { .. }) && new_mid.contains('|') {
+                new_mid_owned = slint_markdown_core::ops::escape_unescaped_pipes(new_mid);
+                &new_mid_owned
+            } else {
+                new_mid
+            }
+        };
         // apply to core at the active block; in display mode the diff offsets
         // are display-text offsets and map through the overlay tables
         let bstart = self.overlay_bstart;
