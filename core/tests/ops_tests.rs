@@ -1017,6 +1017,30 @@ fn autopair_brackets_and_quotes() {
 }
 
 #[test]
+fn backtick_pairing_yields_typeable_fences() {
+    // a single backtick still auto-pairs for inline code…
+    let mut ed = Editor::new("");
+    ed.type_char('`');
+    assert_eq!(ed.source(), "``");
+    assert_eq!(ed.sel.head, 1, "caret between the pair");
+    // …typing the closer moves past it…
+    ed.type_char('`');
+    assert_eq!(ed.source(), "``");
+    assert_eq!(ed.sel.head, 2);
+    // …and a third backtick inserts literally, so ``` is typeable as a fence
+    ed.type_char('`');
+    assert_eq!(ed.source(), "```", "fence run is not eaten by pairing");
+    assert_eq!(ed.sel.head, 3);
+    // typing x then a closing backtick makes an inline code span
+    let mut ed2 = Editor::new("");
+    ed2.type_char('`');
+    ed2.type_char('x');
+    ed2.type_char('`');
+    assert_eq!(ed2.source(), "`x`");
+    assert_eq!(ed2.sel.head, 3, "caret moved past the closer");
+}
+
+#[test]
 fn autolink_url_on_space() {
     let mut ed = Editor::new("see \n");
     ed.sel = Selection::caret(4);

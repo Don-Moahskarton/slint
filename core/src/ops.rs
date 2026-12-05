@@ -1772,6 +1772,12 @@ pub fn insert_char_paired(doc: &mut Doc, sel: &mut Selection, ch: char, ctx: &mu
     let Some(close) = closer_of(ch) else {
         return false;
     };
+    // backticks never auto-pair next to another backtick: fence runs
+    // (``` … ```) must be typeable literally, and the closer rule above
+    // already handles typing over an auto-inserted closing backtick
+    if ch == '`' && caret > 0 && b0.get(caret - 1) == Some(&b'`') {
+        return false;
+    }
     let (_, block) = ctx.block_at(caret);
     // no pairing inside code blocks or code spans
     if matches!(block.kind, BlockKind::CodeBlock { .. }) {
