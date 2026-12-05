@@ -70,6 +70,25 @@ fn parse_html_tag(tag: &str) -> Option<HtmlTag> {
 
 /// Merge child ranges and subtract from `outer` to get the marker ranges
 /// (prefix + suffix delimiters) of a construct.
+/// For reference-style links/images (`[text][label]`, `[text][]`, `[text]`),
+/// pulldown's tag range covers only the text bracket; extend it over the
+/// following `[label]` / `[]` (if any) so the whole construct is concealed.
+fn extend_ref_bracket(src: &str, range: Range<usize>) -> Range<usize> {
+    let b = src.as_bytes();
+    let mut end = range.end;
+    if b.get(end) == Some(&b'[') {
+        // find the matching close (no nesting inside a ref label)
+        let mut i = end + 1;
+        while i < b.len() && b[i] != b']' && b[i] != b'\n' {
+            i += 1;
+        }
+        if i < b.len() && b[i] == b']' {
+            end = i + 1;
+        }
+    }
+    range.start..end
+}
+
 fn markers_of(outer: &Range<usize>, children: &[Range<usize>]) -> Vec<ByteRange> {
     let mut ch: Vec<Range<usize>> = children.to_vec();
     ch.retain(|r| r.start >= outer.start && r.end <= outer.end && r.start < r.end);
@@ -410,6 +429,10 @@ impl<'a> ParserState<'a> {
                         self.stack.push(OpenTag::Strikethrough(range, Vec::new()));
                     }
                     Tag::Link { dest_url, .. } => {
+                        // reference-style links: pulldown's range covers only
+                        // the text bracket `[text]`; extend the construct over
+                        // the trailing `[label]` / `[]` so it is concealed too
+                        let range = extend_ref_bracket(&self.src, range);
                         if !dest_url.is_empty() {
                             self.link_urls.insert(range.start, dest_url.to_string());
                         }
@@ -422,6 +445,7 @@ impl<'a> ParserState<'a> {
                         self.stack.push(OpenTag::Link(range.clone(), Vec::new(), range));
                     }
                     Tag::Image { dest_url, .. } => {
+                        let range = extend_ref_bracket(&self.src, range);
                         if !dest_url.is_empty() {
                             self.link_urls.insert(range.start, dest_url.to_string());
                         }

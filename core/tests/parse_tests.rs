@@ -452,3 +452,25 @@ fn escaped_pipe_in_table_cell_concealed() {
     let bs = src.find("\\|").unwrap();
     assert!(c.iter().any(|r| r.start == bs && r.end == bs + 1), "backslash before pipe concealed: {c:?}");
 }
+
+#[test]
+fn collapsed_and_full_ref_link_brackets_are_concealed() {
+    let src = "[a][r1] [b][] [c]\n\n[r1]: https://r1.example\n[b]: https://b.example\n[c]: https://c.example\n";
+    let doc = parse(src);
+    let b = &doc.blocks[0];
+    let conceal = all_conceal_ranges(b, src);
+    // every byte of each construct except the link text is concealed
+    for (label, text) in [("[a][r1]", "a"), ("[b][]", "b"), ("[c]", "c")] {
+        let start = src.find(label).unwrap();
+        let text_at = src.find(text).unwrap();
+        for i in start..start + label.len() {
+            if i < text_at || i >= text_at + text.len() {
+                assert!(
+                    conceal.iter().any(|r| i >= r.start && i < r.end),
+                    "byte {i} ({:?}) of {label:?} concealed, conceal={conceal:?}",
+                    &src[i..i + 1]
+                );
+            }
+        }
+    }
+}
