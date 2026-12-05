@@ -612,8 +612,9 @@ pub fn all_conceal_ranges(block: &Block, src: &str) -> Vec<ByteRange> {
 /// is ever revealed: block prefixes (heading `#`, list `- `/`1. `/`[ ]`,
 /// quote `>`, fences), the rule marker, the table delimiter and pipes, the
 /// setext underline, and all inline markers (`**`, `` ` ``, `[](url)` …) are
-/// always concealed. The only exception is Indent (leading spaces), which
-/// renders as the visible nesting indentation of list/quote lines.
+/// always concealed. Indent (leading spaces) renders as the visible nesting
+/// indentation of a block's first line; on pure-indent continuation lines
+/// (lazy paragraph continuations) it is concealed like any other marker.
 /// `caret` is kept for API compatibility but no longer affects conceal.
 pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<ByteRange> {
     let mut out: Vec<ByteRange> = Vec::new();
@@ -621,15 +622,23 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
     // Block-level prefix tokens, per line. Code blocks are exempt: their
     // content lines are literal (a leading "#" is a comment, not a heading).
     if !matches!(block.kind, BlockKind::CodeBlock { .. }) {
-        for line in &block.lines {
+        for (li, line) in block.lines.iter().enumerate() {
             let line_end = if line.end > line.start && matches!(src.as_bytes().get(line.end - 1), Some(b'\n') | Some(b'\r')) {
                 line.end - 1
             } else {
                 line.end
             };
             let prefix = scan_line_prefix(src, line.start, line_end);
+            // A continuation line (not the block's first line) whose prefix is
+            // ONLY indent is a lazy paragraph continuation: CommonMark strips
+            // that indent, so conceal it — the soft break already renders as a
+            // single space. Lines with a real marker (quote/list/heading) keep
+            // their indent visible as nesting; the first line keeps its indent
+            // as the block's own nesting indentation.
+            let pure_indent = !prefix.tokens.is_empty()
+                && prefix.tokens.iter().all(|t| matches!(t, PrefixToken::Indent(_)));
             for t in &prefix.tokens {
-                if !matches!(t, PrefixToken::Indent(_)) {
+                if !matches!(t, PrefixToken::Indent(_)) || (li > 0 && pure_indent) {
                     out.push(t.range());
                 }
             }

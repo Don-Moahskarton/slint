@@ -333,7 +333,10 @@ impl<'a> ParserState<'a> {
                         self.stack.push(OpenTag::CodeBlock(range, fenced, String::new()));
                     }
                     Tag::HtmlBlock => {
-                        self.start_block(range.clone(), BlockKind::Html);
+                        let bi = self.start_block(range.clone(), BlockKind::Html);
+                        // route the per-line Event::Html markers onto this block
+                        // so the raw tags are always concealed (single-surface rule)
+                        self.inline_target = Some(bi);
                         self.stack.push(OpenTag::HtmlBlock(range));
                     }
                     Tag::Table(alignments) => {
@@ -505,6 +508,7 @@ impl<'a> ParserState<'a> {
                         self.stack.pop();
                     }
                     TagEnd::HtmlBlock => {
+                        self.inline_target = None;
                         self.stack.pop();
                     }
                     TagEnd::Table => {

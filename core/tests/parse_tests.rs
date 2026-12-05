@@ -43,6 +43,42 @@ fn blocks_partition_source() {
 }
 
 #[test]
+fn html_block_is_fully_concealed() {
+    // Single-surface rule: raw HTML block markup must never render.
+    let src = "para\n\n<div class=\"x\">\ninner text\n</div>\n\nafter\n";
+    let doc = parse(src);
+    let hb = doc.blocks.iter().find(|b| matches!(b.kind, BlockKind::Html)).unwrap();
+    let conceal = all_conceal_ranges(hb, src);
+    // every byte of the html block is concealed
+    assert_eq!(conceal.len(), 1);
+    assert_eq!(conceal[0], hb.range.clone(), "whole html block concealed: {conceal:?}");
+    assert!(hb.markers.iter().all(|m| m.kind == MarkerKind::Html));
+    assert!(hb.markers.iter().map(|m| m.range.clone()).fold(hb.range.start..hb.range.start, |mut acc, r| {
+        acc.end = acc.end.max(r.end);
+        acc
+    }).end >= hb.range.end - 1);
+}
+
+#[test]
+fn link_def_gap_lines_are_concealed() {
+    let src = "see [x][a]\n\n[a]: https://a.example \"Title\"\n[b]: https://b.example\n\nend\n";
+    let doc = parse(src);
+    for b in &doc.blocks {
+        if matches!(b.kind, BlockKind::Blank) && b.range.start > 10 {
+            for m in &b.markers {
+                assert_eq!(m.kind, MarkerKind::LinkDef);
+            }
+            let conceal = all_conceal_ranges(b, src);
+            // the def lines themselves are concealed (their newlines may
+            // remain as the blank-line spacing)
+            let covered: usize = conceal.iter().map(|r| r.end - r.start).sum();
+            let line_bytes: usize = b.lines.iter().map(|l| l.end - l.start).sum();
+            assert!(covered >= line_bytes - b.lines.len(), "def lines concealed: {conceal:?} vs lines {:?}", b.lines);
+        }
+    }
+}
+
+#[test]
 fn kinds_basic() {
     let src = "# T\n\npara\n\n- a\n- b\n";
     assert_eq!(kinds(src), vec!["h1", "blank", "para", "blank", "item(Bullet,1)", "item(Bullet,2)"]);
