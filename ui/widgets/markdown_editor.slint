@@ -46,6 +46,7 @@ export struct MdBtn {
 export struct MdImage {
     x: length, y: length, width: length, height: length,
     source: image,
+    selected: bool,
 }
 
 export struct MdBlockView {
@@ -603,10 +604,20 @@ export component MarkdownEditor inherits Rectangle {
                 for b in root.blocks: Rectangle {
                     x: 0; y: 0; width: 0; height: 0;
                     visible: true;
-                    for im in b.images: Image {
+                    for im in b.images: Rectangle {
                         x: im.x; y: im.y; width: im.width; height: im.height;
-                        source: im.source;
-                        image-fit: contain;
+                        // highlight when the image construct is selected
+                        if im.selected: Rectangle {
+                            x: -1px; y: -1px; width: parent.width + 2px; height: parent.height + 2px;
+                            background: root.theme.link.with-alpha(0.25);
+                            border-width: 1px;
+                            border-color: root.theme.link;
+                        }
+                        Image {
+                            x: 0; y: 0; width: parent.width; height: parent.height;
+                            source: im.source;
+                            image-fit: contain;
+                        }
                     }
                     for r in b.runs: Text {
                         x: r.x; y: r.y; width: r.width; height: r.height;

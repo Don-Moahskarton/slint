@@ -282,6 +282,7 @@ impl Controller {
         let src = self.ed.source();
         let parsed = self.ed.ctx.parsed.clone();
         let caret = self.ed.sel.head;
+        let sel = self.ed.sel;
         let font = self.font.clone();
         let width = self.content_width;
         let active_bi = parsed.block_index_for_offset(caret);
@@ -297,7 +298,7 @@ impl Controller {
             let mut h = 0.0f32;
             let paint = self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
                 h = bl.height;
-                paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal)
+                paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel)
             });
             let mut paint = paint;
             paint.h = h;
@@ -1246,8 +1247,40 @@ impl Controller {
         String::new()
     }
 
+    /// If content-absolute (cx, cy) is over a rendered image box, return the
+    /// source range of the whole `![alt](url)` construct (clicking an image
+    /// selects it, web-editor style; Delete then removes it).
+    fn image_construct_at(&mut self, cx: f32, cy: f32) -> Option<std::ops::Range<usize>> {
+        let (bi, x, y) = self.block_at_point(cx, cy)?;
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let font = self.font.clone();
+        let block = parsed.blocks[bi].clone();
+        let layout_w = block_layout_w(self.content_width, &block);
+        self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+            for im in &bl.image_boxes {
+                if x >= im.x && x <= im.x + im.w && y >= im.y && y <= im.y + im.h {
+                    let src_off = bl.disp_to_src.get(im.disp).copied().unwrap_or(block.range.start);
+                    return block
+                        .markers
+                        .iter()
+                        .find(|m| {
+                            m.kind == slint_markdown_core::model::MarkerKind::Image
+                                && m.construct.start <= src_off
+                                && src_off <= m.construct.end
+                        })
+                        .map(|m| m.construct.clone());
+                }
+            }
+            None
+        })
+    }
+
     fn interactive_at(&mut self, cx: f32, cy: f32) -> bool {
         if self.task_checkbox_hit(cx, cy).is_some() {
+            return true;
+        }
+        if self.image_construct_at(cx, cy).is_some() {
             return true;
         }
         let Some((bi, x, y)) = self.block_at_point(cx, cy) else {
@@ -1295,6 +1328,16 @@ impl Controller {
             self.reproject(ui);
             ui.invoke_editor_focus();
             return;
+        }
+        // clicking a rendered image selects the whole image construct
+        // (web-editor behavior: Delete/Backspace then removes it)
+        if !shift && !ctrl && click_count == 1 {
+            if let Some(cr) = self.image_construct_at(cx, cy) {
+                self.ed.sel = Selection::range(cr.start, cr.end);
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return;
+            }
         }
         // clicking empty space below/after the content places the caret at
         // the end of the document
@@ -2036,18 +2079,29 @@ fn paint_block(
     active: bool,
     font: &FontSpec,
     pal: &Palette,
+    sel: &slint_markdown_core::doc::Selection,
 ) -> BlockPaint {
     let bstart = block.range.start;
     let mut runs: Vec<MdRun> = Vec::new();
     let mut images: Vec<MdImage> = Vec::new();
     for im in &bl.image_boxes {
         if let Some(img) = slint_image_for(&im.url) {
+            // the image's source construct: map the box's display offset back
+            // to source and find the Image marker covering it
+            let src_off = bl.disp_to_src.get(im.disp).copied().unwrap_or(bstart);
+            let selected = block
+                .markers
+                .iter()
+                .find(|m| m.kind == slint_markdown_core::model::MarkerKind::Image && m.construct.start <= src_off && src_off <= m.construct.end)
+                .map(|m| sel.start() <= m.construct.start && sel.end() >= m.construct.end)
+                .unwrap_or(false);
             images.push(MdImage {
                 x: len(block_x + im.x),
                 y: len(block_y + im.y),
                 width: len(im.w),
                 height: len(im.h),
                 source: img,
+                selected,
             });
         }
     }
