@@ -1423,3 +1423,37 @@ fn word_movement_skips_concealed_markers() {
     let (_, sel) = run(src, 2, |e| e.move_word_right(false));
     assert_eq!(sel.head, 9, "ctrl+right from bold start skips the closing ** to x");
 }
+
+#[test]
+fn backspace_at_inline_construct_start_unformats() {
+    // caret at the start of the bold text: Backspace removes the `**`
+    // markers, keeps the text (web-editor behavior)
+    let (s, sel) = run("**bold**", 2, |e| e.backspace());
+    assert_eq!(s, "bold");
+    assert_eq!(sel.head, 0);
+    // link: removes `[]()` keeping the text
+    let (s, _) = run("[link](https://x.example)", 1, |e| e.backspace());
+    assert_eq!(s, "link");
+    // code span
+    let (s, _) = run("`code`", 1, |e| e.backspace());
+    assert_eq!(s, "code");
+    // caret in the middle of the opening marker just skips over it
+    let (s, sel) = run("**bold**", 1, |e| e.backspace());
+    assert_eq!(s, "**bold**");
+    assert_eq!(sel.head, 0);
+}
+
+#[test]
+fn delete_at_inline_construct_end_unformats() {
+    let (s, sel) = run("**bold**", 6, |e| e.delete_forward());
+    assert_eq!(s, "bold");
+    assert_eq!(sel.head, 4);
+    let (s, _) = run("[link](https://x.example)", 5, |e| e.delete_forward());
+    assert_eq!(s, "link");
+}
+
+#[test]
+fn backspace_inside_construct_text_deletes_normally() {
+    let (s, _) = run("**bold**", 5, |e| e.backspace());
+    assert_eq!(s, "**bod**");
+}

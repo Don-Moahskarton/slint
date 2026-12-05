@@ -723,7 +723,28 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     let p = doc.text.prev_grapheme_boundary(caret);
     if byte_hidden(&ranges, p) {
         // hidden (concealed) characters cannot be deleted: skip the caret
-        // over the invisible run instead
+        // over the invisible run instead — unless the caret is exactly at
+        // the text start of an inline construct, in which case Backspace
+        // un-formats the construct (removes its markers, keeps the text),
+        // which is the web-editor behavior
+        if let Some(m) = block.markers.iter().find(|m| {
+            inline_text_start(&block.markers, &m.construct) == Some(caret)
+        }) {
+            let c = m.construct.clone();
+            let mut to_delete: Vec<ByteRange> = block
+                .markers
+                .iter()
+                .filter(|mm| mm.construct == c)
+                .map(|mm| mm.range.clone())
+                .collect();
+            to_delete.sort_by_key(|r| r.start);
+            for r in to_delete.iter().rev() {
+                doc.delete(r.clone());
+                sel.collapse(caret_after_delete(caret, r));
+            }
+            ctx.refresh(doc);
+            return;
+        }
         sel.collapse(prev_visible(doc, ctx, caret));
         return;
     }
@@ -732,7 +753,40 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     ctx.refresh(doc);
 }
 
-/// Delete forward (mirror of backspace).
+/// Text-start offset of an inline construct: the end of its first (opening)
+/// marker — e.g. `**` in `**bold**` ends at the `b`. None for non-inline
+/// markers (block prefixes, hard breaks, link defs).
+fn inline_text_start(markers: &[MarkerRange], construct: &ByteRange) -> Option<usize> {
+    markers
+        .iter()
+        .filter(|m| &m.construct == construct)
+        .min_by_key(|m| m.range.start)
+        .filter(|m| is_inline_marker(m.kind))
+        .map(|m| m.range.end)
+}
+
+/// Text-end offset of an inline construct: the start of its last (closing)
+/// marker — e.g. the second `**` in `**bold**` starts at the end of `bold`.
+fn inline_text_end(markers: &[MarkerRange], construct: &ByteRange) -> Option<usize> {
+    markers
+        .iter()
+        .filter(|m| &m.construct == construct)
+        .max_by_key(|m| m.range.end)
+        .filter(|m| is_inline_marker(m.kind))
+        .map(|m| m.range.start)
+}
+
+fn is_inline_marker(kind: MarkerKind) -> bool {
+    matches!(
+        kind,
+        MarkerKind::Strong | MarkerKind::Emphasis | MarkerKind::Strikethrough
+            | MarkerKind::Code | MarkerKind::Link | MarkerKind::Image
+            | MarkerKind::Html | MarkerKind::Footnote
+    )
+}
+
+/// Delete forward (mirror of backspace; at an inline construct's text end it
+/// un-formats the construct).
 pub fn delete_forward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     if !sel.is_empty() {
         delete_selection(doc, sel);
@@ -812,6 +866,26 @@ pub fn delete_forward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     let ranges = conceal_at(ctx, caret);
     let n = doc.text.next_grapheme_boundary(caret);
     if byte_hidden(&ranges, n) {
+        // mirror of backspace: at the text end of an inline construct, Delete
+        // un-formats the construct (removes its markers, keeps the text)
+        if let Some(m) = block.markers.iter().find(|m| {
+            inline_text_end(&block.markers, &m.construct) == Some(caret)
+        }) {
+            let c = m.construct.clone();
+            let mut to_delete: Vec<ByteRange> = block
+                .markers
+                .iter()
+                .filter(|mm| mm.construct == c)
+                .map(|mm| mm.range.clone())
+                .collect();
+            to_delete.sort_by_key(|r| r.start);
+            for r in to_delete.iter().rev() {
+                doc.delete(r.clone());
+                sel.collapse(caret_after_delete(caret, r));
+            }
+            ctx.refresh(doc);
+            return;
+        }
         // hidden (concealed) characters cannot be deleted: skip the caret
         // past the invisible run instead
         sel.collapse(next_visible(doc, ctx, caret));
