@@ -3,6 +3,7 @@
 
 use slint_markdown_core::doc::Selection;
 use slint_markdown_core::layout::*;
+use slint_markdown_core::model::all_conceal_ranges;
 use slint_markdown_core::parse::parse;
 use std::time::Instant;
 
@@ -144,6 +145,19 @@ fn soft_breaks_render_as_continuation_hard_breaks_keep_line_break() {
     let p2 = parse(src2);
     let dt2 = eng.with_block(src2, &p2, 0, 400.0, &font, None, |bl| bl.display_text.clone());
     assert!(dt2.contains("aaa\nbbb") || dt2.contains("aaa \nbbb"), "hard break preserved: {dt2:?}");
+    // hard break (backslash at end of line): backslash concealed, newline kept as a real break
+    let src3 = "line one\\\nline two\n";
+    let p3 = parse(src3);
+    let b3 = &p3.blocks[0];
+    let conceal = all_conceal_ranges(b3, src3);
+    assert!(conceal.iter().any(|r| &src3[r.start..r.end] == "\\"), "backslash concealed: {conceal:?}");
+    let (dt3, h3, nlines) = eng.with_block(src3, &p3, 0, 400.0, &font, None, |bl| {
+        (bl.display_text.clone(), bl.height, bl.layout.len())
+    });
+    assert!(dt3.contains("line one\nline two"), "newline kept in display: {dt3:?}");
+    assert!(!dt3.contains('\\'), "no backslash in display: {dt3:?}");
+    assert_eq!(nlines, 2, "hard break lays out as two lines");
+    assert!(h3 > 30.0, "two lines tall: {h3}");
 }
 
 #[test]
