@@ -461,6 +461,39 @@ fn table_enter_on_last_row_appends_row() {
 }
 
 #[test]
+fn enter_on_pipe_line_auto_inserts_delimiter_row() {
+    // typing a table header row + Enter must auto-complete the delimiter
+    // (web-editor parity), with a column count matching the header's pipes
+    let (s, sel) = run("| a | b | c |\n", 13, |e| e.newline());
+    assert_eq!(s, "| a | b | c |\n|---|---|---|\n", "delimiter auto-inserted: {s:?}");
+    assert_eq!(sel.head, 13 + 1 + "|---|---|---|".len(), "caret at end of delimiter");
+    // a second Enter (now a real table) appends a body row and keeps the
+    // header's original spacing
+    let (s2, sel2) = run(&s, sel.head, |e| e.newline());
+    assert!(s2.starts_with("| a | b | c |\n"), "header spacing preserved: {s2:?}");
+    assert_eq!(s2.lines().count(), 3, "body row appended: {s2:?}");
+    assert!(sel2.head > s2.find("---").unwrap());
+    // a plain paragraph line is unaffected
+    let (s3, _) = run("hello", 5, |e| e.newline());
+    assert_eq!(s3, "hello\n\n");
+    // a delimiter-looking line alone does not auto-table
+    let (s4, _) = run("|---|---|", 9, |e| e.newline());
+    assert_eq!(s4, "|---|---|\n\n");
+}
+
+#[test]
+fn table_structural_edits_preserve_cell_spacing() {
+    // add a row: existing cells keep their raw spacing, only the delimiter
+    // is regenerated compactly
+    let src = "| a  | b |\n| --- | --- |\n| 1  | 2 |\n";
+    let cell_1 = src.find("1").unwrap();
+    let (s, _) = run(src, cell_1, |e| e.table_enter());
+    assert!(s.contains("| a  | b |"), "header raw spacing kept: {s:?}");
+    assert!(s.contains("| 1  | 2 |"), "body raw spacing kept: {s:?}");
+    assert!(s.contains("|---|---|"), "delimiter regenerated compactly: {s:?}");
+}
+
+#[test]
 fn table_tab_navigates_cells() {
     let src = "| a | b |\n|---|---|\n| 1 | 2 |\n";
     let cell_a = src.find("a").unwrap();

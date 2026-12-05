@@ -14,6 +14,10 @@ pub struct Cell {
     /// Range of the trimmed content (what the user edits).
     pub content: ByteRange,
     pub text: String,
+    /// Raw untrimmed source text of the cell. Structural edits (add/remove
+    /// row/column) re-serialize from this so the user's own spacing survives;
+    /// empty for synthesized cells (new row/column).
+    pub raw: String,
 }
 
 impl Cell {
@@ -79,7 +83,7 @@ fn make_cell(src: &str, range: ByteRange) -> Cell {
     // content range = the trimmed region within the raw cell range
     let lead = raw.len() - raw.trim_start_matches([' ', '\t', '\r']).len();
     let content = range.start + lead..range.start + lead + trimmed.len();
-    Cell { range, content, text: trimmed.to_string() }
+    Cell { range, content, text: trimmed.to_string(), raw: raw.to_string() }
 }
 
 /// Parse the table `block` into a grid. Returns None if not a table.
@@ -154,9 +158,15 @@ pub fn serialize_table(grid: &TableGrid) -> String {
             widths[ci] = widths[ci].max(cell.text.chars().count().max(3));
         }
     }
-    let fmt_cell = |text: &str, ci: usize| -> String {
+    let fmt_cell = |cell: &Cell, ci: usize| -> String {
+        // preserve the cell's original raw text (user's spacing) on
+        // structural edits; only synthesized cells get padded
+        if !cell.raw.is_empty() {
+            return cell.raw.clone();
+        }
+        let text = &cell.text;
         let w = widths[ci];
-        let pad = w.saturating_sub(text.len());
+        let pad = w.saturating_sub(text.chars().count());
         match aligns.get(ci) {
             Some(ColumnAlign::Right) => format!("{}{} ", " ".repeat(pad), text),
             Some(ColumnAlign::Center) => {
@@ -171,21 +181,20 @@ pub fn serialize_table(grid: &TableGrid) -> String {
     if let Some(header) = grid.rows.first() {
         out.push('|');
         for ci in 0..ncols {
-            let text = header.get(ci).map(|c| c.text.as_str()).unwrap_or("");
-            out.push_str(&format!("{}|", fmt_cell(text, ci)));
+            let cell = header.get(ci);
+            out.push_str(&format!("{}|", cell.map(|c| fmt_cell(c, ci)).unwrap_or_else(|| "   ".to_string())));
         }
         out.push('\n');
     }
-    // delimiter: each cell is exactly w chars of dashes/colons + one trailing
-    // space, matching the w+1 width of fmt_cell output
+    // delimiter: fixed standard cells per alignment (markdown does not
+    // require the delimiter to match column widths)
     out.push('|');
     for ci in 0..ncols {
-        let w = widths[ci].max(3);
         let cell = match aligns.get(ci) {
-            Some(ColumnAlign::Left) => format!(":{} ", "-".repeat(w - 1)),
-            Some(ColumnAlign::Right) => format!("{}: ", "-".repeat(w - 1)),
-            Some(ColumnAlign::Center) => format!(":{}: ", "-".repeat(w.saturating_sub(2))),
-            _ => format!("{} ", "-".repeat(w)),
+            Some(ColumnAlign::Left) => ":--",
+            Some(ColumnAlign::Right) => "--:",
+            Some(ColumnAlign::Center) => ":-:",
+            _ => "---",
         };
         out.push_str(&format!("{}|", cell));
     }
@@ -194,8 +203,8 @@ pub fn serialize_table(grid: &TableGrid) -> String {
     for row in grid.rows.iter().skip(1) {
         out.push('|');
         for ci in 0..ncols {
-            let text = row.get(ci).map(|c| c.text.as_str()).unwrap_or("");
-            out.push_str(&format!("{}|", fmt_cell(text, ci)));
+            let cell = row.get(ci);
+            out.push_str(&format!("{}|", cell.map(|c| fmt_cell(c, ci)).unwrap_or_else(|| "   ".to_string())));
         }
         out.push('\n');
     }
@@ -260,6 +269,7 @@ pub fn add_row(grid: &mut TableGrid, ri: usize) {
             range: 0..0,
             content: 0..0,
             text: String::new(),
+            raw: String::new(),
         })
         .collect();
     let at = (ri + 1).min(grid.rows.len());
@@ -285,7 +295,7 @@ pub fn add_column(grid: &mut TableGrid, ci: usize) {
     for row in &mut grid.rows {
         row.insert(
             at,
-            Cell { range: 0..0, content: 0..0, text: String::new() },
+            Cell { range: 0..0, content: 0..0, text: String::new(), raw: String::new() },
         );
     }
     let mut aligns = grid.alignments.clone();

@@ -467,6 +467,44 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             // Paragraph / Blank / Rule / Html / FootnoteDef
             let has_quote = prefix.quotes().next().is_some();
             let content_empty = caret <= content_start && ctx.src[content_start..le].trim().is_empty();
+            // Table auto-complete (web-editor parity): the caret at the end
+            // of a line whose content starts with `|` but which is not a
+            // table yet (no delimiter row follows) — insert the delimiter
+            // row with a matching column count, so the table forms and
+            // further Enters add body rows via the Table branch.
+            if caret >= le && !has_quote && prefix.tokens.iter().all(|t| matches!(t, PrefixToken::Indent(_))) {
+                let content = &ctx.src[content_start..le];
+                if content.starts_with('|') && !content.bytes().all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t')) {
+                    let b = ctx.src.as_bytes();
+                    let mut cols = 0usize;
+                    let mut i = content_start;
+                    while i < le {
+                        if b[i] == b'|' {
+                            let mut bs = 0;
+                            let mut j = i;
+                            while j > content_start && b[j - 1] == b'\\' {
+                                bs += 1;
+                                j -= 1;
+                            }
+                            if bs % 2 == 0 {
+                                cols += 1;
+                            }
+                        }
+                        i += 1;
+                    }
+                    if cols >= 2 {
+                        let mut delim = String::from("|");
+                        for _ in 1..cols {
+                            delim.push_str("---|");
+                        }
+                        doc.insert(at, "\n");
+                        doc.insert(at + 1, &delim);
+                        sel.collapse(at + 1 + delim.len());
+                        ctx.refresh(doc);
+                        return;
+                    }
+                }
+            }
             if has_quote && content_empty && caret <= content_start {
                 // exit the quote: remove one quote token (the first)
                 if let Some(qr) = prefix.quotes().next().cloned() {
@@ -1509,7 +1547,13 @@ pub fn table_enter(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usiz
     let block = ctx.parsed.blocks[bi].clone();
     let Some(grid) = table::parse_table(&ctx.src, &block) else { return };
     let off = sel.head;
-    let (r, c) = table::cell_at(&grid, off).unwrap_or((0, 0));
+    // caret on the delimiter row: treat as the header's first cell so the
+    // appended body row is entered at its first column
+    let (r, c) = if off >= grid.delimiter.start && off <= grid.delimiter.end {
+        (0, 0)
+    } else {
+        table::cell_at(&grid, off).unwrap_or((0, 0))
+    };
     if r + 1 < grid.nrows() {
         // just move — no source change
         let target = grid.rows[r + 1][c.min(grid.rows[r + 1].len() - 1)].content.start;
@@ -1595,7 +1639,7 @@ pub fn insert_table(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, rows: u
         rows: (0..=rows)
             .map(|_| {
                 (0..cols)
-                    .map(|_| table::Cell { range: 0..0, content: 0..0, text: String::new() })
+                    .map(|_| table::Cell { range: 0..0, content: 0..0, text: String::new(), raw: String::new() })
                     .collect()
             })
             .collect(),
