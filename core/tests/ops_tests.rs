@@ -1483,3 +1483,34 @@ fn backspace_never_touches_concealed_fence_bytes() {
     let (s, _) = run("()", 1, |e| e.backspace());
     assert_eq!(s, "");
 }
+
+#[test]
+fn line_block_ops_skip_blank_lines() {
+    // applying a bullet list to a selection spanning blank lines must not
+    // turn the blank lines into empty list items
+    let src = "one\n\ntwo\n\nthree\n";
+    let (s, _) = run_sel(src, 0, src.len(), |e| e.toggle_bullet_list());
+    assert_eq!(s, "- one\n\n- two\n\n- three\n", "blank lines stay blank: {s:?}");
+    // heading likewise
+    let (s, _) = run_sel(src, 0, src.len(), |e| e.set_heading(2));
+    assert_eq!(s, "## one\n\n## two\n\n## three\n");
+    // quote likewise
+    let (s, _) = run_sel(src, 0, src.len(), |e| e.toggle_quote());
+    assert_eq!(s, "> one\n\n> two\n\n> three\n");
+}
+
+#[test]
+fn block_type_conversion_removes_old_marker() {
+    // list item -> heading drops the bullet; heading -> list drops the '#'
+    let (s, _) = run("- one\n", 0, |e| e.set_heading(1));
+    assert_eq!(s, "# one\n", "bullet removed on heading: {s:?}");
+    let (s, _) = run("# one\n", 0, |e| e.toggle_bullet_list());
+    assert_eq!(s, "- one\n", "heading marker removed on list: {s:?}");
+    // cycle through levels
+    let (s, _) = run("# one\n", 0, |e| e.cycle_heading());
+    assert_eq!(s, "## one\n");
+    let mut ed = Editor::new("###### one\n");
+    ed.sel = Selection::caret(0);
+    ed.cycle_heading();
+    assert_eq!(ed.source(), "one\n", "H6 cycles back to paragraph");
+}

@@ -1298,6 +1298,15 @@ fn selected_lines(ctx: &OpCtx, sel: &Selection) -> Vec<ByteRange> {
     out
 }
 
+/// True for a fully blank line (no prefix markers, no content) — toolbar
+/// block ops (heading/list/quote) skip these, like web editors: applying a
+/// list to a selection must not turn blank separator lines into empty items.
+fn line_is_blank(src: &str, line: &ByteRange) -> bool {
+    let le = line_end_no_nl(src, line);
+    let prefix = scan_line_prefix(src, line.start, le);
+    prefix.tokens.is_empty() && src[line.start..le].trim().is_empty()
+}
+
 /// Set the heading level of all selected lines (0 = remove heading).
 /// Cycle the heading level of the selected lines: paragraph -> H1 -> H2 ->
 /// ... -> H6 -> paragraph. (GUI button for changing the header level.)
@@ -1316,12 +1325,24 @@ pub fn set_heading(doc: &mut Doc, sel: &mut Selection, level: u8, ctx: &mut OpCt
     let lines = selected_lines(ctx, sel);
     // process last-to-first so earlier offsets stay valid
     for line in lines.iter().rev() {
+        if line_is_blank(&ctx.src, line) {
+            continue;
+        }
         let le = line_end_no_nl(&ctx.src, line);
         let prefix = scan_line_prefix(&ctx.src, line.start, le);
         let mut edits: Vec<(usize, usize, usize)> = Vec::new();
         // remove existing heading token
         if let Some((hr, _)) = prefix.heading() {
             edits.push((hr.start, hr.end - hr.start, 0));
+        }
+        // block-type conversion: a list item becoming a heading loses its
+        // bullet/number marker (web editors convert the block, not nest)
+        if let Some((mr, _, task)) = prefix.list_marker() {
+            let mut r = mr.clone();
+            if let Some(t) = task {
+                r.end = r.end.max(t.end);
+            }
+            edits.push((r.start, r.end - r.start, 0));
         }
         // insertion point: after the last quote token, else after indent, else line start
         let insert_at = prefix
@@ -1365,8 +1386,20 @@ pub fn toggle_list(doc: &mut Doc, sel: &mut Selection, target: ListKind, ctx: &m
     let lines = selected_lines(ctx, sel);
     let mut touched_block: Option<usize> = None;
     for line in lines.iter().rev() {
+        if line_is_blank(&ctx.src, line) {
+            continue;
+        }
         let le = line_end_no_nl(&ctx.src, line);
-        let prefix = scan_line_prefix(&ctx.src, line.start, le);
+        let mut prefix = scan_line_prefix(&ctx.src, line.start, le);
+        // block-type conversion: a heading becoming a list item loses its `#`
+        if let Some((hr, _)) = prefix.heading() {
+            doc.delete(hr.clone());
+            sel.anchor = shift_offset(sel.anchor, &[(hr.start, hr.end - hr.start, 0)]);
+            sel.head = shift_offset(sel.head, &[(hr.start, hr.end - hr.start, 0)]);
+            ctx.refresh(doc);
+            let le2 = line_end_no_nl(&ctx.src, line);
+            prefix = scan_line_prefix(&ctx.src, line.start, le2);
+        }
         let mut edits: Vec<(usize, usize, usize)> = Vec::new();
         let insert_at = prefix
             .quotes()
@@ -1452,6 +1485,9 @@ pub fn toggle_list(doc: &mut Doc, sel: &mut Selection, target: ListKind, ctx: &m
 pub fn toggle_quote(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     let lines = selected_lines(ctx, sel);
     for line in lines.iter().rev() {
+        if line_is_blank(&ctx.src, line) {
+            continue;
+        }
         let le = line_end_no_nl(&ctx.src, line);
         let prefix = scan_line_prefix(&ctx.src, line.start, le);
         let first_quote = prefix.quotes().next().cloned();
