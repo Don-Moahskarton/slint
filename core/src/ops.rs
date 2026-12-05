@@ -621,6 +621,13 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         }
         // merge with previous line
         if caret > 0 && ctx.src.as_bytes().get(caret - 1) == Some(&b'\n') {
+            // never merge across a concealed newline (e.g. the one after an
+            // opening fence) — that would fuse the fence into the content
+            let cranges = conceal_at(ctx, caret);
+            if byte_hidden(&cranges, caret - 1) {
+                sel.collapse(prev_visible(doc, ctx, caret));
+                return;
+            }
             // if the previous line ends in a hard break (two+ spaces or a
             // backslash before the newline), remove the whole break at once
             let b = ctx.src.as_bytes();
@@ -692,16 +699,21 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         return;
     }
 
-    // backspace over an empty auto-pair deletes both characters
+    // backspace over an empty auto-pair deletes both characters — but only
+    // when the opener is actually visible (a concealed fence backtick or
+    // marker next to another delimiter must never look like a pair)
     let doc_len = doc.text.len();
     if sel.is_empty() && caret >= 1 && caret < doc_len {
         let b = ctx.src.as_bytes();
         if let Some(close) = closer_of(b[caret - 1] as char) {
             if b[caret] as char == close {
-                doc.delete(caret - 1..caret + 1);
-                sel.collapse(caret - 1);
-                ctx.refresh(doc);
-                return;
+                let pranges = conceal_at(ctx, caret);
+                if !byte_hidden(&pranges, caret - 1) {
+                    doc.delete(caret - 1..caret + 1);
+                    sel.collapse(caret - 1);
+                    ctx.refresh(doc);
+                    return;
+                }
             }
         }
     }

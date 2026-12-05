@@ -1457,3 +1457,29 @@ fn backspace_inside_construct_text_deletes_normally() {
     let (s, _) = run("**bold**", 5, |e| e.backspace());
     assert_eq!(s, "**bod**");
 }
+
+#[test]
+fn backspace_never_touches_concealed_fence_bytes() {
+    // inside a fence in a list item: no backspace position on the fence line
+    // may modify the source (concealed bytes are skipped, not deleted — and
+    // a concealed backtick pair must not look like an empty auto-pair)
+    let src = "- list with fence:\n\n  ```rust\n  fn in_list() {}\n  ```\n\nafter\n";
+    for at in [20usize, 21, 22, 23, 24, 25, 30, 31] {
+        let (s, _) = run(src, at, |e| e.backspace());
+        assert_eq!(s, src, "backspace at {at} must not modify concealed fence bytes");
+    }
+    // top-level fence likewise
+    let src2 = "```rust\nfn x() {}\n```\n";
+    for at in [1usize, 2, 3, 4] {
+        let (s, _) = run(src2, at, |e| e.backspace());
+        assert_eq!(s, src2, "top-level fence backspace at {at}");
+    }
+    // merging two CONTENT lines inside a fence still works
+    let src3 = "```\nab\ncd\n```\n";
+    let at = src3.find("cd").unwrap();
+    let (s, _) = run(src3, at, |e| e.backspace());
+    assert_eq!(s, "```\nabcd\n```\n", "content line merge inside fence: {s:?}");
+    // a real empty auto-pair still deletes both chars
+    let (s, _) = run("()", 1, |e| e.backspace());
+    assert_eq!(s, "");
+}
