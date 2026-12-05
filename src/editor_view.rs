@@ -1912,7 +1912,7 @@ fn grid_columns(grid: &slint_markdown_core::table::TableGrid, font: &FontSpec) -
     let mut col_w = vec![0f32; ncols];
     for row in &grid.rows {
         for (ci, cell) in row.iter().enumerate() {
-            col_w[ci] = col_w[ci].max(cell.text.trim().chars().count() as f32 * char_w + pad);
+            col_w[ci] = col_w[ci].max(cell.display_text().chars().count() as f32 * char_w + pad);
         }
     }
     let mut col_x = vec![0f32; ncols];
@@ -1962,7 +1962,7 @@ fn table_x_at(
     let (bx, _, _, _) = bl.caret_rect(cell.content.start, bstart);
     let (ox, _, _, _) = bl.caret_rect(off, bstart);
     let char_w = font.size * 0.55;
-    let align_off = table_align_off(grid, ci, cell.text.trim(), cw - pad, char_w);
+    let align_off = table_align_off(grid, ci, &cell.display_text(), cw - pad, char_w);
     Some((cx + pad / 2.0 + align_off + (ox - bx), ly, lh))
 }
 
@@ -2005,7 +2005,7 @@ fn table_hit(
     }
     let cell = grid.rows.get(ri)?.get(ci)?;
     let char_w = font.size * 0.55;
-    let align_off = table_align_off(grid, ci, cell.text.trim(), col_w[ci] - pad, char_w);
+    let align_off = table_align_off(grid, ci, &cell.display_text(), col_w[ci] - pad, char_w);
     let cell_disp_x = col_x[ci] + pad / 2.0 + align_off;
     let (bx, _, _, _) = bl.caret_rect(cell.content.start, bstart);
     let target = bx + (x - cell_disp_x);
@@ -2230,7 +2230,7 @@ fn paint_block(
                     ri += 1;
                     let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
                     for (ci, cell) in row.iter().enumerate() {
-                        let text = cell.text.trim();
+                        let text = cell.display_text();
                         if text.is_empty() {
                             continue;
                         }

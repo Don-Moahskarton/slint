@@ -391,3 +391,28 @@ fn inline_html_nested_and_unclosed() {
     let plain_block = doc2.blocks.iter().find(|b| b.kind == BlockKind::Paragraph && src2[b.range.clone()].contains("plain")).unwrap();
     assert!(plain_block.inlines.iter().all(|sp| !sp.style.bold));
 }
+
+#[test]
+fn atx_closing_hashes_concealed() {
+    let src = "# Title ##\n\n## C# rocks\n";
+    let doc = parse(src);
+    let h = &doc.blocks[0];
+    let c = conceal_ranges(h, src, None);
+    let closing = src.find("##").unwrap(); // "# Title ##": opener is a single #, so this is the closing pair
+    assert!(c.iter().any(|r| r.start == closing), "closing hashes concealed: {c:?}");
+    // "# C# rocks": the # inside content is NOT a closing sequence
+    let h2 = &doc.blocks[2];
+    let c2 = conceal_ranges(h2, src, None);
+    let hash = src.rfind('#').unwrap();
+    assert!(!c2.iter().any(|r| r.start <= hash && r.end > hash), "content # stays visible");
+}
+
+#[test]
+fn escaped_pipe_in_table_cell_concealed() {
+    let src = "| a \\| b | c |\n|---|---|\n| x | y |\n";
+    let doc = parse(src);
+    let t = doc.blocks.iter().find(|b| matches!(b.kind, BlockKind::Table { .. })).unwrap();
+    let c = conceal_ranges(t, src, None);
+    let bs = src.find("\\|").unwrap();
+    assert!(c.iter().any(|r| r.start == bs && r.end == bs + 1), "backslash before pipe concealed: {c:?}");
+}

@@ -16,6 +16,14 @@ pub struct Cell {
     pub text: String,
 }
 
+impl Cell {
+    /// Text as rendered: escaped pipes `\|` display as literal `|` (the
+    /// backslash itself is concealed by the block-level conceal ranges).
+    pub fn display_text(&self) -> String {
+        self.text.trim().replace("\\|", "|")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TableGrid {
     /// Range of the whole table block.

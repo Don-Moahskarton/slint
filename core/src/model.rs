@@ -685,6 +685,43 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
         }
         out.push(title_end..block.range.end);
     }
+    // ATX heading: a closing sequence of `#`s at the end of the title line
+    // (`# Title ##`) is markup too — conceal it (only when preceded by
+    // whitespace, so `# C#` keeps its content)
+    if matches!(block.kind, BlockKind::Heading { .. }) && block.lines.len() == 1 {
+        let line = &block.lines[0];
+        let mut e = line.end;
+        while e > line.start && matches!(src.as_bytes().get(e - 1), Some(b'\n') | Some(b'\r')) {
+            e -= 1;
+        }
+        let mut s = e;
+        while s > line.start && src.as_bytes().get(s - 1) == Some(&b'#') {
+            s -= 1;
+        }
+        if e > s && s > line.start && matches!(src.as_bytes().get(s - 1), Some(b' ') | Some(b'\t')) {
+            out.push(s..e);
+        }
+    }
+    // Table cells: an escaped pipe `\|` renders as a literal `|` — conceal
+    // the backslash (odd run of backslashes before a pipe = escaped)
+    if matches!(block.kind, BlockKind::Table { .. }) {
+        let b = src.as_bytes();
+        let mut i = block.range.start;
+        while i + 1 < block.range.end {
+            if b[i] == b'\\' && b[i + 1] == b'|' {
+                let mut bs = 0;
+                let mut j = i;
+                while j > block.range.start && b[j - 1] == b'\\' {
+                    bs += 1;
+                    j -= 1;
+                }
+                if bs % 2 == 1 {
+                    out.push(i..i + 1);
+                }
+            }
+            i += 1;
+        }
+    }
 
     // Inline markers: always concealed.
     for m in &block.markers {
