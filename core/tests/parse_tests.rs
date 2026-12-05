@@ -474,3 +474,31 @@ fn collapsed_and_full_ref_link_brackets_are_concealed() {
         }
     }
 }
+
+#[test]
+fn fence_inside_list_item_is_its_own_indented_block() {
+    let src = "- list with fence:\n\n  ```rust\n  fn in_list() {}\n  ```\n\nafter\n";
+    let doc = parse(src);
+    // blocks partition the source
+    let mut covered = 0;
+    for b in &doc.blocks {
+        assert_eq!(b.range.start, covered);
+        covered = b.range.end;
+    }
+    assert_eq!(covered, src.len());
+    // the list item is its own block, the fence another (indented via containers)
+    let item = doc.blocks.iter().find(|b| matches!(b.kind, BlockKind::ListItem { .. })).unwrap();
+    assert!(src[item.range.start..item.range.end].contains("list with fence:"));
+    assert!(!src[item.range.start..item.range.end].contains("```"));
+    let code = doc.blocks.iter().find(|b| matches!(b.kind, BlockKind::CodeBlock { .. })).unwrap();
+    assert!(src[code.range.start..code.range.end].contains("```rust"));
+    assert!(code.containers.iter().any(|c| *c == Container::List), "fence block carries the list container: {:?}", code.containers);
+    // the list line is NOT inside the code block, and the code content does
+    // not leak the container indent
+    let conceal = all_conceal_ranges(code, src);
+    let content_line = code.lines.iter().find(|l| src[l.start..l.end].contains("fn in_list")).unwrap();
+    let lead = content_line.start..content_line.start + 2;
+    assert!(conceal.iter().any(|r| r.start <= lead.start && r.end >= lead.end), "container indent concealed: {conceal:?}");
+    // paragraph after the list is intact
+    assert!(doc.blocks.iter().any(|b| matches!(b.kind, BlockKind::Paragraph) && src[b.range.start..b.range.end].contains("after")));
+}

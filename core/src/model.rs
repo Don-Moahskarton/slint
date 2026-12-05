@@ -557,6 +557,24 @@ impl ParsedDoc {
 // Conceal / reveal
 // ---------------------------------------------------------------------------
 
+/// Leading-whitespace width of a block's first line — the indent the block
+/// inherited from its containers (list item content indent, quote padding).
+/// 0 for top-level blocks.
+fn container_indent(src: &str, block: &Block) -> usize {
+    if block.containers.is_empty() {
+        return 0;
+    }
+    let Some(first) = block.lines.first() else { return 0 };
+    let b = src.as_bytes();
+    let mut i = first.start;
+    let mut n = 0;
+    while i < first.end && n < 8 && matches!(b.get(i), Some(b' ') | Some(b'\t')) {
+        i += 1;
+        n += 1;
+    }
+    n
+}
+
 /// Compute the source ranges to conceal (render zero-width) for `block`,
 /// given the caret position (`None` = caret elsewhere → conceal everything).
 ///
@@ -662,14 +680,33 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
                 }
                 out.push(cf);
             }
-            // indented (non-fenced) code blocks: the leading 4 spaces are the
-            // block marker, not content — conceal them so the code starts at
-            // the left edge like a fenced block
-            if !fenced {
+            // strip the container indent (block inside a list/quote) so the
+            // code aligns with the container's text; indented (non-fenced)
+            // code additionally has its own 4-space block marker concealed
+            let cont = container_indent(src, block);
+            let cap = if *fenced { cont } else { cont + 4 };
+            for line in &block.lines {
+                let mut i = line.start;
+                let mut n = 0;
+                while i < line.end && n < cap && matches!(src.as_bytes().get(i), Some(b' ') | Some(b'\t')) {
+                    i += 1;
+                    n += 1;
+                }
+                if n > 0 {
+                    out.push(line.start..i);
+                }
+            }
+        }
+        BlockKind::Rule { marker } => out.push(marker.clone()),
+        BlockKind::Table { delimiter, .. } => {
+            out.push(delimiter.clone());
+            // strip the container indent (table inside a list/quote)
+            let cont = container_indent(src, block);
+            if cont > 0 {
                 for line in &block.lines {
                     let mut i = line.start;
                     let mut n = 0;
-                    while i < line.end && n < 4 && matches!(src.as_bytes().get(i), Some(b' ') | Some(b'\t')) {
+                    while i < line.end && n < cont && matches!(src.as_bytes().get(i), Some(b' ') | Some(b'\t')) {
                         i += 1;
                         n += 1;
                     }
@@ -679,8 +716,6 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
                 }
             }
         }
-        BlockKind::Rule { marker } => out.push(marker.clone()),
-        BlockKind::Table { delimiter, .. } => out.push(delimiter.clone()),
         _ => {}
     }
     // Setext headings: the block range spans the title line plus the

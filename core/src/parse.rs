@@ -224,9 +224,14 @@ impl<'a> ParserState<'a> {
 
     /// Start a new leaf block (or absorb into an open item).
     fn start_block(&mut self, range: Range<usize>, kind: BlockKind) -> usize {
-        // Absorb leaf content directly inside a list item into the item block.
+        // Absorb only text-leaf content directly inside a list item into the
+        // item block. Structural sub-blocks (code fence, table, html, heading)
+        // get their own block (with the list in `containers`, so they indent
+        // under the item) — absorbing them would overwrite the item's kind.
         if let Some(bi) = self.open_item {
-            return bi;
+            if matches!(kind, BlockKind::Paragraph | BlockKind::FootnoteDef { .. }) {
+                return bi;
+            }
         }
         let containers = self.containers.clone();
         let bi = self.blocks.len();
@@ -799,9 +804,18 @@ impl<'a> ParserState<'a> {
                 line_end_of(src, b.range.end.saturating_sub(1)).max(b.range.end.min(len))
             };
             if start < cursor {
-                // overlap with previous (shouldn't happen after expansion, but be safe)
+                // overlap with the previous block — happens when a list item
+                // (whose raw range spans the whole item) contains a structural
+                // sub-block (fence/table/heading) that is now its own block:
+                // trim the previous block to end at this block's line start
                 if b.range.start < cursor {
-                    continue;
+                    if let Some(prev) = blocks.last_mut() {
+                        if prev.range.end > start {
+                            prev.range.end = start;
+                            prev.lines = split_lines(src, prev.range.clone());
+                            cursor = start;
+                        }
+                    }
                 }
             }
             // fill gap with blank-line blocks
