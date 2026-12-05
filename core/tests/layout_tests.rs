@@ -161,6 +161,34 @@ fn soft_breaks_render_as_continuation_hard_breaks_keep_line_break() {
 }
 
 #[test]
+fn image_construct_with_empty_alt_still_lays_out_a_box() {
+    // `![]()` emits no Text event in pulldown, so no inline span carries
+    // style.image — the box must come from the Image marker instead.
+    // Use a data: URI so the test does not depend on any file on disk.
+    // 1x1 red PNG, base64
+    let uri = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let src = format!("![]({uri})\n");
+    let parsed = parse(&src);
+    let mut eng = LayoutEngine::new();
+    let font = FontSpec::sans(14.0);
+    let (dt, boxes) = eng.with_block(&src, &parsed, 0, 894.0, &font, None, |bl| {
+        (bl.display_text.clone(), bl.image_boxes.clone())
+    });
+    assert!(dt.is_empty(), "whole construct replaced by the box: {dt:?}");
+    assert_eq!(boxes.len(), 1, "exactly one image box");
+    assert!(boxes[0].w > 0.0 && boxes[0].h > 0.0, "box has size: {:?}", boxes[0]);
+    // non-empty alt: still exactly one box, surrounding text preserved
+    let src2 = format!("before ![dot]({uri}) after\n");
+    let p2 = parse(&src2);
+    let (dt2, boxes2) = eng.with_block(&src2, &p2, 0, 894.0, &font, None, |bl| {
+        (bl.display_text.clone(), bl.image_boxes.clone())
+    });
+    assert!(dt2.starts_with("before ") && dt2.ends_with(" after"), "text around box kept: {dt2:?}");
+    assert!(!dt2.contains("dot"), "alt text is replaced by the image itself: {dt2:?}");
+    assert_eq!(boxes2.len(), 1, "dedup between inline span and marker");
+}
+
+#[test]
 fn construct_parts_splits_link_and_image() {
     use slint_markdown_core::model::construct_parts;
     let src = "[a](https://x) and ![alt](b.png \"title\")";

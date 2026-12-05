@@ -70,6 +70,7 @@ pub struct BlockLayout {
 }
 
 /// A laid-out inline image box.
+#[derive(Clone, Debug)]
 pub struct ImageBox {
     /// Display byte index the box is anchored at.
     pub disp: usize,
@@ -551,20 +552,37 @@ fn build_block_layout(
     // Inline image constructs that render as real images: the whole
     // `![alt](url)` construct is replaced by an inline box in the display.
     let mut img_constructs: Vec<(std::ops::Range<usize>, String, f32, f32)> = Vec::new();
+    let mut seen: Vec<usize> = Vec::new();
+    // inline spans carry style.image only when the alt text is non-empty
+    // (pulldown emits no Text event for `![]()`), so also scan the image
+    // markers themselves — they always exist and hold the construct range
+    let mut image_constructs: Vec<std::ops::Range<usize>> = Vec::new();
     for sp in &block.inlines {
         if let Some(construct) = &sp.style.image {
-            // resolved URL from pulldown (handles reference-style images),
-            // falling back to parsing the inline `![alt](url)` form
-            let url = link_urls
-                .get(&construct.start)
-                .cloned()
-                .or_else(|| crate::model::construct_parts(src, construct).map(|(_, u)| u));
-            if let Some(url) = url {
-                if crate::image::url_loadable(&url) {
-                    let max_h = font.size * 1.35 * 6.0;
-                    let (w, h) = crate::image::image_box_size(&url, width.max(10.0), max_h);
-                    img_constructs.push((construct.clone(), url, w, h));
-                }
+            image_constructs.push(construct.clone());
+        }
+    }
+    for m in &block.markers {
+        if m.kind == crate::model::MarkerKind::Image {
+            image_constructs.push(m.construct.clone());
+        }
+    }
+    for construct in image_constructs {
+        if seen.contains(&construct.start) {
+            continue;
+        }
+        seen.push(construct.start);
+        // resolved URL from pulldown (handles reference-style images),
+        // falling back to parsing the inline `![alt](url)` form
+        let url = link_urls
+            .get(&construct.start)
+            .cloned()
+            .or_else(|| crate::model::construct_parts(src, &construct).map(|(_, u)| u));
+        if let Some(url) = url {
+            if crate::image::url_loadable(&url) {
+                let max_h = font.size * 1.35 * 6.0;
+                let (w, h) = crate::image::image_box_size(&url, width.max(10.0), max_h);
+                img_constructs.push((construct.clone(), url, w, h));
             }
         }
     }
