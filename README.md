@@ -38,7 +38,7 @@ them:
 - **Find & replace** (Ctrl+F, Ctrl+H): case-insensitive in-document search with
   match highlights, next/previous stepping, replace-one and replace-all;
   matches inside concealed markup are skipped.
-- **File**: open a Markdown file with `markdown-editor-v59.exe <file.md>`; Ctrl+S writes back.
+- **File**: open a Markdown file with `markdown-editor-v60.exe <file.md>`; Ctrl+S writes back.
 - **Triple-click** selects the line's visible content.
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition and clicking a definition's label jumps back to the ref; definitions render in a footnotes section at the end of the document.
 - **Inline HTML**: whitelisted formatting tags (`<b>/<strong>`, `<i>/<em>`, `<del>/<s>`, `<code>`) style their content like web editors; every tag is concealed, and non-whitelisted tags (e.g. `<u>`, `<br>`, comments) are concealed without effect. Block-level HTML stays hidden.
@@ -49,6 +49,8 @@ them:
   or "Toggle task".
 - **Images**: `![alt](path)` renders inline; drag & drop an image file onto the page to insert it at the drop point (or use the **img** toolbar button and type/paste the path in the popup).
 - **Scrollbar** (draggable thumb, click-to-page, auto-hides when content fits) and **zoom** (Ctrl+= / Ctrl+- / Ctrl+Shift+0, toolbar A- / A+ / A0).
+- **Page width presets** (toolbar S / M / L / W or the context menu): the page column is capped to 640/768/960px and centered on a contrasting canvas, or spans the full window (W). Resizing the window re-wraps live in every mode; hit-testing and the caret follow the centered column.
+- **HTML export**: right-click → "Copy as HTML" puts a standalone, theme-matched HTML document on the clipboard; "Export HTML…" writes `<file>.html` next to the open document (same pulldown-cmark pipeline as the view, so the export matches what you see).
 - **Clipboard**: Ctrl+C/X copy the raw Markdown source of the selection; Ctrl+V pastes as a raw source splice — pasted Markdown renders as-is, single newlines are soft breaks (continuation), blank lines make paragraphs, CRLF is normalized; Ctrl+Shift+V pastes as plain text (Markdown metacharacters are escaped, so the text renders literally — inside code blocks it is inserted verbatim).
 - **Editing**: typing, arrows/home/end/page-up/down, word-wise ctrl+arrows,
   shift-selection, backspace/delete (with exit semantics at content start:
@@ -166,7 +168,7 @@ bash build.sh drive [script.txt]     # no script = built-in demo session
 
 ## Testable build
 
-`markdown-editor-v59.exe` at the repo root is a release build of the bench
+`markdown-editor-v60.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).

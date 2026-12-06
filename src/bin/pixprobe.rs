@@ -68,6 +68,46 @@ fn main() {
         }
         return;
     }
+    // vscan <y0> <y1>: for each x, count dark pixels in rows y0..=y1; print
+    // columns with >=70% coverage (caret bar) and the rightmost dark pixel
+    // (painted text edge)
+    if args.get(2).map(|s| s == "vscan").unwrap_or(false) {
+        let y0: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(0);
+        let y1: usize = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(0);
+        let rows = (y1 - y0 + 1).max(1);
+        let mut bars: Vec<usize> = Vec::new();
+        let mut rightmost = 0usize;
+        for x in 0..w {
+            let mut dark = 0;
+            for y in y0..=y1.min(h - 1) {
+                let (r, g, b) = px(x, y);
+                if r < 120 && g < 120 && b < 120 {
+                    dark += 1;
+                }
+            }
+            if dark * 10 >= rows * 7 {
+                bars.push(x);
+            }
+            if dark > 0 && x > rightmost {
+                rightmost = x;
+            }
+        }
+        // group consecutive bar columns
+        let mut groups: Vec<(usize, usize)> = Vec::new();
+        for x in bars {
+            if let Some(g) = groups.last_mut() {
+                if x == g.1 + 1 {
+                    g.1 = x;
+                } else {
+                    groups.push((x, x));
+                }
+            } else {
+                groups.push((x, x));
+            }
+        }
+        println!("vscan rows {y0}..={y1}: bar groups {:?} rightmost-dark={rightmost}", groups);
+        return;
+    }
     // column dump: print color at x=500 for every row where it changes
     if args.get(2).map(|s| s == "col").unwrap_or(false) {
         let x: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(500);

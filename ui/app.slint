@@ -35,6 +35,9 @@ export component AppWindow inherits Window {
     in-out property <string> editor-find-count <=> editor.find-count;
     in-out property <[MdSelRect]> editor-match-rects <=> editor.match-rects;
     in-out property <length> viewport-y <=> editor.viewport-y;
+    in-out property <int> editor-page-mode <=> editor.page-mode;
+    in-out property <length> editor-page-x <=> editor.page-x;
+    in-out property <length> editor-page-width <=> editor.page-width;
     in-out property <int> overlay-cursor <=> editor.overlay-cursor;
     in-out property <int> overlay-anchor <=> editor.overlay-anchor;
     in-out property <int> cursor-position <=> editor.cursor-position;
@@ -76,6 +79,7 @@ export component AppWindow inherits Window {
     callback editor-scroll-page(up: bool);
     callback editor-window-resized(width: length);
     callback editor-save-requested();
+    callback editor-export-html-requested();
     callback editor-find-changed(text: string);
     callback editor-find-next();
     callback editor-find-prev();
@@ -129,6 +133,7 @@ export component AppWindow inherits Window {
         scroll-thumb-dragged(dy, th, hh) => { root.editor-scroll-thumb-dragged(dy, th, hh); }
         scroll-page(u) => { root.editor-scroll-page(u); }
         save-requested() => { root.editor-save-requested(); }
+        export-html-requested() => { root.editor-export-html-requested(); }
         find-changed(t) => { root.editor-find-changed(t); }
         find-next() => { root.editor-find-next(); }
         find-prev() => { root.editor-find-prev(); }

@@ -196,14 +196,19 @@ pub fn wire(
         let app2 = app.clone_strong();
         app.on_editor_action(move |name| {
             let mut save = false;
+            let mut export = false;
             if let Ok(mut c) = c.try_borrow_mut() {
                 c.action(&name.to_string(), &app2);
                 save = c.take_save_requested();
+                export = c.take_export_requested();
             }
             if save {
                 // invoke AFTER the borrow is dropped: the handler may borrow
                 // the controller again (e.g. to read the source for saving)
                 app2.invoke_editor_save_requested();
+            }
+            if export {
+                app2.invoke_editor_export_html_requested();
             }
         });
     }
@@ -265,6 +270,7 @@ pub fn wire(
     }
     {
         let c = controller.clone();
+        let save_path = save_path.clone();
         app.on_editor_save_requested(move || {
             if let Ok(c) = c.try_borrow() {
                 let doc = c.ed.source();
@@ -276,6 +282,27 @@ pub fn wire(
                 match std::fs::write(&target, doc) {
                     Ok(()) => println!("[save] {} bytes -> {}", n, target.display()),
                     Err(e) => eprintln!("[save] failed to write {}: {e}", target.display()),
+                }
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app3 = app.clone_strong();
+        let save_path2 = save_path.clone();
+        app.on_editor_export_html_requested(move || {
+            if let Ok(c) = c.try_borrow() {
+                let dark = app3.get_dark();
+                let src = c.ed.source();
+                let html = slint_markdown_core::html::render_html_ext(&src, dark);
+                let target = save_path2
+                    .borrow()
+                    .clone()
+                    .map(|p| p.with_extension("html"))
+                    .unwrap_or_else(|| std::path::PathBuf::from("document.html"));
+                match std::fs::write(&target, &html) {
+                    Ok(()) => println!("[export-html] {} bytes -> {}", html.len(), target.display()),
+                    Err(e) => eprintln!("[export-html] failed to write {}: {e}", target.display()),
                 }
             }
         });

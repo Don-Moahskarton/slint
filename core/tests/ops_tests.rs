@@ -1218,6 +1218,23 @@ fn tab_indent_restarts_nested_ordered_numbering() {
 }
 
 #[test]
+fn bullet_between_ordered_items_does_not_consume_numbers() {
+    // CommonMark: a bullet item is a DIFFERENT list from an ordered one, so
+    // indenting "2. epsilon" must not renumber "1. delta" to "2."
+    let mut ed = Editor::new("- gamma\n1. delta\n2. epsilon\n");
+    let off = ed.source().find("epsilon").unwrap();
+    ed.sel = Selection::caret(off);
+    ed.indent(false);
+    assert_eq!(ed.source(), "- gamma\n1. delta\n  1. epsilon\n");
+    // same for a marker change '.' -> ')': new list, written start kept
+    let mut ed = Editor::new("1. a\n2. b\n");
+    let off = ed.source().find("b").unwrap();
+    ed.sel = Selection::caret(off);
+    ed.indent(false);
+    assert_eq!(ed.source(), "1. a\n  1. b\n");
+}
+
+#[test]
 fn nested_ordered_lists_number_per_level() {
     let mut ed = Editor::new("1. a\n  1. x\n  2. y\n2. b\n");
     // Enter at end of "  2. y" continues the nested list at 3

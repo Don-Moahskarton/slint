@@ -1711,25 +1711,32 @@ pub fn renumber_list(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: us
     if items.is_empty() {
         return;
     }
-    // Indent-aware numbering: a stack of (indent, next number). A deeper
-    // indent starts a NEW list whose numbering restarts at 1 (WYSIWYG
-    // behavior when indenting an item); the outermost level keeps the start
-    // number written in the source (CommonMark).
+    // Indent-aware numbering: a stack of (indent, ordered, delim, next
+    // number). A deeper indent starts a NEW list whose numbering restarts at
+    // 1 (WYSIWYG behavior when indenting an item); the outermost level keeps
+    // the start number written in the source (CommonMark). A change of
+    // marker type (bullet <-> ordered, or '.' <-> ')') at the same indent
+    // also starts a new list (CommonMark: different marker = different list),
+    // so a bullet line between ordered items must not consume their numbers.
     let base = items[0].indent;
-    let mut stack: Vec<(usize, u32)> = Vec::new();
+    let mut stack: Vec<(usize, bool, char, u32)> = Vec::new();
     let mut edits: Vec<(ByteRange, String)> = Vec::new();
     for m in &items {
-        while stack.last().map(|(ind, _)| *ind > m.indent).unwrap_or(false) {
+        while stack
+            .last()
+            .map(|(ind, ord, d, _)| *ind > m.indent || (*ind == m.indent && (*ord != m.ordered || *d != m.delim)))
+            .unwrap_or(false)
+        {
             stack.pop();
         }
-        let n = if stack.last().map(|(ind, _)| *ind == m.indent).unwrap_or(false) {
+        let n = if stack.last().map(|(ind, _, _, _)| *ind == m.indent).unwrap_or(false) {
             let e = stack.last_mut().unwrap();
-            let n = e.1;
-            e.1 += 1;
+            let n = e.3;
+            e.3 += 1;
             n
         } else {
             let start_n = if m.indent == base { m.written.max(1) } else { 1 };
-            stack.push((m.indent, start_n + 1));
+            stack.push((m.indent, m.ordered, m.delim, start_n + 1));
             start_n
         };
         if m.ordered {

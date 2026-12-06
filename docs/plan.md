@@ -121,6 +121,9 @@ virtualized if documents ever grow large.
   design; images degrade to their alt text.
 - Math (KaTeX-class) and diagrams (Mermaid-class) have no native engine here
   and intentionally degrade to clearly-labeled styled source blocks.
+- **HTML export** (`core/src/html.rs`): "Copy as HTML" / "Export HTML…" run the
+  same pulldown-cmark pipeline into a standalone, theme-matched HTML document —
+  the standard export path of web Markdown editors.
 
 ## 6. Scope ladder (incremental milestones)
 
@@ -169,7 +172,7 @@ caret's own line, so raw Markdown is never visible.
 
 ## 7. Testing strategy
 
-- Headless unit tests for `core` (159 tests in `core/tests/`): offset-mapping
+- Headless unit tests for `core` (187 tests in `core/tests/`): offset-mapping
   invariants, conceal/reveal rules, ops semantics, and Markdown round-trip
   fuzzing — the fuzz invariant is that undoing every edit restores the
   original source byte-exactly and redoing restores the final one.

@@ -114,6 +114,13 @@ pub struct Controller {
     /// set by action("save"); the wiring invokes the callback after dropping
     /// its RefCell borrow (re-entrant invoke would be dropped)
     pending_save: std::cell::Cell<bool>,
+    /// set by action("export-html"); same deferred-callback pattern as save
+    pending_export: std::cell::Cell<bool>,
+    /// last viewport width reported by the widget (the page column may be
+    /// narrower — see `page_mode`)
+    view_width: f32,
+    /// page width preset: 0 = S (640), 1 = M (768), 2 = L (960), 3 = full width
+    pub page_mode: u8,
     /// last pointer press (time, content x, y, click count) for manual
     /// double/triple-click detection
     last_press: Option<(std::time::Instant, f32, f32, u32)>,
@@ -150,6 +157,37 @@ pub struct Controller {
 impl Controller {
     pub fn take_save_requested(&self) -> bool {
         self.pending_save.replace(false)
+    }
+    pub fn take_export_requested(&self) -> bool {
+        self.pending_export.replace(false)
+    }
+    /// Page width preset text-column widths in px (index 3 = full viewport).
+    pub const PAGE_WIDTHS: [f32; 4] = [640.0, 768.0, 960.0, f32::MAX];
+    /// The content width for the current page mode and viewport width:
+    /// full mode uses the whole viewport; preset modes cap the text column
+    /// (plus side padding) and center it via `page_x()`.
+    fn effective_width(&self, view: f32) -> f32 {
+        if self.page_mode == 3 {
+            view
+        } else {
+            (Self::PAGE_WIDTHS[self.page_mode as usize] + PAD_LEFT + PAD_RIGHT).min(view)
+        }
+    }
+    /// Left origin of the centered page column (0 in full-width mode).
+    pub fn page_x(&self) -> f32 {
+        if self.page_mode == 3 {
+            0.0
+        } else {
+            ((self.view_width - self.content_width) / 2.0).max(0.0)
+        }
+    }
+    pub fn set_page_mode(&mut self, mode: u8) {
+        self.page_mode = mode.min(3);
+        let w = self.effective_width(self.view_width);
+        if (self.content_width - w).abs() > 1.0 {
+            self.content_width = w;
+            self.eng.invalidate();
+        }
     }
 }
 
@@ -246,6 +284,9 @@ impl Controller {
             syncing: false,
             last_overlay_text: String::new(),
             pending_save: std::cell::Cell::new(false),
+            pending_export: std::cell::Cell::new(false),
+            view_width: width,
+            page_mode: 3,
             last_press: None,
             hover_interactive: false,
             drag_src: None,
@@ -266,6 +307,8 @@ impl Controller {
     }
 
     pub fn set_width(&mut self, w: f32) {
+        self.view_width = w;
+        let w = self.effective_width(w);
         if (self.content_width - w).abs() > 1.0 {
             self.content_width = w;
             self.eng.invalidate(); // width is in the cache key; drop stale entries
@@ -290,8 +333,12 @@ impl Controller {
         // Per-block layout width depends on indent, so lay out per block.
         let mut paints: Vec<BlockPaint> = Vec::with_capacity(parsed.blocks.len());
         let mut y = PAD_TOP;
+        let page_x = self.page_x();
+        ui.set_editor_page_mode(self.page_mode as i32);
+        ui.set_editor_page_x(len(page_x));
+        ui.set_editor_page_width(len(self.content_width));
         for (i, block) in parsed.blocks.iter().enumerate() {
-            let block_x = block_x_for(block);
+            let block_x = page_x + block_x_for(block);
             let layout_w = block_layout_w(width, block);
             let (top, bottom) = block_spacing(&block.kind, &font);
             let block_y = y + top;
@@ -1075,17 +1122,19 @@ impl Controller {
         let width = self.content_width;
         let caret = self.ed.sel.head;
         let wf = |b: &Block| block_layout_w(width, b);
+        let page_x = self.page_x();
         self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
             let mut acc = PAD_TOP;
             for (i, block) in parsed.blocks.iter().enumerate() {
                 let (top, bottom) = block_spacing(&block.kind, &font);
                 let by = acc + top;
                 let h = layouts.get(i).map(|l| l.height).unwrap_or(0.0);
+                let bx = page_x + block_x_for(block);
                 if cy >= by && cy <= by + h {
-                    return Some((i, cx - block_x_for(block), cy - by));
+                    return Some((i, cx - bx, cy - by));
                 }
                 if cy < by {
-                    return Some((i, cx - block_x_for(block), 0.0));
+                    return Some((i, cx - bx, 0.0));
                 }
                 acc = by + h + bottom;
             }
@@ -1093,7 +1142,7 @@ impl Controller {
             parsed.blocks.last().map(|block| {
                 let i = parsed.blocks.len() - 1;
                 let h = layouts.get(i).map(|l| l.height).unwrap_or(0.0);
-                (i, cx - block_x_for(block), h.max(0.0))
+                (i, cx - page_x - block_x_for(block), h.max(0.0))
             })
         })
     }
@@ -1179,18 +1228,19 @@ impl Controller {
         let wf = |b: &Block| block_layout_w(width, b);
         // content-absolute origin of the block (walk the same stacking as
         // block_at_point)
+        let page_x = self.page_x();
         let (bx, by) = self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
             let mut acc = PAD_TOP;
             for (i, b) in parsed.blocks.iter().enumerate() {
                 let (top, bottom) = block_spacing(&b.kind, &font);
                 let btop = acc + top;
                 if i == bi {
-                    return (block_x_for(b), btop);
+                    return (page_x + block_x_for(b), btop);
                 }
                 let h = layouts.get(i).map(|l| l.height).unwrap_or(0.0);
                 acc = btop + h + bottom;
             }
-            (block_x_for(&parsed.blocks[bi]), acc)
+            (page_x + block_x_for(&parsed.blocks[bi]), acc)
         });
         self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(caret), |bl| {
             for l in &block.lines {
@@ -1732,6 +1782,14 @@ impl Controller {
             items.push(sep());
         }
         items.push(item("Select all", "select-all", true));
+        items.push(sep());
+        items.push(item("Copy as HTML", "copy-html", true));
+        items.push(item("Export HTML…", "export-html", true));
+        items.push(sep());
+        items.push(item("Page: small", "page-s", true));
+        items.push(item("Page: medium", "page-m", true));
+        items.push(item("Page: large", "page-l", true));
+        items.push(item("Page: full width", "page-full", true));
         self.ctx_visible = true;
         ui.set_editor_ctx_items(slint::ModelRc::new(slint::VecModel::from(items)));
         ui.set_editor_ctx_x(len(cx));
@@ -1945,6 +2003,21 @@ impl Controller {
                 // try_borrow would fail — defer to after the borrow drops
                 self.pending_save.set(true);
             }
+            "export-html" => {
+                // same deferred-callback pattern as save
+                self.pending_export.set(true);
+            }
+            "copy-html" => {
+                // export the whole document as standalone HTML to the
+                // clipboard (theme-matched), like "copy as HTML" in web editors
+                let src = self.ed.source();
+                let html = slint_markdown_core::html::render_html_ext(&src, ui.get_dark());
+                clipboard_set(ui, &html);
+            }
+            "page-s" => self.set_page_mode(0),
+            "page-m" => self.set_page_mode(1),
+            "page-l" => self.set_page_mode(2),
+            "page-full" => self.set_page_mode(3),
             "select-all" => self.ed.select_all(),
             "zoom-in" => self.zoom(1.15, ui),
             "zoom-out" => self.zoom(1.0 / 1.15, ui),
@@ -2418,11 +2491,13 @@ fn paint_block(
         _ => {}
     }
 
-    // quote bars (one per container level)
+    // quote bars (one per container level); the left margin of the page
+    // column (page_x + PAD_LEFT) keeps them aligned when the page is centered
+    let margin_x = block_x - block_x_for(block);
     for qi in 0..block.containers.iter().filter(|c| **c == Container::Quote).count() {
         decos.push(MdDeco {
             kind: SharedString::from("bar"),
-            x: len(PAD_LEFT + qi as f32 * INDENT_PX - 8.0),
+            x: len(margin_x + PAD_LEFT + qi as f32 * INDENT_PX - 8.0),
             y: len(block_y),
             width: len(3.0),
             height: len(bl.height),

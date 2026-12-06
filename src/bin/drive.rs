@@ -193,8 +193,35 @@ fn main() {
             }
             "action" => {
                 let name = parts.get(1).copied().unwrap_or("");
-                controller.borrow_mut().action(name, &app);
+                let (save, export) = {
+                    let mut c = controller.borrow_mut();
+                    c.action(name, &app);
+                    (c.take_save_requested(), c.take_export_requested())
+                };
                 headless::pump();
+                // mirror the wiring: deferred callbacks fire after the borrow drops
+                if save {
+                    app.invoke_editor_save_requested();
+                    headless::pump();
+                }
+                if export {
+                    app.invoke_editor_export_html_requested();
+                    headless::pump();
+                }
+            }
+            "pagew" => {
+                // pagew <0-3>: set the page width preset and print geometry
+                let m: u8 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(3);
+                let mut c = controller.borrow_mut();
+                c.set_page_mode(m);
+                c.reproject(&app);
+                headless::pump();
+                println!(
+                    "pagew {m}: page-mode={} page-x={:.1} content-width={:.1}",
+                    app.get_editor_page_mode(),
+                    app.get_editor_page_x() as f32,
+                    c.content_width
+                );
             }
             "linkpopup" => {
                 let lp = app.get_editor_link_popup();
@@ -456,6 +483,65 @@ fn main() {
                 c.reproject(&app);
                 headless::pump();
                 println!("selectrange: sel {:?}", c.ed.sel);
+            }
+            "dblclickat" => {
+                // dblclickat <substr...>: double-click at the glyph of the first
+                // occurrence (like pressat, but two clicks) and print the selection
+                let needle = parts[1..].join(" ");
+                let at = controller.borrow().ed.source().find(&needle).unwrap_or(0);
+                {
+                    let mut c = controller.borrow_mut();
+                    c.ed.sel = slint_markdown_core::doc::Selection::caret(at);
+                    c.reproject(&app);
+                }
+                headless::pump();
+                let caret = app.get_caret();
+                let (cx, cy) = (caret.x as f32 + 2.0, caret.y as f32 + caret.height as f32 / 2.0);
+                controller.borrow_mut().double_click_at(cx, cy, &app);
+                headless::pump();
+                let c = controller.borrow();
+                println!(
+                    "dblclickat {needle:?}: sel {}..{} text={:?}",
+                    c.ed.sel.start(),
+                    c.ed.sel.end(),
+                    &c.ed.source()[c.ed.sel.start()..c.ed.sel.end()]
+                );
+            }
+            "dragto" => {
+                // dragto <from...> <to...>: press at glyph of `from`, drag to glyph
+                // of `to`, release — prints the resulting selection
+                let mut it = parts[1..].iter();
+                let from = it.next().cloned().unwrap_or_default().to_string();
+                let to = it.cloned().collect::<Vec<&str>>().join(" ");
+                let src = controller.borrow().ed.source().to_string();
+                let a = src.find(&from).unwrap_or(0);
+                let b = src.find(&to).unwrap_or(0);
+                let point = |off: usize| -> (f32, f32) {
+                    let mut c = controller.borrow_mut();
+                    c.ed.sel = slint_markdown_core::doc::Selection::caret(off);
+                    c.reproject(&app);
+                    headless::pump();
+                    let caret = app.get_caret();
+                    (caret.x as f32 + 2.0, caret.y as f32 + caret.height as f32 / 2.0)
+                };
+                let (x1, y1) = point(a);
+                let (x2, y2) = point(b);
+                {
+                    let mut c = controller.borrow_mut();
+                    c.press_at(x1, y1, &app);
+                }
+                headless::pump();
+                controller.borrow_mut().drag(-1, x2, y2, &app);
+                headless::pump();
+                controller.borrow_mut().release_at(x2, y2, &app);
+                headless::pump();
+                let c = controller.borrow();
+                println!(
+                    "dragto {from:?} -> {to:?}: sel {}..{} text={:?}",
+                    c.ed.sel.start(),
+                    c.ed.sel.end(),
+                    &c.ed.source()[c.ed.sel.start()..c.ed.sel.end()]
+                );
             }
             "pressat" => {
                 // pressat <substr...>: press at the glyph of the first occurrence
