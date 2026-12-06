@@ -138,9 +138,7 @@ export component MainWindow inherits Window {
                             in property <Point> center: touch.has-hover ? { x: touch.mouse-x, y: touch.mouse-y } : { x: self.width / 2, y: self.height / 2 };
                             in property <float> intensity: root.intensity;
                             fragment-shader: @wgsl-url("shaders/ripple.wgsl");
-                            source: @texture(ripple-scene);
-                            // The children only show through the textures that sample them.
-                            ripple-scene := Scene { }
+                            Scene { }
                             touch := TouchArea { }
                         }
                     }
@@ -156,8 +154,7 @@ export component MainWindow inherits Window {
                             in property <float> intensity: root.intensity * 1.4;
                             extend: 28px;
                             fragment-shader: @wgsl-url("shaders/glow.wgsl");
-                            source: @texture(glow-scene);
-                            glow-scene := Scene { }
+                            Scene { }
                         }
                     }
 
@@ -169,8 +166,7 @@ export component MainWindow inherits Window {
                         ShaderEffect {
                             in property <length> cell-size: 1px + 15px * root.intensity * (0.5 + 0.5 * sin(root.time / 2s * 180deg));
                             fragment-shader: @wgsl-url("shaders/pixelate.wgsl");
-                            source: @texture(pixelate-scene);
-                            pixelate-scene := Scene { }
+                            Scene { }
                         }
                     }
 
@@ -202,8 +198,7 @@ export component MainWindow inherits Window {
                             in property <duration> time: root.time;
                             in property <float> intensity: root.intensity;
                             fragment-shader: @wgsl-url("shaders/crt.wgsl");
-                            source: @texture(crt-scene);
-                            crt-scene := Scene { }
+                            Scene { }
                         }
                     }
 

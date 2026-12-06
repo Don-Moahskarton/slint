@@ -3,32 +3,14 @@
 
 // A frosted glass bar that blurs the page behind it and bends it near the edges.
 
-struct Uniforms {
-    // The page's rectangle relative to the effect, which Slint fills in.
-    page_rect: vec4<f32>,
-    width: f32,
-    height: f32,
-    radius: f32,
-    intensity: f32,
-}
-
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var page: texture_2d<f32>;
-@group(0) @binding(2) var page_sampler: sampler;
-
 const TAPS: i32 = 32;
 const GOLDEN_ANGLE: f32 = 2.39996;
 
 // Signed distance to the edge of the rounded bar, negative inside.
 fn bar_distance(pos: vec2<f32>) -> f32 {
-    let half_size = vec2(uniforms.width, uniforms.height) / 2.0;
-    let q = abs(pos - half_size) - half_size + uniforms.radius;
-    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - uniforms.radius;
-}
-
-fn page_color(pos: vec2<f32>) -> vec4<f32> {
-    let page_uv = (pos - uniforms.page_rect.xy) / uniforms.page_rect.zw;
-    return textureSampleLevel(page, page_sampler, page_uv, 0.0);
+    let half_size = vec2(width, height) / 2.0;
+    let q = abs(pos - half_size) - half_size + radius;
+    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
 }
 
 // Averages the page around `pos` with taps on a spiral, weighted towards the middle.
@@ -39,14 +21,13 @@ fn blurred_page(pos: vec2<f32>, blur_radius: f32) -> vec4<f32> {
         let r = sqrt((f32(i) + 0.5) / f32(TAPS));
         let angle = f32(i) * GOLDEN_ANGLE;
         let weight = exp(-2.0 * r * r);
-        sum += page_color(pos + vec2(cos(angle), sin(angle)) * r * blur_radius) * weight;
+        sum += sample_element(page, pos + vec2(cos(angle), sin(angle)) * r * blur_radius) * weight;
         total += weight;
     }
     return sum / total;
 }
 
-@fragment
-fn main(@location(1) pos: vec2<f32>) -> @location(0) vec4<f32> {
+fn effect(pos: vec2<f32>) -> vec4<f32> {
     let d = bar_distance(pos);
     let normal = normalize(vec2(
         bar_distance(pos + vec2(0.5, 0.0)) - bar_distance(pos - vec2(0.5, 0.0)),
@@ -54,10 +35,10 @@ fn main(@location(1) pos: vec2<f32>) -> @location(0) vec4<f32> {
     ) + vec2(1e-5));
 
     // Bend the page inwards near the edge, like the rim of a convex lens.
-    let bevel = min(uniforms.radius, 18.0);
+    let bevel = min(radius, 18.0);
     let edge = clamp(1.0 + d / bevel, 0.0, 1.0);
-    let bend = normal * edge * edge * edge * bevel * (0.4 + 0.6 * uniforms.intensity);
-    var color = blurred_page(pos - bend, 3.0 + 15.0 * uniforms.intensity);
+    let bend = normal * edge * edge * edge * bevel * (0.4 + 0.6 * intensity);
+    var color = blurred_page(pos - bend, 3.0 + 15.0 * intensity);
 
     // More saturated, slightly lighter, with a light rim from the top-left.
     let gray = dot(color.rgb, vec3(0.2126, 0.7152, 0.0722));

@@ -3,27 +3,12 @@
 
 // A round lens that magnifies an element under it, which keeps rendering where it is.
 
-struct Uniforms {
-    center: vec2<f32>,
-    radius: f32,
-    zoom: f32,
-    // The page's rectangle relative to the effect, which Slint fills in.
-    page_rect: vec4<f32>,
-}
-
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var page: texture_2d<f32>;
-@group(0) @binding(2) var page_sampler: sampler;
-
-@fragment
-fn main(@location(1) pos: vec2<f32>) -> @location(0) vec4<f32> {
-    let delta = pos - uniforms.center;
-    let dist = length(delta) / uniforms.radius;
+fn effect(pos: vec2<f32>) -> vec4<f32> {
+    let delta = pos - center;
+    let dist = length(delta) / radius;
     // Magnify most in the middle, like a convex lens.
-    let bulge = mix(1.0 / uniforms.zoom, 1.0, dist * dist);
-    let source_pos = uniforms.center + delta * bulge;
-    let page_uv = (source_pos - uniforms.page_rect.xy) / uniforms.page_rect.zw;
-    let color = textureSample(page, page_sampler, page_uv);
+    let bulge = mix(1.0 / zoom, 1.0, dist * dist);
+    let color = sample_element(page, center + delta * bulge);
 
     let lens = 1.0 - smoothstep(0.97, 1.0, dist);
     let rim = smoothstep(0.88, 0.97, dist) * lens;
