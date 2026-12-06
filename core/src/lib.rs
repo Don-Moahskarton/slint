@@ -63,6 +63,21 @@ impl Editor {
         key: Option<u64>,
         f: impl FnOnce(&mut Doc, &mut Selection, &mut OpCtx),
     ) {
+        // snap the selection BEFORE the op: ops slice ctx.src[sel.start()..sel.end()]
+        // directly, so a stale or mid-char selection (sel is a pub field) would
+        // panic inside the op — the post-op snap below cannot help there
+        let snap_to = |o: usize, text: &str| {
+            let mut o = o.min(text.len());
+            while o > 0 && !text.is_char_boundary(o) {
+                o -= 1;
+            }
+            o
+        };
+        {
+            let text = self.doc.text.text();
+            self.sel.anchor = snap_to(self.sel.anchor, &text);
+            self.sel.head = snap_to(self.sel.head, &text);
+        }
         let sel_before = self.sel;
         self.doc.recorder = Some(Vec::new());
         f(&mut self.doc, &mut self.sel, &mut self.ctx);
@@ -93,6 +108,14 @@ impl Editor {
 
     /// Run an op without recording undo (e.g. programmatic load).
     pub fn apply_no_undo(&mut self, f: impl FnOnce(&mut Doc, &mut Selection, &mut OpCtx)) {
+        // same pre-op snap as apply(): ops slice the source at the selection
+        let text = self.doc.text.text();
+        let mut o = self.sel.anchor.min(text.len());
+        while o > 0 && !text.is_char_boundary(o) { o -= 1; }
+        self.sel.anchor = o;
+        let mut o = self.sel.head.min(text.len());
+        while o > 0 && !text.is_char_boundary(o) { o -= 1; }
+        self.sel.head = o;
         self.doc.recorder = None;
         f(&mut self.doc, &mut self.sel, &mut self.ctx);
         self.ctx.refresh(&self.doc);

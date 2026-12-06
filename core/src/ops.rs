@@ -34,11 +34,17 @@ impl OpCtx {
 }
 
 fn line_end_no_nl(src: &str, line: &ByteRange) -> usize {
-    if line.end > line.start && src.as_bytes().get(line.end - 1) == Some(&b'\n') {
-        line.end - 1
-    } else {
-        line.end
+    let b = src.as_bytes();
+    let mut e = line.end.min(src.len());
+    if e > line.start && (b[e - 1] == b'\n' || b[e - 1] == b'\r') {
+        // strip the whole newline unit (`\r\n` is two bytes)
+        if b[e - 1] == b'\n' && e - 1 > line.start && b[e - 2] == b'\r' {
+            e -= 2;
+        } else {
+            e -= 1;
+        }
     }
+    e.max(line.start)
 }
 
 // ---------------------------------------------------------------------------
@@ -951,23 +957,28 @@ pub fn delete_forward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 if matches!(nblock.kind, BlockKind::Table { .. }) {
                     return;
                 }
+                // half-open match: line ranges include the trailing newline,
+                // so an inclusive `ns <= l.end` would match the PREVIOUS line
+                // at a boundary and scan_line_prefix would see start > end
                 let nline_end = nblock
                     .lines
                     .iter()
-                    .find(|l| ns >= l.start && ns <= l.end)
+                    .find(|l| ns >= l.start && ns < l.end)
                     .map(|l| line_end_no_nl(&ctx.src, l))
                     .unwrap_or(ns);
                 let prefix = scan_line_prefix(&ctx.src, ns, nline_end);
                 if prefix.tokens.iter().any(|t| matches!(t, PrefixToken::Fence { .. })) {
                     return;
                 }
-                if byte_hidden(&conceal_at(ctx, ns), ns) {
-                    // the next line starts with a concealed marker (heading #,
-                    // list marker, quote >): join the blocks the WYSIWYG way —
-                    // delete the newline AND the hidden prefix, so the next
-                    // line's content merges into this line without exposing
-                    // the raw markers (ProseMirror join semantics)
-                    let end = prefix.content_start().max(ns).min(len);
+                let end = prefix.content_start().max(ns).min(len);
+                // the next line starts with a concealed marker (heading #,
+                // list marker, quote >) — possibly after visible indent, so
+                // test the WHOLE prefix range, not just its first byte: join
+                // the blocks the WYSIWYG way, deleting the newline AND the
+                // hidden prefix, so the next line's content merges into this
+                // line without exposing the raw markers (ProseMirror join)
+                let prefix_hidden = (ns..end).any(|i| byte_hidden(&conceal_at(ctx, i), i));
+                if prefix_hidden {
                     doc.delete(le..end);
                     sel.collapse(caret);
                     ctx.refresh(doc);
@@ -1462,7 +1473,7 @@ pub fn cycle_heading(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
 }
 
 pub fn set_heading(doc: &mut Doc, sel: &mut Selection, level: u8, ctx: &mut OpCtx) {
-    assert!((0..=6).contains(&level));
+    let level = level.min(6); // clamp instead of assert: public-API safety
     let lines = selected_lines(ctx, sel);
     // process last-to-first so earlier offsets stay valid
     for line in lines.iter().rev() {
@@ -2068,8 +2079,14 @@ pub fn table_enter(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usiz
         table::cell_at(&grid, off).unwrap_or((0, 0))
     };
     if r + 1 < grid.nrows() {
-        // just move — no source change
-        let target = grid.rows[r + 1][c.min(grid.rows[r + 1].len() - 1)].content.start;
+        // just move — no source change (defensive .get(): a hand-built grid
+        // could have an empty row, and len()-1 would underflow)
+        let target = grid
+            .rows
+            .get(r + 1)
+            .and_then(|row| row.get(c.min(row.len().saturating_sub(1))))
+            .map(|cell| cell.content.start)
+            .unwrap_or(sel.head);
         sel.collapse(target);
         return;
     }
@@ -2086,12 +2103,12 @@ pub fn table_move_cell(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: 
     let Some(grid) = table::parse_table(&ctx.src, &block) else { return };
     let off = sel.head;
     let (r, c) = table::cell_at(&grid, off).unwrap_or((0, 0));
-    let (nrows, ncols) = (grid.nrows(), grid.ncols());
+    let (nrows, ncols) = (grid.nrows(), grid.ncols().max(1));
     let flat = r * ncols + c;
     if !back && flat + 1 >= nrows * ncols {
         // tab past the last cell: append a row and move into it
         let mut grid = grid;
-        table::add_row(&mut grid, nrows - 1);
+        table::add_row(&mut grid, nrows.saturating_sub(1));
         replace_table(doc, ctx, bi, &grid);
         caret_to_cell(doc, sel, ctx, bi, nrows, c);
         return;

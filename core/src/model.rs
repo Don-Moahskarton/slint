@@ -99,6 +99,22 @@ impl LinePrefix {
     }
 }
 
+/// True for a line-break byte. pulldown-cmark treats `\n`, `\r\n` AND a lone
+/// `\r` as line endings, so every line-boundary scan must too (byte offsets
+/// stay exact — we never rewrite the source).
+pub fn is_nl(b: u8) -> bool {
+    b == b'\n' || b == b'\r'
+}
+
+/// Length of the newline unit starting at byte `i` (`\r\n` counts as one).
+pub fn nl_unit_len(b: &[u8], i: usize) -> usize {
+    if b.get(i) == Some(&b'\r') && b.get(i + 1) == Some(&b'\n') {
+        2
+    } else {
+        1
+    }
+}
+
 /// Scan the prefix of the source line `[line_start, line_end)`
 /// (`line_end` may include the trailing `\n`; it is not consumed).
 /// Heuristic matching CommonMark link reference definitions: up to 3 leading
@@ -118,7 +134,7 @@ pub fn line_is_link_def(src: &str, start: usize, end_no_nl: usize) -> bool {
     }
     i += 1;
     let label_start = i;
-    while i < end_no_nl && b[i] != b']' && b[i] != b'\n' {
+    while i < end_no_nl && b[i] != b']' && !is_nl(b[i]) {
         i += 1;
     }
     if i >= end_no_nl || i == label_start {
@@ -148,13 +164,13 @@ pub fn scan_line_prefix(src: &str, line_start: usize, line_end: usize) -> LinePr
     loop {
         // consume indent (spaces; tab counts as one char here)
         let indent_start = pos;
-        while pos < end && (bytes[pos] == b' ' || bytes[pos] == b'\t') && bytes[pos] != b'\n' {
+        while pos < end && (bytes[pos] == b' ' || bytes[pos] == b'\t') && !is_nl(bytes[pos]) {
             pos += 1;
         }
         if pos > indent_start {
             tokens.push(PrefixToken::Indent(indent_start..pos));
         }
-        if pos >= end || bytes[pos] == b'\n' {
+        if pos >= end || is_nl(bytes[pos]) {
             break;
         }
         // quote marker
@@ -199,7 +215,7 @@ pub fn scan_line_prefix(src: &str, line_start: usize, line_end: usize) -> LinePr
                 level += 1;
                 pos += 1;
             }
-            if level >= 1 && level <= 6 && (pos >= end || bytes[pos] == b' ' || bytes[pos] == b'\t' || bytes[pos] == b'\n') {
+            if level >= 1 && level <= 6 && (pos >= end || bytes[pos] == b' ' || bytes[pos] == b'\t' || is_nl(bytes[pos])) {
                 if pos < end && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
                     pos += 1;
                 }
@@ -244,7 +260,7 @@ pub fn scan_line_prefix(src: &str, line_start: usize, line_end: usize) -> LinePr
 /// `[ ]`/`[x]` + space.
 fn scan_list_marker(src: &str, mut pos: usize, end: usize) -> Option<(ByteRange, ListKind, Option<ByteRange>)> {
     let bytes = src.as_bytes();
-    if pos >= end || bytes[pos] == b'\n' {
+    if pos >= end || is_nl(bytes[pos]) {
         return None;
     }
     let start = pos;
@@ -268,7 +284,7 @@ fn scan_list_marker(src: &str, mut pos: usize, end: usize) -> Option<(ByteRange,
         if p >= end || (bytes[p] != b'.' && bytes[p] != b')') {
             return None;
         }
-        if p + 1 >= end || (bytes[p + 1] != b' ' && bytes[p + 1] != b'\t' && bytes[p + 1] != b'\n') {
+        if p + 1 >= end || (bytes[p + 1] != b' ' && bytes[p + 1] != b'\t' && !is_nl(bytes[p + 1])) {
             return None;
         }
         let n: u32 = src[digit_start..p].parse().ok()?;
@@ -439,7 +455,7 @@ impl Block {
     pub fn line_prefix_at<'a>(&self, src: &'a str, off: usize) -> LinePrefix {
         let li = self.line_index_at(off);
         let l = self.lines.get(li).cloned().unwrap_or(self.range.clone());
-        let line_end = if l.end > l.start && src.as_bytes().get(l.end - 1) == Some(&b'\n') {
+        let line_end = if l.end > l.start && matches!(src.as_bytes().get(l.end - 1), Some(b'\n') | Some(b'\r')) {
             l.end - 1
         } else {
             l.end
@@ -534,11 +550,17 @@ impl ParsedDoc {
                 return Some(i);
             }
         }
-        // off == len (end of document): last block
         if off == 0 && !self.blocks.is_empty() {
             return Some(0);
         }
-        None
+        // off == len (end of document): the block with the greatest range end.
+        // (FootnoteDef blocks are moved to the END of the vec, so "last in
+        // vector order" is not necessarily the last block in the source.)
+        self.blocks
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, b)| b.range.end)
+            .map(|(i, _)| i)
     }
 
     /// The block whose range contains `off`; if `off` is in a gap (shouldn't

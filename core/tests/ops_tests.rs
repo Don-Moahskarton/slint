@@ -991,6 +991,13 @@ fn delete_forward_never_exposes_concealed_markers() {
     // joining a task item consumes "- [ ] " as well
     let (s, _) = run("- a\n- [ ] b\n", 3, |e| e.delete_forward());
     assert_eq!(s, "- ab\n");
+    // regression: a nested line starts with VISIBLE indent before its
+    // concealed marker — the join must still consume the whole hidden prefix
+    // (previously only a hidden first byte triggered the prefix-consuming join)
+    let (s, _) = run("- a\n  - b\n", 3, |e| e.delete_forward());
+    assert_eq!(s, "- ab\n", "indented nested item's marker is consumed on join");
+    let (s, _) = run("- a\n  > q\n", 3, |e| e.delete_forward());
+    assert_eq!(s, "- aq\n", "indented quote line's marker is consumed on join");
     // a code fence is never pulled up
     let (s, _) = run("para\n```\nx\n```\n", 4, |e| e.delete_forward());
     assert_eq!(s, "para\n```\nx\n```\n");
@@ -1812,4 +1819,36 @@ fn toggle_strong_with_cjk_text_no_panic() {
     let off = src3.find("world").unwrap();
     let (s4, _) = run_sel(src3, off, off + 5, |e| e.toggle_strong());
     assert_eq!(s4, "**你好** world **日本**\n");
+}
+
+#[test]
+fn table_add_column_on_ragged_table_does_not_panic() {
+    // regression: body row wider than the delimiter row — ncols() is the max
+    // row width (3) but alignments/delimiter have 2, and Vec::insert at 3 on a
+    // len-2 vec panicked
+    let (s, _) = run("| a | b |\n|---|---|\n| 1 | 2 | 3 |\n", 30, |e| e.table_add_column());
+    assert!(s.contains("| a | b |"), "{s:?}");
+    // the extra cell's column gets the new column appended at its own end
+    assert!(s.contains("3"), "{s:?}");
+    // align ops with the caret in the overhanging column must not panic either
+    let (s, _) = run("| a | b |\n|---|---|\n| 1 | 2 | 3 |\n", 30, |e| e.table_set_align(slint_markdown_core::model::ColumnAlign::Right));
+    assert!(s.contains("--:"), "{s:?}");
+}
+
+#[test]
+fn lone_cr_is_a_line_ending_for_block_partition() {
+    // regression: pulldown-cmark treats a lone \r as a line ending, but
+    // split_lines used to split only on \n, producing overlapping blocks
+    use slint_markdown_core::parse::parse;
+    for src in ["[^x]:<\r#", "a\rb\r\rc", "[^x]:<\r## é\\n\t👋🏻", "# h\r\npara\r", "- a\r- b\r"] {
+        let parsed = parse(src);
+        let mut covered = 0;
+        let mut sorted: Vec<_> = parsed.blocks.iter().collect();
+        sorted.sort_by_key(|b| b.range.start);
+        for b in sorted {
+            assert_eq!(b.range.start, covered, "blocks contiguous in {src:?} (block {:?})", b.kind);
+            covered = b.range.end;
+        }
+        assert_eq!(covered, src.len(), "blocks cover source in {src:?}");
+    }
 }

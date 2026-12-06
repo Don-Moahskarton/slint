@@ -291,15 +291,18 @@ pub fn remove_row(grid: &mut TableGrid, ri: usize) {
 
 /// Insert a new empty column after column `ci`.
 pub fn add_column(grid: &mut TableGrid, ci: usize) {
-    let at = (ci + 1).min(grid.ncols());
+    // ragged tables: ncols() is the MAX row width, but shorter rows (and the
+    // alignments vec, sized by the delimiter row) cannot take an insert at
+    // that index — clamp per row / per vec to avoid a panic
+    let at = ci + 1;
     for row in &mut grid.rows {
         row.insert(
-            at,
+            at.min(row.len()),
             Cell { range: 0..0, content: 0..0, text: String::new(), raw: String::new() },
         );
     }
     let mut aligns = grid.alignments.clone();
-    aligns.insert(at, ColumnAlign::None);
+    aligns.insert(at.min(aligns.len()), ColumnAlign::None);
     grid.alignments = aligns;
 }
 

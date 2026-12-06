@@ -621,7 +621,7 @@ fn build_block_layout(
         }
         let mut e = nl_end;
         let b = src.as_bytes();
-        while e < bend && b[e] != b'\n' {
+        while e < bend && !crate::model::is_nl(b[e]) {
             e += 1;
         }
         let prefix = scan_line_prefix(src, nl_end, e);

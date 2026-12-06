@@ -994,7 +994,7 @@ impl<'a> ParserState<'a> {
 fn line_start_of(src: &str, off: usize) -> usize {
     let b = src.as_bytes();
     let mut i = off.min(b.len());
-    while i > 0 && b[i - 1] != b'\n' {
+    while i > 0 && !crate::model::is_nl(b[i - 1]) {
         i -= 1;
     }
     i
@@ -1003,17 +1003,19 @@ fn line_start_of(src: &str, off: usize) -> usize {
 fn line_end_of(src: &str, off: usize) -> usize {
     let b = src.as_bytes();
     let mut i = off.min(b.len());
-    while i < b.len() && b[i] != b'\n' {
+    while i < b.len() && !crate::model::is_nl(b[i]) {
         i += 1;
     }
     if i < b.len() {
-        i + 1 // include the newline
+        i + crate::model::nl_unit_len(b, i) // include the newline unit
     } else {
         i
     }
 }
 
-/// Split `range` into per-line ranges, each including its trailing `\n`.
+/// Split `range` into per-line ranges, each including its trailing newline
+/// unit (`\n`, `\r\n` or a lone `\r` — pulldown-cmark treats all three as
+/// line endings, and block ranges must split the same way).
 pub fn split_lines(src: &str, range: Range<usize>) -> Vec<ByteRange> {
     let b = src.as_bytes();
     let mut out = Vec::new();
@@ -1021,11 +1023,11 @@ pub fn split_lines(src: &str, range: Range<usize>) -> Vec<ByteRange> {
     let end = range.end.min(src.len());
     while start < end {
         let mut i = start;
-        while i < end && b[i] != b'\n' {
+        while i < end && !crate::model::is_nl(b[i]) {
             i += 1;
         }
         if i < end {
-            i += 1;
+            i += crate::model::nl_unit_len(b, i);
         }
         out.push(start..i);
         start = i;
