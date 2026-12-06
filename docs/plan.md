@@ -201,17 +201,32 @@ delete if you want to keep building without re-downloading.
 
 ## 9. Private-API touchpoints (for a future upstream PR)
 
-The bench reaches into `slint::private_unstable_api` in exactly three places,
-each a candidate for a small public API addition upstream:
+The **widget itself** (`ui/widgets/markdown_editor.slint` + `src/editor_view.rs`
+controller logic) now uses **no private API**: the clipboard is host-provided
+through public callbacks (`clipboard-write` / `clipboard-read() -> string` on
+the widget; the bench implements them in `src/app_wiring.rs`). What remains
+is bench-harness-only (`src/app_wiring.rs`, `src/headless.rs`, `src/bin/`):
 
 - `WindowInner::from_pub(window).context().platform()` — read/write the
-  platform clipboard from Rust, so Ctrl+C/X put the raw Markdown *source* of
-  the selection on the clipboard (not the concealed display text) and Ctrl+V
+  platform clipboard, so Ctrl+C/X put the raw Markdown *source* of the
+  selection on the clipboard (not the concealed display text) and Ctrl+V
   pastes clipboard text as source. Upstream equivalent: a public
-  `slint::Window::clipboard_text()` / `set_clipboard_text()`.
+  `slint::Window::clipboard_text()` / `set_clipboard_text()` backing the
+  widget's `clipboard-read`/`clipboard-write` callbacks.
 - `i_slint_common::sharedfontique::create_collection(true)` — build a parley
   `FontContext` identical to the one Slint's own text rendering uses, so our
   caret/hit metrics match the painted glyphs pixel-for-pixel. Upstream
-  equivalent: expose the renderer's font context, or accept one on the widget.
+  equivalent: expose the renderer's font collection, or accept one on the
+  widget (the controller already takes an injected `LayoutEngine`).
+- `slint::private_unstable_api::re_exports::{KeyEvent, EventResult, Coord}` —
+  the Rust types behind the widget's public `.slint` callback signatures
+  (`key-pressed(event: KeyEvent) -> EventResult`). Upstream: re-export them at
+  a stable path.
 - headless test platform (`src/headless.rs`) drives `WindowEvent`s directly
   into the window — upstream would use the Slint test driver instead.
+
+Repackaging for a PR: move `ui/widgets/markdown_editor.slint` +
+`src/editor_view.rs` + `core/` into `examples/` (or a widget-gallery crate)
+with a public-API shim for the four items above, plus SPDX headers,
+rustfmt/clippy, a changelog entry, and Slint-test-driver versions of the
+`shots/*.drive` scripts.

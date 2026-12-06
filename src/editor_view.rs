@@ -221,20 +221,22 @@ fn col(r: u8, g: u8, b: u8) -> Brush {
 
 /// Platform clipboard access via the window's adapter (public API surface:
 /// `Window::window_adapter` + `WindowInner::from_pub` + `SlintContext::platform`).
+// Clipboard access goes through the widget's host-provided callbacks
+// (clipboard-write / clipboard-read), so this file — the widget-side logic —
+// uses NO private Slint API. The bench app implements the callbacks with the
+// platform clipboard in src/app_wiring.rs; a PR into upstream Slint would
+// back them with a new public clipboard API instead.
 fn clipboard_set(ui: &AppWindow, text: &str) {
-    use slint::private_unstable_api::re_exports::WindowInner;
-    WindowInner::from_pub(ui.window())
-        .context()
-        .platform()
-        .set_clipboard_text(text, slint::platform::Clipboard::DefaultClipboard);
+    ui.invoke_editor_clipboard_write(slint::SharedString::from(text));
 }
 
 fn clipboard_get(ui: &AppWindow) -> Option<String> {
-    use slint::private_unstable_api::re_exports::WindowInner;
-    WindowInner::from_pub(ui.window())
-        .context()
-        .platform()
-        .clipboard_text(slint::platform::Clipboard::DefaultClipboard)
+    let t = ui.invoke_editor_clipboard_read();
+    if t.is_empty() {
+        None
+    } else {
+        Some(t.to_string())
+    }
 }
 
 /// Encode a dragged `slint::Image` as a PNG data: URI (offline-safe embedding).

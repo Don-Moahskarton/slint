@@ -35,6 +35,34 @@ pub fn wire(
 
     controller.borrow_mut().reproject(&app);
 
+    // ------------------------------------------------------------------
+    // Host-provided clipboard for the widget (PR note: this is the bench's
+    // ONLY use of the private platform API for clipboard; upstream Slint
+    // would expose this publicly — see docs/plan.md §9). The headless
+    // platform implements the same Platform methods in-memory.
+    // ------------------------------------------------------------------
+    {
+        let app2 = app.clone_strong();
+        app.on_editor_clipboard_write(move |text| {
+            use slint::private_unstable_api::re_exports::WindowInner;
+            WindowInner::from_pub(app2.window())
+                .context()
+                .platform()
+                .set_clipboard_text(&text.to_string(), slint::platform::Clipboard::DefaultClipboard);
+        });
+    }
+    {
+        let app2 = app.clone_strong();
+        app.on_editor_clipboard_read(move || -> slint::SharedString {
+            use slint::private_unstable_api::re_exports::WindowInner;
+            let t = WindowInner::from_pub(app2.window())
+                .context()
+                .platform()
+                .clipboard_text(slint::platform::Clipboard::DefaultClipboard);
+            slint::SharedString::from(t.unwrap_or_default().as_str())
+        });
+    }
+
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
