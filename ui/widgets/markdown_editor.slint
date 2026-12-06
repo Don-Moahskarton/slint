@@ -207,6 +207,9 @@ export component MarkdownEditor inherits Rectangle {
     // link editor popup (shown when the caret is inside a link)
     in-out property <MdLinkPopup> link-popup: { visible: false, x: 0px, y: 0px, width: 280px, url: "", alt: "", is-image: false };
     in-out property <bool> find-visible: false;
+    // find options (host-settable; toggled from the find bar)
+    in-out property <bool> find-case: false;   // match case
+    in-out property <bool> find-word: false;   // whole word
     // right-click context menu (content-absolute anchor; rendered screen-fixed)
     in-out property <bool> ctx-visible: false;
     in-out property <length> ctx-x: 0px;
@@ -275,6 +278,7 @@ export component MarkdownEditor inherits Rectangle {
     callback find-replace(text: string);
     callback find-replace-all(text: string);
     callback find-close();
+    callback find-options-changed();
 
     public function focus-editor() {
         overlay.focus();
@@ -347,6 +351,9 @@ export component MarkdownEditor inherits Rectangle {
                 ToolbarButton { th: root.theme; label: "H3"; clicked => { root.action("h3"); } }
                 ToolbarButton { th: root.theme; label: "P"; tip: "Paragraph (Ctrl+0)"; clicked => { root.action("para"); } }
                 ToolbarButton { th: root.theme; label: "H+"; tip: "Cycle heading level (para -> H1 -> ... -> H6)"; clicked => { root.action("cycleh"); } }
+                ToolbarButton { th: root.theme; label: "H4"; tip: "Heading 4 (Ctrl+4)"; clicked => { root.action("h4"); } }
+                ToolbarButton { th: root.theme; label: "H5"; tip: "Heading 5 (Ctrl+5)"; clicked => { root.action("h5"); } }
+                ToolbarButton { th: root.theme; label: "H6"; tip: "Heading 6 (Ctrl+6)"; clicked => { root.action("h6"); } }
                 Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
                 ToolbarButton { th: root.theme; label: "•"; tip: "Bullet list (Ctrl+Shift+8)"; clicked => { root.action("bullet"); } }
                 ToolbarButton { th: root.theme; label: "1."; tip: "Ordered list (Ctrl+Shift+7)"; clicked => { root.action("ordered"); } }
@@ -431,6 +438,8 @@ export component MarkdownEditor inherits Rectangle {
             }
             ToolbarButton { th: root.theme; label: "^"; tip: "Previous match (Shift+Enter)"; clicked => { root.find-prev(); } }
             ToolbarButton { th: root.theme; label: "v"; tip: "Next match (Enter)"; clicked => { root.find-next(); } }
+            ToolbarButton { th: root.theme; label: "Aa"; active: root.find-case; tip: "Match case"; clicked => { root.find-case = !root.find-case; root.find-options-changed(); } }
+            ToolbarButton { th: root.theme; label: "ab"; active: root.find-word; tip: "Whole word"; clicked => { root.find-word = !root.find-word; root.find-options-changed(); } }
             Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
             Text {
                 text: "Replace:";

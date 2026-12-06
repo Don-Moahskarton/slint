@@ -246,6 +246,7 @@ pub fn wire(
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
+        let save_path_n = save_path.clone();
         app.on_editor_action(move |name| {
             // Interactive app only: the img toolbar button / Ctrl+Shift+I opens
             // a native file picker first; picking a file inserts the image
@@ -270,13 +271,20 @@ pub fn wire(
                     return;
                 }
             }
-            let (mut save, mut export, mut open_dlg, mut save_as) = (false, false, false, false);
+            let (mut save, mut export, mut open_dlg, mut save_as, mut new_doc) = (false, false, false, false, false);
             if let Ok(mut c) = c.try_borrow_mut() {
                 c.action(&name_s, &app2);
                 save = c.take_save_requested();
                 export = c.take_export_requested();
                 open_dlg = c.take_open_dialog_requested();
                 save_as = c.take_save_as_requested();
+                new_doc = c.take_new_requested();
+            }
+            if new_doc {
+                // Ctrl+N: back to the untitled bench document
+                *save_path_n.borrow_mut() = None;
+                app2.set_app_title(slint::SharedString::from("Slint Markdown — native WYSIWYG bench"));
+                println!("[new] fresh document");
             }
             if save {
                 // invoke AFTER the borrow is dropped: the handler may borrow
@@ -509,6 +517,17 @@ pub fn wire(
         app.on_editor_find_close(move || {
             if let Ok(mut c) = c.try_borrow_mut() {
                 c.find_close(&app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        app.on_editor_find_options_changed(move || {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.find_match_case = app2.get_editor_find_case();
+                c.find_whole_word = app2.get_editor_find_word();
+                c.reproject(&app2);
             }
         });
     }

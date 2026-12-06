@@ -35,6 +35,8 @@ export component AppWindow inherits Window {
     in-out property <bool> editor-find-visible <=> editor.find-visible;
     in-out property <string> editor-find-query <=> editor.find-query;
     in-out property <string> editor-find-count <=> editor.find-count;
+    in-out property <bool> editor-find-case <=> editor.find-case;
+    in-out property <bool> editor-find-word <=> editor.find-word;
     in-out property <[MdSelRect]> editor-match-rects <=> editor.match-rects;
     in-out property <length> viewport-y <=> editor.viewport-y;
     in-out property <int> editor-page-mode <=> editor.page-mode;
@@ -96,6 +98,7 @@ export component AppWindow inherits Window {
     callback editor-find-replace(text: string);
     callback editor-find-replace-all(text: string);
     callback editor-find-close();
+    callback editor-find-options-changed();
     callback document-synced();
 
     changed document => { root.document-synced(); }
@@ -156,5 +159,6 @@ export component AppWindow inherits Window {
         find-replace(t) => { root.editor-find-replace(t); }
         find-replace-all(t) => { root.editor-find-replace-all(t); }
         find-close() => { root.editor-find-close(); }
+        find-options-changed() => { root.editor-find-options-changed(); }
     }
 }

@@ -272,6 +272,20 @@ fn main() {
                 controller.borrow_mut().link_popup_dismissed(&app);
                 headless::pump();
             }
+            "findcase" | "findword" => {
+                // findcase|findword <0|1>: toggle a find option and recompute
+                let on = parts.get(1).map(|s| *s == "1" || *s == "on").unwrap_or(true);
+                {
+                    let mut c = controller.borrow_mut();
+                    if cmd == "findcase" { c.find_match_case = on; } else { c.find_whole_word = on; }
+                    app.set_editor_find_case(c.find_match_case);
+                    app.set_editor_find_word(c.find_whole_word);
+                    c.reproject(&app);
+                }
+                headless::pump();
+                let c = controller.borrow();
+                println!("{cmd} {on}: matches={} count={:?}", c.find_matches.len(), app.get_editor_find_count().to_string());
+            }
             "find" => {
                 // find <query...>: open the bar and set the query
                 let q = parts[1..].join(" ");

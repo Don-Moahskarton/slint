@@ -228,6 +228,10 @@ impl Editor {
         self.apply(None, |d, s, c| ops::select_line(d, s, c));
     }
 
+    pub fn select_block(&mut self) {
+        self.apply(None, |d, s, c| ops::select_block(d, s, c));
+    }
+
     pub fn toggle_strong(&mut self) {
         self.apply(Some(undo::keys::NONE), |d, s, c| ops::toggle_strong(d, s, c));
     }
@@ -463,6 +467,11 @@ impl Editor {
     /// All visible matches of `query` (case-insensitive) as source ranges.
     pub fn find_ranges(&self, query: &str) -> Vec<std::ops::Range<usize>> {
         ops::find_ranges(&self.ctx, query)
+    }
+
+    /// Find with options: match_case / whole_word.
+    pub fn find_ranges_opts(&self, query: &str, match_case: bool, whole_word: bool) -> Vec<std::ops::Range<usize>> {
+        ops::find_ranges_opts(&self.ctx, query, match_case, whole_word)
     }
 
     /// Replace one range with plain text.

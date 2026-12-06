@@ -123,6 +123,9 @@ pub struct Controller {
     pending_open_dialog: std::cell::Cell<bool>,
     /// set by Ctrl+Shift+S: the interactive app shows a native save-as dialog
     pending_save_as: std::cell::Cell<bool>,
+    /// set by action("new") / Ctrl+N: the wiring resets title + save path
+    /// after the borrow drops
+    pending_new: std::cell::Cell<bool>,
     /// last viewport width reported by the widget (the page column may be
     /// narrower — see `page_mode`)
     view_width: f32,
@@ -165,6 +168,9 @@ pub struct Controller {
     pub find_idx: usize,
     /// Ctrl+G mode: the find bar is a "go to line" input (query = line number)
     pub find_goto: bool,
+    /// find options: match case / whole word
+    pub find_match_case: bool,
+    pub find_whole_word: bool,
     /// source text as of the last save/open — used to derive the dirty flag
     clean_src: String,
 }
@@ -184,6 +190,9 @@ impl Controller {
     }
     pub fn take_save_as_requested(&self) -> bool {
         self.pending_save_as.replace(false)
+    }
+    pub fn take_new_requested(&self) -> bool {
+        self.pending_new.replace(false)
     }
     /// Page width preset text-column widths in px (index 3 = full viewport).
     pub const PAGE_WIDTHS: [f32; 4] = [640.0, 768.0, 960.0, f32::MAX];
@@ -314,6 +323,7 @@ impl Controller {
             pending_open: std::cell::RefCell::new(None),
             pending_open_dialog: std::cell::Cell::new(false),
             pending_save_as: std::cell::Cell::new(false),
+            pending_new: std::cell::Cell::new(false),
             view_width: width,
             page_mode: 3,
             last_press: None,
@@ -334,6 +344,8 @@ impl Controller {
             find_matches: Vec::new(),
             find_idx: 0,
             find_goto: false,
+            find_match_case: false,
+            find_whole_word: false,
             clean_src: src.to_string(),
         }
     }
@@ -508,7 +520,7 @@ impl Controller {
         // find & replace: recompute matches and their highlight rects
         let mut match_rects: Vec<MdSelRect> = Vec::new();
         if self.find_open && !self.find_query.is_empty() && !self.find_goto {
-            self.find_matches = self.ed.find_ranges(&self.find_query);
+            self.find_matches = self.ed.find_ranges_opts(&self.find_query, self.find_match_case, self.find_whole_word);
             if !self.find_matches.is_empty() && self.find_idx >= self.find_matches.len() {
                 self.find_idx = self.find_matches.len() - 1;
             }
@@ -681,6 +693,8 @@ impl Controller {
         // find bar state
         ui.set_editor_find_visible(self.find_open);
         ui.set_editor_find_query(SharedString::from(self.find_query.as_str()));
+        ui.set_editor_find_case(self.find_match_case);
+        ui.set_editor_find_word(self.find_whole_word);
         let count = if !self.find_open || self.find_query.is_empty() {
             String::new()
         } else if self.find_goto {
@@ -819,6 +833,8 @@ impl Controller {
                 Some("link")
             } else if !shift && is_ci(Key::S) {
                 Some("save")
+            } else if is_ci(Key::N) {
+                Some("new")
             } else if is(Key::Digit0) || (shift && key_char == Some(')')) {
                 Some("para")
             } else if is(Key::Digit1) || (shift && key_char == Some('!')) {
@@ -910,6 +926,25 @@ impl Controller {
                         } else {
                             t
                         };
+                        // web-editor parity: pasting a URL over a selection
+                        // turns the selection into a link (unless already in
+                        // a link/code construct)
+                        let trimmed = text.trim();
+                        let is_url = trimmed.starts_with("http://")
+                            || trimmed.starts_with("https://")
+                            || trimmed.starts_with("www.");
+                        let has_sel = self.ed.sel.start() != self.ed.sel.end();
+                        if is_url && has_sel && !shift {
+                            let url = if trimmed.starts_with("www.") {
+                                format!("https://{trimmed}")
+                            } else {
+                                trimmed.to_string()
+                            };
+                            self.ed.toggle_link(&url);
+                            self.reproject(ui);
+                            ui.invoke_editor_focus();
+                            return EventResult::Accept;
+                        }
                         self.ed.insert_text(&text);
                         self.reproject(ui);
                     }
@@ -1608,7 +1643,9 @@ impl Controller {
         // the end of the document)
         let off = self.ed.footnote_def_target(off).unwrap_or(off);
         self.ed.sel = Selection::caret(off);
-        if click_count >= 3 {
+        if click_count >= 4 {
+            self.ed.select_block(); // quadruple-click: select the paragraph/block
+        } else if click_count >= 3 {
             self.ed.select_line();
         } else if click_count == 2 {
             self.ed.select_word();
@@ -2368,6 +2405,16 @@ impl Controller {
                 // the wiring holds the RefCell borrow, so the handler's
                 // try_borrow would fail — defer to after the borrow drops
                 self.pending_save.set(true);
+            }
+            "new" => {
+                // Ctrl+N: fresh empty document (placeholder shows), undo
+                // history cleared, dirty flag cleared; the wiring resets the
+                // window title + save path via pending_new
+                self.ed = slint_markdown_core::Editor::new("");
+                self.ed.sel = slint_markdown_core::doc::Selection::caret(0);
+                self.mark_clean();
+                self.pending_new.set(true);
+                self.reproject(ui);
             }
             "export-html" => {
                 // same deferred-callback pattern as save

@@ -1258,8 +1258,10 @@ fn tab_indent_restarts_nested_ordered_numbering() {
     let mut ed = Editor::new("1. a\n2. b\n3. c\n");
     ed.sel = Selection::caret(6); // in "2. b"
     ed.indent(false);
+    // Tab indents by the marker width ("2. " = 3) so the item really nests
+    // under "1. " (2 spaces would keep it a sibling and break numbering);
     // nested level restarts at 1; the remaining top-level item shifts down
-    assert_eq!(ed.source(), "1. a\n  1. b\n2. c\n");
+    assert_eq!(ed.source(), "1. a\n   1. b\n2. c\n");
     // outdent back: resumes the parent sequence
     ed.indent(true);
     assert_eq!(ed.source(), "1. a\n2. b\n3. c\n");
@@ -1273,13 +1275,14 @@ fn bullet_between_ordered_items_does_not_consume_numbers() {
     let off = ed.source().find("epsilon").unwrap();
     ed.sel = Selection::caret(off);
     ed.indent(false);
-    assert_eq!(ed.source(), "- gamma\n1. delta\n  1. epsilon\n");
+    // indented by the "2. " marker width (3) so it nests under "1. delta"
+    assert_eq!(ed.source(), "- gamma\n1. delta\n   1. epsilon\n");
     // same for a marker change '.' -> ')': new list, written start kept
     let mut ed = Editor::new("1. a\n2. b\n");
     let off = ed.source().find("b").unwrap();
     ed.sel = Selection::caret(off);
     ed.indent(false);
-    assert_eq!(ed.source(), "1. a\n  1. b\n");
+    assert_eq!(ed.source(), "1. a\n   1. b\n");
 }
 
 #[test]
@@ -1851,4 +1854,50 @@ fn lone_cr_is_a_line_ending_for_block_partition() {
         }
         assert_eq!(covered, src.len(), "blocks cover source in {src:?}");
     }
+}
+
+#[test]
+fn find_ranges_match_case_and_whole_word() {
+    use slint_markdown_core::ops::{find_ranges, find_ranges_opts};
+    use slint_markdown_core::OpCtx;
+    let ctx = OpCtx::new("Foo foo FOO food foo_bar foo\n");
+    // default: case-insensitive substring (Foo foo FOO food foo_bar foo = 6)
+    let r = find_ranges(&ctx, "foo");
+    assert_eq!(r.len(), 6);
+    // match case: foo, food, foo_bar, foo = 4 (Foo/FOO excluded)
+    let r = find_ranges_opts(&ctx, "foo", true, false);
+    assert_eq!(r.len(), 4);
+    // whole word excludes food/foo_bar: Foo foo FOO foo = 4
+    let r = find_ranges_opts(&ctx, "foo", false, true);
+    assert_eq!(r.len(), 4);
+    let r = find_ranges_opts(&ctx, "foo", true, true);
+    assert_eq!(r.len(), 2, "case + whole word: foo foo");
+}
+
+#[test]
+fn select_block_selects_whole_block_without_trailing_newline() {
+    let (s, sel) = run("aaa\n\nbbb ccc\nddd\n", 12, |e| e.select_block());
+    assert_eq!(&s[sel.start()..sel.end()], "bbb ccc\nddd");
+}
+
+#[test]
+fn backspace_unsetext_and_indented_code_outdent() {
+    // Backspace at a setext title's start removes the underline (un-setext)
+    let (s, _) = run("Title\n===\n", 0, |e| e.backspace());
+    assert_eq!(s, "Title\n");
+    // mid-title caret just deletes a char (un-setext only at the title start)
+    let (s, _) = run("Title\n===\n", 2, |e| e.backspace());
+    assert_eq!(s, "Ttle\n===\n");
+    // Backspace at an indented-code line's content start removes the 4-space
+    // indent (outdents to a paragraph)
+    let (s, _) = run("    code line\n", 4, |e| e.backspace());
+    assert_eq!(s, "code line\n");
+}
+
+#[test]
+fn enter_continues_html_and_footnote_blocks_with_single_newline() {
+    let (s, _) = run("<div>\nx\n</div>\n", 6, |e| e.newline());
+    assert_eq!(s, "<div>\n\nx\n</div>\n", "single \n continuation inside the html block");
+    let (s, _) = run("[^1]: note text\n", 6, |e| e.newline());
+    assert_eq!(s, "[^1]: \nnote text\n");
 }

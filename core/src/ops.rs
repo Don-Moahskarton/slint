@@ -305,6 +305,20 @@ pub fn select_word(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx) {
 
 /// Triple-click semantics: select the whole source line containing the
 /// caret, excluding the trailing newline.
+/// Select the whole block (paragraph / list item run / quote / ...) containing
+/// the caret — quadruple-click behavior.
+pub fn select_block(_doc: &Doc, sel: &mut Selection, ctx: &OpCtx) {
+    let (_, block) = ctx.block_at(sel.head);
+    let r = block.range.clone();
+    let mut e = r.end;
+    // exclude trailing newline(s) from the selection
+    let b = ctx.src.as_bytes();
+    while e > r.start && matches!(b.get(e - 1), Some(b'\n') | Some(b'\r')) {
+        e -= 1;
+    }
+    *sel = Selection::range(r.start, e);
+}
+
 pub fn select_line(_doc: &Doc, sel: &mut Selection, ctx: &OpCtx) {
     let src = &ctx.src;
     let head = sel.head.min(src.len());
@@ -629,6 +643,12 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             doc.insert(at, &format!("{close_ins}\n\n{open_ins}"));
             sel.collapse(at + close_ins.len() + 2 + open_ins.len());
         }
+        BlockKind::Html | BlockKind::FootnoteDef { .. } => {
+            // raw HTML blocks and footnote definitions are multi-line blocks:
+            // Enter continues them with a single newline (web-editor behavior)
+            doc.insert(at, &format!("{close_ins}\n{open_ins}"));
+            sel.collapse(at + close_ins.len() + 1 + open_ins.len());
+        }
         _ => {
             // Paragraph / Blank / Rule / Html / FootnoteDef
             let has_quote = prefix.quotes().next().is_some();
@@ -730,6 +750,20 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         return;
     }
     let caret = sel.head;
+    let (_, block0) = ctx.block_at(caret);
+    // setext heading at document start: Backspace at the title's very start
+    // (caret == 0) still un-setexts — must be checked before the caret==0 return
+    if caret == 0
+        && matches!(block0.kind, BlockKind::Heading { .. })
+        && block0.lines.len() > 1
+    {
+        let ul_start = block0.lines[1].start;
+        let ul_end = block0.range.end;
+        doc.delete(ul_start..ul_end);
+        ctx.refresh(doc);
+        sel.collapse(0);
+        return;
+    }
     if caret == 0 {
         return;
     }
@@ -742,6 +776,20 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
 
     let has_marker = prefix.tokens.iter().any(|t| !matches!(t, PrefixToken::Indent(_)));
     if caret == line.start {
+        // setext heading: Backspace at the title's start removes the
+        // underline line (un-setext), turning the block back into a paragraph
+        if matches!(block.kind, BlockKind::Heading { .. })
+            && block.lines.len() > 1
+            && li == 0
+            && caret <= content_start
+        {
+            let ul_end = block.range.end;
+            let ul_start = block.lines[1].start;
+            doc.delete(ul_start..ul_end);
+            ctx.refresh(doc);
+            sel.collapse(caret.min(doc.text.len()));
+            return;
+        }
         // never merge lines inside a table — that would fuse rows and
         // destroy the table structure. Also never merge a line that starts
         // with a concealed marker (the merge would corrupt the construct).
@@ -786,6 +834,19 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         // the construct (web-editor behavior): a nested list item outdents,
         // a top-level list item unlists, a heading un-headings, a quote
         // unquotes (one level per press). Fences are left alone.
+        // Indented code: remove the 4-space indent (outdent to a paragraph).
+        if matches!(block.kind, BlockKind::CodeBlock { fenced: false, .. })
+            && prefix.tokens.iter().all(|t| matches!(t, PrefixToken::Indent(_)))
+        {
+            if let Some(PrefixToken::Indent(r)) = prefix.tokens.first() {
+                let r = r.clone();
+                let remove = r.len().min(4);
+                doc.delete(r.start..r.start + remove);
+                ctx.refresh(doc);
+                sel.collapse(caret_after_delete(caret, &(r.start..r.start + remove)));
+            }
+            return;
+        }
         if let Some((mrange, _kind, _task)) = prefix.list_marker() {
             let indent_before: usize = prefix
                 .tokens
@@ -1850,7 +1911,10 @@ pub fn indent_lines(doc: &mut Doc, sel: &mut Selection, outdent: bool, ctx: &mut
         if outdent {
             if let Some(PrefixToken::Indent(r)) = prefix.tokens.first() {
                 let r = r.clone();
-                let remove = r.len().min(2);
+                // one nesting level: ordered markers are 3+ wide ("1. " = 3,
+                // "10. " = 4), so an indent that is a multiple of 3 outdents
+                // by 3; otherwise remove 2 (bullet "- " width)
+                let remove = if r.len() >= 3 && r.len() % 3 == 0 { 3 } else { r.len().min(2) };
                 doc.delete(r.start..r.start + remove);
                 sel.anchor = shift_offset(sel.anchor, &[(r.start, remove, 0)]);
                 sel.head = shift_offset(sel.head, &[(r.start, remove, 0)]);
@@ -1871,9 +1935,22 @@ pub fn indent_lines(doc: &mut Doc, sel: &mut Selection, outdent: bool, ctx: &mut
                 sel.head = shift_offset(sel.head, &[(qr.start, qr.len(), 0)]);
             }
         } else {
-            doc.insert(line.start, "  ");
-            sel.anchor = shift_offset(sel.anchor, &[(line.start, 0, 2)]);
-            sel.head = shift_offset(sel.head, &[(line.start, 0, 2)]);
+            // Tab on a list item nests it one level: the indent must be at
+            // least the marker width ("1. " needs 3, "10. " needs 4, "- [ ] "
+            // needs 6) or CommonMark keeps it a sibling and renumbering breaks
+            let width = match prefix.list_marker() {
+                Some((mr, _, task)) => {
+                    let mut w = mr.end - line.start;
+                    if let Some(t) = task {
+                        w = w.max(t.end - line.start);
+                    }
+                    w.max(2)
+                }
+                _ => 2,
+            };
+            doc.insert(line.start, &" ".repeat(width));
+            sel.anchor = shift_offset(sel.anchor, &[(line.start, 0, width)]);
+            sel.head = shift_offset(sel.head, &[(line.start, 0, width)]);
         }
     }
     ctx.refresh(doc);
@@ -2525,23 +2602,39 @@ pub fn maybe_autolink(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
 /// All source ranges matching `query` (case-insensitive), skipping matches
 /// that lie entirely inside concealed (invisible) marker ranges.
 pub fn find_ranges(ctx: &OpCtx, query: &str) -> Vec<ByteRange> {
+    find_ranges_opts(ctx, query, false, false)
+}
+
+/// Find with options: `match_case` (default is case-insensitive), `whole_word`
+/// (match boundaries must be non-word chars; word = alphanumeric or `_`).
+pub fn find_ranges_opts(ctx: &OpCtx, query: &str, match_case: bool, whole_word: bool) -> Vec<ByteRange> {
     if query.is_empty() {
         return Vec::new();
     }
     let src = &ctx.src;
     let qchars: Vec<char> = query.chars().collect();
     let schars: Vec<(usize, char)> = src.char_indices().collect();
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let eq = |a: char, b: char| if match_case { a == b } else { a.to_lowercase().eq(b.to_lowercase()) };
     let mut out: Vec<ByteRange> = Vec::new();
     let mut i = 0;
     while i < schars.len() {
         let mut m = true;
         for (k, qc) in qchars.iter().enumerate() {
             match schars.get(i + k) {
-                Some((_, c)) if c.to_lowercase().eq(qc.to_lowercase()) => {}
+                Some((_, c)) if eq(*c, *qc) => {}
                 _ => {
                     m = false;
                     break;
                 }
+            }
+        }
+        if m && whole_word {
+            // boundaries must not be word chars
+            let before = if i > 0 { Some(schars[i - 1].1) } else { None };
+            let after = schars.get(i + qchars.len()).map(|(_, c)| *c);
+            if before.map_or(false, is_word) || after.map_or(false, is_word) {
+                m = false;
             }
         }
         if m {
