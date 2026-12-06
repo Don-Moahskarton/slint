@@ -444,6 +444,23 @@ pub fn move_range(
     if from.start >= from.end || from.end > doc.text.len() {
         return;
     }
+    // Expand `from` to wholly cover any inline construct it intersects —
+    // moving half of `**bold**` would orphan a delimiter at the source and
+    // leak raw `*` at the destination.
+    let mut from = from;
+    {
+        let (_, block) = ctx.block_at(from.start);
+        for m in &block.markers {
+            if !is_inline_marker(m.kind) {
+                continue;
+            }
+            let c = &m.construct;
+            if c.start < from.end && c.end > from.start && !(c.start >= from.start && c.end <= from.end) {
+                from.start = from.start.min(c.start);
+                from.end = from.end.max(c.end);
+            }
+        }
+    }
     let mut text = doc.text.slice(from.clone());
     let to = to.min(doc.text.len());
     let (_, block) = ctx.block_at(to);

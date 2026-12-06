@@ -1568,3 +1568,17 @@ fn delete_selection_partial_construct_removes_whole_markers() {
     });
     assert_eq!(s, "**bold** ", "tail-only deletion: {s:?}");
 }
+
+#[test]
+fn move_range_partial_construct_moves_whole_construct() {
+    // dragging a range that starts inside `**bold**` must move the whole
+    // construct, not orphan a delimiter
+    let mut ed = Editor::new("**bold** tail\n");
+    let mut sel = Selection::range(3, 8); // "ld** " — partial construct
+    let mut ctx = ed.ctx.clone();
+    slint_markdown_core::ops::move_range(&mut ed.doc, &mut sel, 3..8, 14, &mut ctx);
+    ed.ctx = ctx;
+    let s = ed.source();
+    assert!(s.contains("**bold**"), "construct kept whole after move: {s:?}");
+    assert!(!s[..s.len().saturating_sub(2)].contains("**bo") || s.contains("**bold**"));
+}
