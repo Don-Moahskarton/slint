@@ -195,6 +195,7 @@ const RICH_FRAGMENTS: &[&str] = &[
     "a", "b", " ", "hello", "world", "\n", "**", "*", "`", "~~", "[", "]", "(", ")",
     "# ", "- ", "1. ", "> ", "```", "|", "- [ ] ", "text ", "é", "👨‍👩‍👧", "x",
     "](https://x)", "![a](b.png)", "[^f]", ":", "|---|", "---", "===",
+    "中", "文", "日本語", "👋🏻", "à",
 ];
 
 #[test]
@@ -239,6 +240,55 @@ fn fuzz_extended_rich_fragments_many_seeds() {
                 }
             }
             check_invariants(&ed, "rich fuzz");
+        }
+        let final_src = ed.source();
+        while ed.undo() {}
+        assert_eq!(ed.source(), original, "seed {seed} undo-all");
+        while ed.redo() {}
+        assert_eq!(ed.source(), final_src, "seed {seed} redo-all");
+    }
+}
+
+/// Random SELECTIONS over multibyte-heavy docs, then inline toggles / deletes:
+/// regression for the mid-char slice panic (toggle next to CJK) — offsets must
+/// stay char-boundary-safe and undo must restore byte-exactly.
+#[test]
+fn fuzz_random_selections_multibyte() {
+    for seed in 1..120u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+        let mut doc = String::new();
+        for _ in 0..(1 + rng.below(14)) {
+            doc.push_str(rng.pick(RICH_FRAGMENTS));
+        }
+        doc.push_str("中文 日本語 émoji 👋🏻 tail");
+        let original = doc.clone();
+        let mut ed = Editor::new(&doc);
+        for _ in 0..60 {
+            let len = ed.source().len();
+            let snap = |mut o: usize| -> usize {
+                let s = ed.source();
+                while o > 0 && !s.is_char_boundary(o) {
+                    o -= 1;
+                }
+                o.min(len)
+            };
+            let a = snap(rng.below(len + 1));
+            let b = snap(rng.below(len + 1));
+            ed.sel = Selection::range(a, b);
+            match rng.below(9) {
+                0 => ed.toggle_strong(),
+                1 => ed.toggle_emphasis(),
+                2 => ed.toggle_strikethrough(),
+                3 => ed.toggle_inline_code(),
+                4 => ed.toggle_link("https://x"),
+                5 => ed.backspace(),
+                6 => ed.delete_forward(),
+                7 => ed.insert_text(rng.pick(RICH_FRAGMENTS)),
+                _ => {
+                    ed.move_line(rng.below(2) == 0);
+                }
+            }
+            check_invariants(&ed, "selection fuzz");
         }
         let final_src = ed.source();
         while ed.undo() {}

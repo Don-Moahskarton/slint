@@ -97,6 +97,8 @@ pub fn delete_selection(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx) {
 pub fn replace_selection(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &OpCtx) {
     let start = sel.start();
     delete_selection(doc, sel, ctx);
+    // the deletion may have shrunk the doc below `start` — clamp before use
+    let start = doc.text.clamp_boundary(start);
     doc.insert(start, text);
     sel.collapse(start + text.len());
 }
@@ -418,7 +420,10 @@ pub fn insert_text(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &mut OpC
     // a soft break (rendered as a continuation space), and only blank lines
     // make paragraph breaks. (Enter the key keeps its structure-aware 
     // semantics; this is paste.)
-    let at = sel.head;
+    // clamp: the selection delete above may have shrunk the doc below
+    // sel.head, and Doc::insert clamps internally — the caret must use the
+    // same clamped offset or it lands past the end of the source.
+    let at = doc.text.clamp_boundary(sel.head);
     if !text.is_empty() {
         doc.insert(at, text);
         sel.collapse(at + text.len());
@@ -2411,7 +2416,17 @@ pub fn insert_char_paired(doc: &mut Doc, sel: &mut Selection, ch: char, ctx: &mu
 /// If the word just before `caret` is a bare URL (not already linked), wrap
 /// it as `[url](url)`. Called after inserting a trailing space/newline.
 pub fn maybe_autolink(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
-    let caret = sel.head;
+    // defensive: never index past the end of the source even if a caller
+    // left the caret out of bounds
+    let caret = ctx.src.len().min(sel.head);
+    let caret = {
+        let s = &ctx.src;
+        let mut c = caret;
+        while c > 0 && !s.is_char_boundary(c) {
+            c -= 1;
+        }
+        c
+    };
     if caret == 0 {
         return;
     }
