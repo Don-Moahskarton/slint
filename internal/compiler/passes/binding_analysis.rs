@@ -1312,6 +1312,14 @@ fn visit_expression_reads(
                     }
                 }
             }
+            BuiltinFunction::ShaderEffectSetSource => {
+                if let Some(Expression::ElementReference(item)) = arguments.last() {
+                    vis(
+                        &NamedReference::new(&item.upgrade().unwrap(), SmolStr::default()).into(),
+                        P,
+                    );
+                }
+            }
             BuiltinFunction::EnsureVisible => {
                 if let Some(Expression::ElementReference(item)) = arguments.first() {
                     vis(
