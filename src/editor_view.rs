@@ -163,6 +163,8 @@ pub struct Controller {
     pub find_query: String,
     pub find_matches: Vec<std::ops::Range<usize>>,
     pub find_idx: usize,
+    /// Ctrl+G mode: the find bar is a "go to line" input (query = line number)
+    pub find_goto: bool,
     /// source text as of the last save/open — used to derive the dirty flag
     clean_src: String,
 }
@@ -329,6 +331,7 @@ impl Controller {
             find_query: String::new(),
             find_matches: Vec::new(),
             find_idx: 0,
+            find_goto: false,
             clean_src: src.to_string(),
         }
     }
@@ -497,7 +500,7 @@ impl Controller {
 
         // find & replace: recompute matches and their highlight rects
         let mut match_rects: Vec<MdSelRect> = Vec::new();
-        if self.find_open && !self.find_query.is_empty() {
+        if self.find_open && !self.find_query.is_empty() && !self.find_goto {
             self.find_matches = self.ed.find_ranges(&self.find_query);
             if !self.find_matches.is_empty() && self.find_idx >= self.find_matches.len() {
                 self.find_idx = self.find_matches.len() - 1;
@@ -670,6 +673,9 @@ impl Controller {
         ui.set_editor_find_query(SharedString::from(self.find_query.as_str()));
         let count = if !self.find_open || self.find_query.is_empty() {
             String::new()
+        } else if self.find_goto {
+            let total = src.matches('\n').count() + 1;
+            format!("Ln {}/{total}", self.find_query)
         } else if self.find_matches.is_empty() {
             "0/0".to_string()
         } else {
@@ -730,6 +736,10 @@ impl Controller {
         if ctrl && !alt {
             if is_ci(Key::F) || (shift && is_ci(Key::H)) {
                 self.find_open_bar(ui);
+                return EventResult::Accept;
+            }
+            if is_ci(Key::G) {
+                self.find_open_goto(ui);
                 return EventResult::Accept;
             }
             // zoom: Ctrl+= / Ctrl++ in, Ctrl+- out, Ctrl+Shift+0 reset
@@ -2087,6 +2097,7 @@ impl Controller {
     // ------------------------------------------------------------------
 
     pub fn find_open_bar(&mut self, ui: &AppWindow) {
+        self.find_goto = false;
         self.find_open = true;
         // pre-fill the query with the current selection (single line only)
         let sel = self.ed.sel;
@@ -2119,6 +2130,17 @@ impl Controller {
         ui.invoke_editor_focus_find();
     }
 
+    /// Ctrl+G: the find bar becomes a "go to line" input.
+    pub fn find_open_goto(&mut self, ui: &AppWindow) {
+        self.find_goto = true;
+        self.find_open = true;
+        self.find_query.clear();
+        self.find_matches.clear();
+        self.find_idx = 0;
+        self.reproject(ui);
+        ui.invoke_editor_focus_find();
+    }
+
     pub fn find_set_query(&mut self, q: &str, ui: &AppWindow) {
         if self.find_query == q {
             return;
@@ -2126,7 +2148,7 @@ impl Controller {
         self.find_query = q.to_string();
         self.find_idx = 0;
         self.reproject(ui);
-        if !self.find_matches.is_empty() {
+        if !self.find_matches.is_empty() && !self.find_goto {
             let caret = self.ed.sel.head;
             let mut best = 0usize;
             for (i, m) in self.find_matches.iter().enumerate() {
@@ -2146,7 +2168,29 @@ impl Controller {
 
     /// Step to the next/previous match (wrapping) and select it.
     pub fn find_step(&mut self, prev: bool, ui: &AppWindow) {
-        if !self.find_open || self.find_matches.is_empty() {
+        if !self.find_open {
+            return;
+        }
+        // go-to-line mode (Ctrl+G): Enter jumps to the queried line
+        if self.find_goto {
+            if let Ok(n) = self.find_query.trim().parse::<usize>() {
+                if n >= 1 {
+                    let src = self.ed.source();
+                    let total = src.matches('\n').count() + 1;
+                    let n = n.min(total);
+                    let off = src
+                        .split('\n')
+                        .take(n - 1)
+                        .map(|l| l.len() + 1)
+                        .sum::<usize>();
+                    self.ed.sel = Selection::caret(off.min(src.len()));
+                    self.reproject(ui);
+                    ui.invoke_editor_focus();
+                }
+            }
+            return;
+        }
+        if self.find_matches.is_empty() {
             return;
         }
         let n = self.find_matches.len();
@@ -2195,6 +2239,7 @@ impl Controller {
 
     pub fn find_close(&mut self, ui: &AppWindow) {
         self.find_open = false;
+        self.find_goto = false;
         self.find_matches.clear();
         self.find_idx = 0;
         self.reproject(ui);

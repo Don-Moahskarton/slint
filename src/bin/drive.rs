@@ -276,6 +276,19 @@ fn main() {
                 let c = controller.borrow();
                 println!("find {:?}: matches={} idx={} count={:?}", q, c.find_matches.len(), c.find_idx, app.get_editor_find_count().to_string());
             }
+            "goto" => {
+                // goto <line>: Ctrl+G mode — open goto bar, set the line, jump
+                let q = parts.get(1).map(|s| s.to_string()).unwrap_or_default();
+                {
+                    let mut c = controller.borrow_mut();
+                    c.find_open_goto(&app);
+                    c.find_set_query(&q, &app);
+                    c.find_step(false, &app);
+                }
+                headless::pump();
+                let c = controller.borrow();
+                println!("goto {q}: sel={:?} count={:?}", c.ed.sel, app.get_editor_find_count().to_string());
+            }
             "findnext" => {
                 controller.borrow_mut().find_step(false, &app);
                 headless::pump();
