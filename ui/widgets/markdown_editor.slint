@@ -25,6 +25,7 @@ export struct MdRun {
     font-size: length, font-weight: int, font-italic: bool,
     color: brush, mono: bool, strike: bool, underline: bool,
     src-start: int, src-end: int,
+    clip-w: length,   // > 0: clip the run to this width (table cells in a clamped grid)
 }
 
 export struct MdDeco {
@@ -656,24 +657,32 @@ export component MarkdownEditor inherits Rectangle {
                             image-fit: contain;
                         }
                     }
-                    for r in b.runs: Text {
-                        x: r.x; y: r.y; width: r.width; height: r.height;
-                        // wrapping is done by the parley layout (one Text per
-                        // laid-out run segment); never re-wrap inside the box
-                        wrap: no-wrap;
-                        text: r.text;
-                        color: r.color;
-                        font-size: r.font-size;
-                        font-weight: r.font-weight;
-                        font-italic: r.font-italic;
-                        font-family: r.mono ? root.mono-font-family : root.font-family;
-                        if r.strike: Rectangle {
-                            x: 0; y: r.height / 2 - 0.5px;
-                            width: parent.width; height: 1px; background: r.color;
-                        }
-                        if r.underline: Rectangle {
-                            x: 0; y: r.height - 2px;
-                            width: parent.width; height: 1px; background: r.color;
+                    for r in b.runs: Rectangle {
+                        x: r.x; y: r.y;
+                        // clip-w > 0 clips the run at the column boundary (wide
+                        // tables in a narrow page column); otherwise full width
+                        width: r.clip-w > 0px ? r.clip-w : r.width;
+                        height: r.height;
+                        clip: r.clip-w > 0px;
+                        Text {
+                            x: 0; y: 0; width: r.width; height: r.height;
+                            // wrapping is done by the parley layout (one Text per
+                            // laid-out run segment); never re-wrap inside the box
+                            wrap: no-wrap;
+                            text: r.text;
+                            color: r.color;
+                            font-size: r.font-size;
+                            font-weight: r.font-weight;
+                            font-italic: r.font-italic;
+                            font-family: r.mono ? root.mono-font-family : root.font-family;
+                            if r.strike: Rectangle {
+                                x: 0; y: r.height / 2 - 0.5px;
+                                width: parent.width; height: 1px; background: r.color;
+                            }
+                            if r.underline: Rectangle {
+                                x: 0; y: r.height - 2px;
+                                width: parent.width; height: 1px; background: r.color;
+                            }
                         }
                     }
                 }

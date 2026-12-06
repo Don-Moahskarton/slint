@@ -1706,3 +1706,14 @@ fn set_construct_alt_edits_image_alt() {
     ed.set_construct_alt(&construct, "label");
     assert_eq!(ed.source(), "a [label](https://x) b\n");
 }
+
+#[test]
+fn table_remove_deletes_whole_block() {
+    let mut ed = Editor::new("before\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nafter\n");
+    let off = ed.source().find("a").unwrap();
+    ed.sel = Selection::caret(off);
+    ed.table_remove();
+    assert_eq!(ed.source(), "before\n\nafter\n");
+    // caret at the old table start
+    assert_eq!(ed.sel.head, 8);
+}

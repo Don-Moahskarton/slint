@@ -423,7 +423,7 @@ impl Controller {
                 // tables are painted as a grid: place the caret in grid coordinates
                 if let BlockKind::Table { .. } = &block.kind {
                     if let Some(grid) = slint_markdown_core::table::parse_table(&src, block) {
-                        let (col_w, col_x, _) = grid_columns(&grid, &font);
+                        let (col_w, col_x, _) = grid_columns(&grid, &font, layout_w);
                         let pad = font.size * 0.55 * 2.0;
                         if let Some((tx, ty, th)) = table_x_at(block, bl, &grid, &col_w, &col_x, pad, &font, caret, block.range.start) {
                             return (p.x + tx, p.y + ty, 1.5, th);
@@ -447,7 +447,7 @@ impl Controller {
                     // tables: selection rects in grid coordinates
                     if let BlockKind::Table { .. } = &b.kind {
                         if let Some(grid) = slint_markdown_core::table::parse_table(&src, b) {
-                            let (col_w, col_x, total_w) = grid_columns(&grid, &font);
+                            let (col_w, col_x, total_w) = grid_columns(&grid, &font, layout_w);
                             let pad = font.size * 0.55 * 2.0;
                             self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
                                 let mut ri = 0usize;
@@ -1266,7 +1266,7 @@ impl Controller {
         Some(self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
             if matches!(block.kind, BlockKind::Table { .. }) {
                 if let Some(grid) = slint_markdown_core::table::parse_table(&src, &block) {
-                    let (col_w, col_x, _) = grid_columns(&grid, &font);
+                    let (col_w, col_x, _) = grid_columns(&grid, &font, layout_w);
                     let pad = font.size * 0.55 * 2.0;
                     if let Some(h) = table_hit(&block, bl, &grid, &col_w, &col_x, pad, &font, x, y, block.range.start) {
                         return h;
@@ -1309,7 +1309,7 @@ impl Controller {
                 return None;
             }
             let grid = slint_markdown_core::table::parse_table(&src, &block)?;
-            let (col_w, col_x, _total) = grid_columns(&grid, &font);
+            let (col_w, col_x, _total) = grid_columns(&grid, &font, block_layout_w(width, &block));
             let _ = col_w;
             let ncols = grid.ncols();
             let mut best: Option<(usize, f32)> = None;
@@ -1697,7 +1697,7 @@ impl Controller {
             return None;
         }
         let font = self.font.clone();
-        let (_col_w, col_x, _total) = grid_columns(&grid, &font);
+        let (_col_w, col_x, _total) = grid_columns(&grid, &font, block_layout_w(self.content_width, &block));
         let block_x = self.page_x() + block_x_for(&block);
         // y: middle of the caret's line
         self.ed.sel = Selection::caret(off);
@@ -1856,7 +1856,7 @@ impl Controller {
             let chars = self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
                 let _ = layouts;
                 let grid = slint_markdown_core::table::parse_table(&src, &block)?;
-                let (_col_w, col_x, _) = grid_columns(&grid, &font);
+                let (_col_w, col_x, _) = grid_columns(&grid, &font, block_layout_w(width, &block));
                 let pad = font.size * 0.55 * 2.0;
                 let char_w = font.size * 0.55;
                 let w = (new_bx - (block_x + col_x[ci - 1]) - pad).max(char_w * 3.0 + pad);
@@ -2068,6 +2068,7 @@ impl Controller {
             items.push(item("Align column center", "align-center", true));
             items.push(item("Align column right", "align-right", true));
             items.push(item("Align column default", "align-none", true));
+            items.push(item("Delete table", "deltable", true));
         }
         items.push(sep());
         items.push(item("Copy as HTML", "copy-html", true));
@@ -2344,6 +2345,7 @@ impl Controller {
             "move-down" => self.ed.move_line(false),
             "dup-line" => self.ed.duplicate_line(),
             "del-line" => self.ed.delete_line(),
+            "deltable" => self.ed.table_remove(),
             "align-left" => self.ed.table_set_align(slint_markdown_core::model::ColumnAlign::Left),
             "align-center" => self.ed.table_set_align(slint_markdown_core::model::ColumnAlign::Center),
             "align-right" => self.ed.table_set_align(slint_markdown_core::model::ColumnAlign::Right),
@@ -2365,7 +2367,7 @@ impl Controller {
 
 /// Column geometry for the grid rendering of a table: (col widths, col x
 /// offsets, total width), in block-local coordinates.
-fn grid_columns(grid: &slint_markdown_core::table::TableGrid, font: &FontSpec) -> (Vec<f32>, Vec<f32>, f32) {
+fn grid_columns(grid: &slint_markdown_core::table::TableGrid, font: &FontSpec, max_w: f32) -> (Vec<f32>, Vec<f32>, f32) {
     let char_w = font.size * 0.55;
     let pad = char_w * 2.0;
     let ncols = grid.ncols();
@@ -2373,6 +2375,25 @@ fn grid_columns(grid: &slint_markdown_core::table::TableGrid, font: &FontSpec) -
     for row in &grid.rows {
         for (ci, cell) in row.iter().enumerate() {
             col_w[ci] = col_w[ci].max(cell.display_text().chars().count() as f32 * char_w + pad);
+        }
+    }
+    // clamp to the available width: scale columns down proportionally (min
+    // one narrow column), so a wide table never overflows the page column
+    let total: f32 = col_w.iter().sum();
+    if total > max_w && total > 0.0 {
+        let min_w = 3.0 * char_w + pad;
+        let avail = max_w - min_w * (ncols.saturating_sub(1)) as f32;
+        if avail > min_w {
+            let scale = avail / (total - min_w * (ncols.saturating_sub(1)) as f32);
+            for w in col_w.iter_mut() {
+                *w = min_w + (*w - min_w) * scale;
+            }
+        } else {
+            // extremely narrow: equal narrow columns
+            let w = (max_w / ncols as f32).max(10.0);
+            for x in col_w.iter_mut() {
+                *x = w;
+            }
         }
     }
     let mut col_x = vec![0f32; ncols];
@@ -2534,6 +2555,7 @@ fn paint_block(
             underline: st.link.is_some(),
             src_start: bl.to_src(r.disp_range.start, bstart) as i32,
             src_end: bl.to_src(r.disp_range.end, bstart) as i32,
+            clip_w: len(0.0),
         });
     }
 
@@ -2685,7 +2707,7 @@ fn paint_block(
             // a cell (single-surface WYSIWYG — no raw pipes ever). When the
             // block is active, row/column controls are overlaid on the grid.
             if let Some(grid) = slint_markdown_core::table::parse_table(src, block) {
-                let (col_w, col_x, total_w) = grid_columns(&grid, font);
+                let (col_w, col_x, total_w) = grid_columns(&grid, font, layout_w);
                 let char_w = font.size * 0.55;
                 let pad = char_w * 2.0;
                 let ncols = grid.ncols();
@@ -2727,6 +2749,8 @@ fn paint_block(
                             underline: false,
                             src_start: cell.content.start as i32,
                             src_end: cell.content.end as i32,
+                            // clip at the (possibly clamped) column boundary
+                            clip_w: len(col_w[ci]),
                         });
                     }
                 }

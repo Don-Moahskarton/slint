@@ -2034,6 +2034,26 @@ pub fn table_remove_row(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi:
     caret_to_cell(doc, sel, ctx, bi, nr, c);
 }
 
+/// Delete the whole table block (caret lands on the following block).
+pub fn table_remove(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usize) {
+    let block = ctx.parsed.blocks[bi].clone();
+    if !matches!(block.kind, BlockKind::Table { .. }) {
+        return;
+    }
+    let range = block.range.clone();
+    // keep the trailing newline structure tidy: remove the block plus its
+    // trailing newline if present
+    let mut end = range.end;
+    if ctx.src.as_bytes().get(end) == Some(&b'\n') {
+        end += 1;
+    }
+    doc.delete(range.start..end);
+    let len = doc.text.text().len();
+    let caret = range.start.min(len);
+    sel.collapse(caret);
+    ctx.refresh(doc);
+}
+
 /// Set the alignment marker of the caret's column.
 pub fn table_set_column_align(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usize, align: crate::model::ColumnAlign) {
     let block = ctx.parsed.blocks[bi].clone();
