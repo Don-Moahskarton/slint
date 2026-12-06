@@ -216,6 +216,8 @@ export component MarkdownEditor inherits Rectangle {
     in-out property <int> page-mode: 3;
     in-out property <length> page-x: 0px;      // left origin of the sheet (content-absolute)
     in-out property <length> page-width: 0px;  // width of the sheet
+    // focus mode (F11): hides the toolbar/status chrome, the page fills the window
+    in-out property <bool> focus-mode: false;
     // pointer position at the last press, to distinguish click from drag
     property <length> press-x: 0px;
     property <length> press-y: 0px;
@@ -253,6 +255,7 @@ export component MarkdownEditor inherits Rectangle {
     callback scroll-page(up: bool);       // click on the scrollbar track
     callback save-requested();
     callback export-html-requested();
+    callback open-requested(path: string);   // drop a .md file -> open as document
     callback find-changed(text: string);
     callback find-next();
     callback find-prev();
@@ -292,7 +295,8 @@ export component MarkdownEditor inherits Rectangle {
                  key-name == "end" ? Key.End :
                  key-name == "escape" ? Key.Escape :
                  key-name == "pageup" ? Key.PageUp :
-                 key-name == "pagedown" ? Key.PageDown : text;
+                 key-name == "pagedown" ? Key.PageDown :
+                 key-name == "f11" ? Key.F11 : text;
         return root.overlay-key-pressed({
             text: t,
             modifiers: { shift: shift, control: ctrl, alt: alt, meta: false },
@@ -311,6 +315,7 @@ export component MarkdownEditor inherits Rectangle {
     toolbar := Rectangle {
         x: 0; y: 0; width: parent.width;
         height: 34px;
+        visible: !root.focus-mode;
             background: root.theme.toolbar-bg;
             border-color: root.theme.toolbar-border;
             border-width: 0px;
@@ -366,8 +371,8 @@ export component MarkdownEditor inherits Rectangle {
 
     // find & replace bar (Ctrl+F / Ctrl+H), sits between toolbar and viewport
     find-bar := Rectangle {
-        x: 0; y: toolbar.height; width: parent.width; height: 34px;
-        visible: root.find-visible;
+        x: 0; y: root.focus-mode ? 0px : toolbar.height; width: parent.width; height: 34px;
+        visible: root.find-visible && !root.focus-mode;
         background: root.theme.toolbar-bg;
         border-width: 0px;
         find-bottom-border := Rectangle { y: parent.height - 1px; height: 1px; background: root.theme.toolbar-border; }
@@ -452,8 +457,9 @@ export component MarkdownEditor inherits Rectangle {
     // side calls ensure_caret_visible), so a clipped rectangle is used
     // instead of a Flickable — no implicit auto-scrolling of the overlay.
     viewport := Rectangle {
-        x: 0; y: toolbar.height + (root.find-visible ? 34px : 0px); width: parent.width;
-        height: parent.height - toolbar.height - (root.find-visible ? 34px : 0px);
+        x: 0; y: (root.focus-mode ? 0px : toolbar.height) + ((root.find-visible && !root.focus-mode) ? 34px : 0px);
+        width: parent.width;
+        height: parent.height - (root.focus-mode ? 0px : toolbar.height) - ((root.find-visible && !root.focus-mode) ? 34px : 0px);
         clip: true;
             // outside the sheet the canvas shows (preset page widths)
             background: root.page-mode == 3 ? root.theme.page-bg : root.theme.canvas-bg;

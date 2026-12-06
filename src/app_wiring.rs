@@ -102,8 +102,15 @@ pub fn wire(
         let c = controller.clone();
         let app2 = app.clone_strong();
         app.on_editor_content_dropped(move |x, y, data| {
+            let mut open = None;
             if let Ok(mut c) = c.try_borrow_mut() {
                 c.drop_at(x as f32, y as f32, &data, &app2);
+                open = c.take_open_requested();
+            }
+            if let Some(p) = open {
+                // invoke AFTER the borrow is dropped (the handler sets the
+                // document, which re-enters the controller via document-synced)
+                app2.invoke_editor_open_requested(slint::SharedString::from(p.to_string_lossy().as_ref()));
             }
             slint::private_unstable_api::re_exports::DragAction::Copy
         });
@@ -283,6 +290,22 @@ pub fn wire(
                     Ok(()) => println!("[save] {} bytes -> {}", n, target.display()),
                     Err(e) => eprintln!("[save] failed to write {}: {e}", target.display()),
                 }
+            }
+        });
+    }
+    {
+        let app2 = app.clone_strong();
+        let save_path_o = save_path.clone();
+        app.on_editor_open_requested(move |path| {
+            let p = std::path::PathBuf::from(path.to_string());
+            match std::fs::read_to_string(&p) {
+                Ok(content) => {
+                    *save_path_o.borrow_mut() = Some(p.clone());
+                    app2.set_document(slint::SharedString::from(content.as_str()));
+                    app2.set_app_title(slint::SharedString::from(format!("{} — Slint Markdown", p.display()).as_str()));
+                    println!("[open] {} bytes from {}", content.len(), p.display());
+                }
+                Err(e) => eprintln!("[open] {}: {e}", p.display()),
             }
         });
     }

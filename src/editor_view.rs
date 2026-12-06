@@ -116,6 +116,9 @@ pub struct Controller {
     pending_save: std::cell::Cell<bool>,
     /// set by action("export-html"); same deferred-callback pattern as save
     pending_export: std::cell::Cell<bool>,
+    /// set when a dropped .md file should be OPENED as the document (deferred
+    /// like save/export: the wiring invokes open-requested after the borrow)
+    pending_open: std::cell::RefCell<Option<std::path::PathBuf>>,
     /// last viewport width reported by the widget (the page column may be
     /// narrower — see `page_mode`)
     view_width: f32,
@@ -160,6 +163,9 @@ impl Controller {
     }
     pub fn take_export_requested(&self) -> bool {
         self.pending_export.replace(false)
+    }
+    pub fn take_open_requested(&self) -> Option<std::path::PathBuf> {
+        self.pending_open.borrow_mut().take()
     }
     /// Page width preset text-column widths in px (index 3 = full viewport).
     pub const PAGE_WIDTHS: [f32; 4] = [640.0, 768.0, 960.0, f32::MAX];
@@ -285,6 +291,7 @@ impl Controller {
             last_overlay_text: String::new(),
             pending_save: std::cell::Cell::new(false),
             pending_export: std::cell::Cell::new(false),
+            pending_open: std::cell::RefCell::new(None),
             view_width: width,
             page_mode: 3,
             last_press: None,
@@ -921,6 +928,13 @@ impl Controller {
             self.page(true, shift, ui);
         } else if is(Key::PageDown) {
             self.page(false, shift, ui);
+        } else if is(Key::F11) {
+            // focus mode: hide the toolbar/status chrome (F11), like web
+            // editors' distraction-free mode
+            let f = !ui.get_editor_focus_mode();
+            ui.set_editor_focus_mode(f);
+            self.reproject(ui);
+            return EventResult::Accept;
         } else if is(Key::Escape) {
             if self.ctx_visible {
                 self.ctx_dismiss(ui);
@@ -1444,10 +1458,18 @@ impl Controller {
     /// text (e.g. a URL dragged from a browser) is inserted — URLs as links.
     pub fn drop_at(&mut self, cx: f32, cy: f32, data: &slint::DataTransfer, ui: &AppWindow) {
         let mut off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
-        // 1) dropped files: images become image constructs, text files
-        //    (.md/.txt) get their contents inserted at the drop point
+        // 1) dropped files: a single .md/.markdown file OPENS as the document
+        //    (web-editor drop-to-open); images become image constructs; .txt
+        //    gets its contents inserted at the drop point
         if let Ok(paths) = data.file_paths() {
             let paths: Vec<std::path::PathBuf> = paths.map(|p| p.to_path_buf()).collect();
+            if paths.len() == 1 {
+                let ext = paths[0].extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                if matches!(ext.as_str(), "md" | "markdown") && std::fs::read_to_string(&paths[0]).is_ok() {
+                    self.pending_open.borrow_mut().replace(paths[0].clone());
+                    return;
+                }
+            }
             let mut any = false;
             for p in paths {
                 let s = p.to_string_lossy().to_string();

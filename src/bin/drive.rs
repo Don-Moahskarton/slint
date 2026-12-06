@@ -41,6 +41,7 @@ fn key_char(name: &str) -> Option<Key> {
         "escape" => Key::Escape,
         "pageup" => Key::PageUp,
         "pagedown" => Key::PageDown,
+        "f11" => Key::F11,
         "space" => Key::Space,
         other => {
             let mut chars = other.chars();
@@ -389,8 +390,16 @@ fn main() {
                 }
                 let mut dt = slint::DataTransfer::default();
                 dt.set_file_paths(std::iter::once(std::path::PathBuf::from(&path)));
-                controller.borrow_mut().drop_at(bx + x, by + y, &dt, &app);
+                let open = {
+                    let mut c = controller.borrow_mut();
+                    c.drop_at(bx + x, by + y, &dt, &app);
+                    c.take_open_requested()
+                };
                 headless::pump();
+                if let Some(p) = open {
+                    app.invoke_editor_open_requested(slint::SharedString::from(p.to_string_lossy().as_ref()));
+                    headless::pump();
+                }
                 println!("dropfile {path:?}");
             }
             "droptext" => {
