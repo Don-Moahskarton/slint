@@ -593,6 +593,11 @@ fn build_block_layout(
     let mut disp_to_src: Vec<usize> = Vec::with_capacity(content_len + 1);
     let mut src_to_disp: Vec<usize> = vec![0; content_len + 1];
     let mut pending_boxes: Vec<(usize, String, f32, f32)> = Vec::new(); // (disp, url, w, h)
+    // source offset just past the last VISIBLE (emitted) char — the final
+    // display position maps here, so past a concealed trailing range (e.g. a
+    // code fence's closing ```) the caret stays at the content end, not the
+    // block end
+    let mut last_visible_end = bstart;
     let bytes = src.as_bytes();
     // A newline inside a block is a SOFT break in Markdown: it renders as a
     // plain continuation (a space, then natural word wrap), not a line break.
@@ -671,11 +676,13 @@ fn build_block_layout(
                         disp_to_src.push(i + k);
                         display_text.push(bytes[i + k] as char);
                     }
+                    last_visible_end = i + nl_len;
                 } else {
                     // soft break: renders as a space (continuation)
                     src_to_disp[i - bstart] = display_text.len();
                     disp_to_src.push(i);
                     display_text.push(' ');
+                    last_visible_end = i + nl_len;
                     if nl_len > 1 {
                         src_to_disp[i + 1 - bstart] = display_text.len();
                     }
@@ -699,6 +706,7 @@ fn build_block_layout(
                         disp_to_src.push(i);
                     }
                     display_text.push_str(&decoded);
+                    last_visible_end = i + elen;
                     i += elen;
                     continue;
                 }
@@ -713,6 +721,7 @@ fn build_block_layout(
                 disp_to_src.push(i);
             }
             display_text.push_str(ch);
+            last_visible_end = i + ch_len;
         } else {
             // hidden: map to the current display position (before next visible char)
             src_to_disp[i - bstart] = display_text.len();
@@ -720,7 +729,7 @@ fn build_block_layout(
         i += ch_len;
     }
     src_to_disp[content_len] = display_text.len();
-    disp_to_src.push(bend);
+    disp_to_src.push(last_visible_end.max(bstart));
 
     // Base style by block kind.
     let (base_size, mono, bold) = match &block.kind {
