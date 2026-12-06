@@ -256,7 +256,7 @@ export component MarkdownEditor inherits Rectangle {
     callback link-popup-dismissed();
     callback action(name: string);
     callback content-width-changed(width: length);
-    callback scrolled(delta-y: length);   // mouse wheel over the viewport
+    callback scrolled(delta-y: length, ctrl: bool);   // mouse wheel; ctrl = zoom
     callback scroll-thumb-dragged(dy: length, track-h: length, thumb-h: length);
     callback scroll-page(up: bool);       // click on the scrollbar track
     callback save-requested();
@@ -331,7 +331,6 @@ export component MarkdownEditor inherits Rectangle {
         visible: !root.focus-mode;
             background: root.theme.toolbar-bg;
             border-color: root.theme.toolbar-border;
-            border-width: 0px;
             bottom-border := Rectangle { y: parent.height - 1px; height: 1px; background: root.theme.toolbar-border; }
 
             HorizontalLayout {
@@ -387,7 +386,6 @@ export component MarkdownEditor inherits Rectangle {
         x: 0; y: root.focus-mode ? 0px : toolbar.height; width: parent.width; height: 34px;
         visible: root.find-visible && !root.focus-mode;
         background: root.theme.toolbar-bg;
-        border-width: 0px;
         find-bottom-border := Rectangle { y: parent.height - 1px; height: 1px; background: root.theme.toolbar-border; }
 
         HorizontalLayout {
@@ -481,9 +479,8 @@ export component MarkdownEditor inherits Rectangle {
             // wheel scrolling: sits under the block hit-areas; they don't
             // handle scroll-event, so it bubbles up to here
             TouchArea {
-                width: parent.width; height: parent.height;
                 scroll-event(e) => {
-                    root.scrolled(e.delta-y);
+                    root.scrolled(e.delta-y, e.modifiers.control);
                     return accept;
                 }
             }
@@ -559,8 +556,6 @@ export component MarkdownEditor inherits Rectangle {
                 //   across blocks; release never resets the selection
                 // - double-click selects the word
                 content-ta := TouchArea {
-                    width: parent.width; height: parent.height;
-                    enabled: true;
                     mouse-cursor: root.hover-interactive ? MouseCursor.pointer : MouseCursor.default;
                     pointer-event(e) => {
                         if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
@@ -590,7 +585,6 @@ export component MarkdownEditor inherits Rectangle {
 
                 // find-match highlights: under selection and text runs
                 for m in root.match-rects: Rectangle {
-                    visible: true;
                     x: m.x; y: m.y; width: m.width; height: m.height;
                     background: root.theme.match-bg;
                 }
@@ -598,7 +592,6 @@ export component MarkdownEditor inherits Rectangle {
                 // selection highlight: above the active-block band, under
                 // the text runs
                 for s in root.selection-rects: Rectangle {
-                    visible: true;
                     x: s.x; y: s.y; width: s.width; height: s.height;
                     background: root.theme.selection;
                 }
@@ -606,7 +599,6 @@ export component MarkdownEditor inherits Rectangle {
                 // decorations (content-absolute): bg bands, bars, lines, labels
                 for b in root.blocks: Rectangle {
                     x: 0; y: 0; width: 0; height: 0;
-                    visible: true;
                     for d in b.decos: Rectangle {
                         visible: d.kind == "bg" || d.kind == "bar" || d.kind == "line" || d.kind == "box";
                         x: d.x; y: d.y; width: d.width; height: d.height;
@@ -641,7 +633,6 @@ export component MarkdownEditor inherits Rectangle {
                 // text runs + inline images (content-absolute)
                 for b in root.blocks: Rectangle {
                     x: 0; y: 0; width: 0; height: 0;
-                    visible: true;
                     for im in b.images: Rectangle {
                         x: im.x; y: im.y; width: im.width; height: im.height;
                         // highlight when the image construct is selected
@@ -668,7 +659,6 @@ export component MarkdownEditor inherits Rectangle {
                             x: 0; y: 0; width: r.width; height: r.height;
                             // wrapping is done by the parley layout (one Text per
                             // laid-out run segment); never re-wrap inside the box
-                            wrap: no-wrap;
                             text: r.text;
                             color: r.color;
                             font-size: r.font-size;
@@ -779,8 +769,6 @@ export component MarkdownEditor inherits Rectangle {
                 }
                 Rectangle {
                     visible: drop-area.has-drag;
-                    x: 0; y: 0; width: parent.width; height: parent.height;
-                    background: transparent;
                     border-width: 2px;
                     border-color: root.theme.link;
                     border-radius: 4px;
@@ -797,11 +785,9 @@ export component MarkdownEditor inherits Rectangle {
                 x: parent.width - 10px; y: 0; width: 10px; height: parent.height;
                 visible: root.content-height > parent.height + 2px;
                 sb-ta := TouchArea {
-                    width: parent.width; height: parent.height;
                     clicked => { root.scroll-page(self.mouse-y < thumb.y); }
                 }
                 Rectangle {
-                    width: parent.width; height: parent.height;
                     background: sb-ta.has-hover ? root.theme.toolbar-hover : transparent;
                 }
                 thumb := Rectangle {
@@ -884,7 +870,6 @@ export component MarkdownEditor inherits Rectangle {
 
     Timer {
         interval: 530ms;
-        running: true;
         triggered => { root.caret-blink = !root.caret-blink; }
     }
 

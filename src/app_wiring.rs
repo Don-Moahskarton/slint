@@ -293,9 +293,15 @@ pub fn wire(
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
-        app.on_editor_scrolled(move |dy| {
+        app.on_editor_scrolled(move |dy, ctrl| {
             if let Ok(mut c) = c.try_borrow_mut() {
-                c.scroll(dy as f32, &app2);
+                if ctrl {
+                    // Ctrl+wheel = zoom (web-editor convention)
+                    let f = if dy > 0.0 { 1.15 } else { 1.0 / 1.15 };
+                    c.zoom(f, &app2);
+                } else {
+                    c.scroll(dy as f32, &app2);
+                }
             }
         });
     }

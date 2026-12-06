@@ -79,7 +79,7 @@ export component AppWindow inherits Window {
     callback editor-link-popup-dismissed();
     callback editor-action(name: string);
     callback editor-content-width-changed(width: length);
-    callback editor-scrolled(delta-y: length);
+    callback editor-scrolled(delta-y: length, ctrl: bool);
     callback editor-scroll-thumb-dragged(dy: length, track-h: length, thumb-h: length);
     callback editor-scroll-page(up: bool);
     callback editor-window-resized(width: length);
@@ -140,7 +140,7 @@ export component AppWindow inherits Window {
         action(n) => { root.editor-action(n); }
         content-width-changed(w) => { root.editor-content-width-changed(w); }
         theme-changed() => { root.editor-theme-changed(); }
-        scrolled(dy) => { root.editor-scrolled(dy); }
+        scrolled(dy, c) => { root.editor-scrolled(dy, c); }
         scroll-thumb-dragged(dy, th, hh) => { root.editor-scroll-thumb-dragged(dy, th, hh); }
         scroll-page(u) => { root.editor-scroll-page(u); }
         save-requested() => { root.editor-save-requested(); }

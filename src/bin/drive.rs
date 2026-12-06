@@ -776,9 +776,17 @@ fn main() {
             }
             "wheel" => {
                 let dy: f32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0.0);
-                controller.borrow_mut().scroll(dy, &app);
+                let ctrl = parts.get(2).map(|s| *s == "ctrl").unwrap_or(false);
+                let mut c = controller.borrow_mut();
+                if ctrl {
+                    let f = if dy > 0.0 { 1.15 } else { 1.0 / 1.15 };
+                    c.zoom(f, &app);
+                    println!("wheel {dy} ctrl: font-size={:.2}", c.font.size);
+                } else {
+                    c.scroll(dy, &app);
+                    println!("wheel {dy}: viewport-y={}", app.get_viewport_y());
+                }
                 headless::pump();
-                println!("wheel {dy}: viewport-y={}", app.get_viewport_y());
             }
             "sbdrag" => {
                 // sbdrag <dy> <track-h> <thumb-h>: scrollbar thumb drag
