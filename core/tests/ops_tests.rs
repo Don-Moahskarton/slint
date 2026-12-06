@@ -131,8 +131,14 @@ fn newline_in_ordered_list_increments() {
 #[test]
 fn newline_in_empty_list_item_exits() {
     let (s, sel) = run("- ", 2, |e| e.newline());
-    assert_eq!(s, "");
-    assert_eq!(sel, Selection::caret(0));
+    // exiting the list removes the marker AND adds a blank line, so the next
+    // typed line is a paragraph outside the list (not a lazy continuation)
+    assert_eq!(s, "\n");
+    assert_eq!(sel, Selection::caret(1));
+    // a non-empty doc: "- item\n- " + Enter -> "- item\n\n"
+    let (s, sel) = run("- item\n- ", 9, |e| e.newline());
+    assert_eq!(s, "- item\n\n");
+    assert_eq!(sel, Selection::caret(8));
 }
 
 #[test]
@@ -145,7 +151,11 @@ fn newline_in_quote_continues() {
 #[test]
 fn newline_in_empty_quote_line_exits() {
     let (s, _) = run("> ", 2, |e| e.newline());
-    assert_eq!(s, "");
+    // exiting the quote removes the marker and adds a blank line so the next
+    // typed line is a paragraph outside the quote
+    assert_eq!(s, "\n");
+    let (s, _) = run("> quoted\n> ", 11, |e| e.newline());
+    assert_eq!(s, "> quoted\n\n");
 }
 
 #[test]
@@ -354,6 +364,17 @@ fn indent_outdent() {
     assert_eq!(s, "  text");
     let (s, _) = run("  text", 2, |e| e.indent(true));
     assert_eq!(s, "text");
+    // Shift+Tab on a zero-indent list item un-lists it (web-editor parity)
+    let (s, _) = run("- a\n- b", 7, |e| e.indent(true));
+    assert_eq!(s, "- a\nb");
+    // Shift+Tab on a zero-indent quote line un-quotes one level
+    let (s, _) = run("> > deep\n> ", 10, |e| e.indent(true));
+    assert_eq!(s, "> > deep\n");
+    let (s, _) = run("> quoted", 8, |e| e.indent(true));
+    assert_eq!(s, "quoted");
+    // nested item still outdents by 2 spaces first
+    let (s, _) = run("- a\n  - b", 9, |e| e.indent(true));
+    assert_eq!(s, "- a\n- b");
 }
 
 #[test]

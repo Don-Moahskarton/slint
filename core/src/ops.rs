@@ -561,7 +561,9 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         BlockKind::ListItem { .. } => {
             let empty_item = caret <= content_start && ctx.src[content_start..le].trim().is_empty();
             if empty_item {
-                // exit the list: remove the marker token
+                // exit the list: remove the marker token, then add a blank
+                // line — a paragraph break needs one, otherwise the next
+                // typed line stays a lazy continuation of the list item
                 if let Some((mrange, _, task)) = prefix.list_marker() {
                     let mut r = mrange.clone();
                     if let Some(t) = task {
@@ -569,7 +571,10 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                     }
                     doc.delete(r.clone());
                     ctx.refresh(doc);
-                    sel.collapse(caret_after_delete(caret, &r));
+                    let c = caret_after_delete(caret, &r);
+                    doc.insert(c, "\n");
+                    sel.collapse(c + 1);
+                    ctx.refresh(doc);
                     return;
                 }
             }
@@ -661,11 +666,16 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 }
             }
             if has_quote && content_empty && caret <= content_start {
-                // exit the quote: remove one quote token (the first)
+                // exit the quote: remove one quote token (the first), then
+                // add a blank line so the next typed line is a paragraph
+                // outside the quote, not a lazy continuation of it
                 if let Some(qr) = prefix.quotes().next().cloned() {
                     doc.delete(qr.clone());
                     ctx.refresh(doc);
-                    sel.collapse(caret_after_delete(caret, &qr));
+                    let c = caret_after_delete(caret, &qr);
+                    doc.insert(c, "\n");
+                    sel.collapse(c + 1);
+                    ctx.refresh(doc);
                     return;
                 }
             }
@@ -1833,6 +1843,21 @@ pub fn indent_lines(doc: &mut Doc, sel: &mut Selection, outdent: bool, ctx: &mut
                 doc.delete(r.start..r.start + remove);
                 sel.anchor = shift_offset(sel.anchor, &[(r.start, remove, 0)]);
                 sel.head = shift_offset(sel.head, &[(r.start, remove, 0)]);
+            } else if let Some((mrange, _, task)) = prefix.list_marker() {
+                // zero-indent list item: Shift+Tab un-lists it (converts the
+                // line to a paragraph), like web editors
+                let mut r = mrange.clone();
+                if let Some(t) = task {
+                    r.end = r.end.max(t.end);
+                }
+                doc.delete(r.clone());
+                sel.anchor = shift_offset(sel.anchor, &[(r.start, r.len(), 0)]);
+                sel.head = shift_offset(sel.head, &[(r.start, r.len(), 0)]);
+            } else if let Some(qr) = prefix.quotes().next().cloned() {
+                // zero-indent quote line: Shift+Tab un-quotes one level
+                doc.delete(qr.clone());
+                sel.anchor = shift_offset(sel.anchor, &[(qr.start, qr.len(), 0)]);
+                sel.head = shift_offset(sel.head, &[(qr.start, qr.len(), 0)]);
             }
         } else {
             doc.insert(line.start, "  ");

@@ -2664,6 +2664,42 @@ fn paint_block(
                 });
             }
         }
+        BlockKind::Html => {
+            // no WebView: the raw HTML is concealed, but paint a small muted
+            // "html" chip so the block's presence is visible in the single
+            // rendered surface (web editors render the HTML itself)
+            let (x, y, _, h) = bl.caret_rect(block.range.start, bstart);
+            let label = "html";
+            let chip_h = font.line_height * 0.85;
+            let chip_w = label.len() as f32 * font.size * 0.5 + 10.0;
+            let cy = block_y + y + (h - chip_h) / 2.0;
+            decos.push(MdDeco {
+                kind: SharedString::from("bg"),
+                x: len(block_x + x),
+                y: len(cy),
+                width: len(chip_w),
+                height: len(chip_h),
+                text: SharedString::new(),
+                color: pal.fence_lang.clone(),
+                bg: pal.code_bg.clone(),
+                font_size: len(font.size * 0.8),
+                font_weight: 400,
+                mono: false,
+            });
+            decos.push(MdDeco {
+                kind: SharedString::from("text"),
+                x: len(block_x + x + 5.0),
+                y: len(cy),
+                width: len(chip_w),
+                height: len(chip_h),
+                text: SharedString::from(label),
+                color: pal.fence_lang.clone(),
+                bg: Brush::default(),
+                font_size: len(font.size * 0.8),
+                font_weight: 400,
+                mono: true,
+            });
+        }
         BlockKind::ListItem { .. } => {
             // One bullet/number/checkbox per marked line in the left gutter
             // (nested items are lines inside the parent item block). When a

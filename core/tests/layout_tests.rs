@@ -282,3 +282,24 @@ fn hit_in_paragraph_after_heading_block() {
         assert!(bad.is_empty(), "mismatches: {bad:?}");
     });
 }
+
+#[test]
+fn run_styles_do_not_bleed_across_concealed_prefix() {
+    // regression: a span starting with concealed bytes (footnote "[^", link
+    // "[", bold "**") must not style the run BEFORE it — intersection is
+    // tested in display space, not source space
+    let src = "see[^1] and **bold** and [l](u) done\n\n[^1]: note\n";
+    let parsed = parse(src);
+    let mut eng = LayoutEngine::new();
+    let font = FontSpec::sans(14.0);
+    let runs = eng.with_block(src, &parsed, 0, 894.0, &font, None, |bl| {
+        paint_runs_styled(bl, &parsed.blocks[0])
+    });
+    let find = |t: &str| runs.iter().find(|r| r.text == t).unwrap_or_else(|| panic!("no run {t:?}: {:?}", runs.iter().map(|r| r.text.clone()).collect::<Vec<_>>()));
+    assert!(!find("see").style.bold && find("see").style.link.is_none() && find("see").style.footnote.is_none());
+    assert!(find("1").style.footnote.is_some(), "footnote label styled");
+    assert!(find("bold").style.bold);
+    assert!(find(" and ").style.link.is_none() && !find(" and ").style.bold, "text between constructs unstyled");
+    assert!(find("l").style.link.is_some());
+    assert!(find(" done").style.link.is_none() && !find(" done").style.bold);
+}

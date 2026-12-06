@@ -395,15 +395,22 @@ pub fn paint_runs_styled(bl: &BlockLayout, block: &Block) -> Vec<RunGeom> {
             // parley doesn't know about (strike, underline); sub-run widths
             // come from cluster advances, assigned by cluster start so no
             // advance is lost at a boundary (no drift)
+            // inline spans in DISPLAY coordinates: concealed span prefixes
+            // (e.g. a footnote's "[^") map forward to the first visible char,
+            // so source-space intersection tests would wrongly merge the span
+            // into the preceding run — test in display space instead
+            let span_disps: Vec<(usize, usize, &crate::model::InlineSpan)> = block
+                .inlines
+                .iter()
+                .map(|sp| (bl.to_disp(sp.range.start, bstart), bl.to_disp(sp.range.end, bstart), sp))
+                .collect();
             let mut bounds: Vec<usize> = vec![s0, e0];
-            for sp in &block.inlines {
-                let ds = bl.to_disp(sp.range.start, bstart);
-                let de = bl.to_disp(sp.range.end, bstart);
-                if ds > s0 && ds < e0 {
-                    bounds.push(ds);
+            for (ds, de, _) in &span_disps {
+                if *ds > s0 && *ds < e0 {
+                    bounds.push(*ds);
                 }
-                if de > s0 && de < e0 {
-                    bounds.push(de);
+                if *de > s0 && *de < e0 {
+                    bounds.push(*de);
                 }
             }
             bounds.sort_unstable();
@@ -420,12 +427,10 @@ pub fn paint_runs_styled(bl: &BlockLayout, block: &Block) -> Vec<RunGeom> {
                     .filter(|(cr, _)| cr.start >= s && cr.start < e)
                     .map(|(_, a)| a)
                     .sum();
-                // style = merge of spans covering the sub-run's source range
-                let s_src = bl.to_src(s, bstart);
-                let e_src = bl.to_src(e, bstart);
+                // style = merge of spans intersecting the sub-run's display range
                 let mut style = Style::default();
-                for sp in &block.inlines {
-                    if sp.range.start < e_src && sp.range.end > s_src {
+                for (ds, de, sp) in &span_disps {
+                    if *ds < e && *de > s {
                         style.bold |= sp.style.bold;
                         style.italic |= sp.style.italic;
                         style.strike |= sp.style.strike;
