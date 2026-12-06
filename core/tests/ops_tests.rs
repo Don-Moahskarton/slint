@@ -1284,6 +1284,30 @@ fn line_editing_in_table_swaps_rows_not_delimiter() {
 }
 
 #[test]
+fn table_align_and_resize_column() {
+    use slint_markdown_core::model::ColumnAlign;
+    let mut ed = Editor::new("| a | b |\n|---|---|\n| 1 | 2 |\n");
+    let off = ed.source().find("b").unwrap();
+    ed.sel = Selection::caret(off);
+    ed.table_set_align(ColumnAlign::Right);
+    assert!(ed.source().contains("|---|--:|"), "delimiter: {}", ed.source());
+    ed.table_set_align(ColumnAlign::Center);
+    assert!(ed.source().contains("|---|:-:|"), "delimiter: {}", ed.source());
+    // resize the column of "b" to 6 content chars: every cell padded
+    let off = ed.source().find("b").unwrap();
+    ed.sel = Selection::caret(off);
+    ed.table_set_col_width(6);
+    let s = ed.source();
+    assert!(s.contains("b     "), "padded header cell: {s}");
+    assert!(s.contains("2     "), "padded body cell: {s}");
+    // caret stayed in the same cell (content start of the header cell)
+    assert_eq!(ed.sel.head, s.find('b').unwrap());
+    // shrink below minimum clamps to 3
+    ed.table_set_col_width(1);
+    assert!(ed.source().contains("b  "), "clamped: {}", ed.source());
+}
+
+#[test]
 fn nested_ordered_lists_number_per_level() {
     let mut ed = Editor::new("1. a\n  1. x\n  2. y\n2. b\n");
     // Enter at end of "  2. y" continues the nested list at 3

@@ -2034,6 +2034,27 @@ pub fn table_remove_row(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi:
     caret_to_cell(doc, sel, ctx, bi, nr, c);
 }
 
+/// Set the alignment marker of the caret's column.
+pub fn table_set_column_align(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usize, align: crate::model::ColumnAlign) {
+    let block = ctx.parsed.blocks[bi].clone();
+    let Some(mut grid) = table::parse_table(&ctx.src, &block) else { return };
+    let (r, c) = table::cell_at(&grid, sel.head).unwrap_or((0, 0));
+    table::set_column_align(&mut grid, c, align);
+    replace_table(doc, ctx, bi, &grid);
+    caret_to_cell(doc, sel, ctx, bi, r, c);
+}
+
+/// Resize the caret's column to `chars` content characters (drag on a column
+/// border; expressed as padding spaces in every cell of the column).
+pub fn table_set_column_width(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usize, chars: usize) {
+    let block = ctx.parsed.blocks[bi].clone();
+    let Some(mut grid) = table::parse_table(&ctx.src, &block) else { return };
+    let (r, c) = table::cell_at(&grid, sel.head).unwrap_or((0, 0));
+    table::set_column_width(&mut grid, c, chars);
+    replace_table(doc, ctx, bi, &grid);
+    caret_to_cell(doc, sel, ctx, bi, r, c);
+}
+
 pub fn table_add_column(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usize) {
     let block = ctx.parsed.blocks[bi].clone();
     let Some(mut grid) = table::parse_table(&ctx.src, &block) else { return };

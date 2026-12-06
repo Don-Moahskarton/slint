@@ -140,6 +140,10 @@ pub struct Controller {
     /// collapsing the caret)
     drag_src: Option<(std::ops::Range<usize>, usize)>,
     dragged: bool,
+    /// table column-resize drag: Some((block index, boundary col index,
+    /// press x, boundary content-x)) while the pointer is down on a column
+    /// border; the new width is applied once on release (one undo step)
+    col_resize: Option<(usize, usize, f32, f32)>,
     /// right-click context menu open
     ctx_visible: bool,
     /// current hover tooltip text ("" = none)
@@ -310,6 +314,7 @@ impl Controller {
             hover_interactive: false,
             drag_src: None,
             dragged: false,
+            col_resize: None,
             ctx_visible: false,
             hover_tip: String::new(),
             pal: Palette::light(),
@@ -643,7 +648,13 @@ impl Controller {
             BlockKind::FootnoteDef { .. } => "footnote".into(),
         };
         let words = src.split_whitespace().count();
-        ui.set_status(SharedString::from(format!("Ln {line}, Col {col} · {kind_name} · {words} words")));
+        let sel_len = sel.end().saturating_sub(sel.start());
+        let sel_txt = if sel_len > 0 {
+            format!(" · {sel_len} selected")
+        } else {
+            String::new()
+        };
+        ui.set_status(SharedString::from(format!("Ln {line}, Col {col} · {kind_name}{sel_txt} · {words} words")));
         ui.set_editor_doc_empty(src.trim().is_empty());
         // find bar state
         ui.set_editor_find_visible(self.find_open);
@@ -1251,6 +1262,44 @@ impl Controller {
         self.press_at_mods(cx, cy, false, false, ui);
     }
 
+    /// If content-absolute (cx, cy) is within a few px of an internal column
+    /// boundary of the table block under it, return (block index, boundary
+    /// column index, boundary content-x). Boundary ci is the line between
+    /// column ci-1 and ci.
+    fn table_border_at(&mut self, cx: f32, cy: f32) -> Option<(usize, usize, f32)> {
+        let (bi, _x, y) = self.block_at_point(cx, cy)?;
+        let block = self.ed.ctx.parsed.blocks[bi].clone();
+        if !matches!(block.kind, BlockKind::Table { .. }) {
+            return None;
+        }
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let font = self.font.clone();
+        let width = self.content_width;
+        let caret = self.ed.sel.head;
+        let wf = |b: &Block| block_layout_w(width, b);
+        let block_x = self.page_x() + block_x_for(&block);
+        self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
+            let h = layouts.get(bi).map(|l| l.height).unwrap_or(0.0);
+            if y < -2.0 || y > h + 2.0 {
+                return None;
+            }
+            let grid = slint_markdown_core::table::parse_table(&src, &block)?;
+            let (col_w, col_x, _total) = grid_columns(&grid, &font);
+            let _ = col_w;
+            let ncols = grid.ncols();
+            let mut best: Option<(usize, f32)> = None;
+            for ci in 1..ncols {
+                let bx = block_x + col_x[ci];
+                let d = (cx - bx).abs();
+                if d <= 5.0 && best.map(|(_, bd)| d < bd).unwrap_or(true) {
+                    best = Some((ci, d));
+                }
+            }
+            best.map(|(ci, _)| (bi, ci, block_x + col_x[ci]))
+        })
+    }
+
     /// If content-absolute (cx, cy) is over a task-list checkbox in the
     /// gutter, return the source offset of the marker (to place the caret).
     fn task_checkbox_hit(&mut self, cx: f32, cy: f32) -> Option<usize> {
@@ -1462,6 +1511,18 @@ impl Controller {
                 return;
             }
         }
+        // pressing on a table's internal column border starts a column-resize
+        // drag (applied once on release, one undo step)
+        if !shift && !ctrl && click_count == 1 {
+            if let Some((bi, ci, bx)) = self.table_border_at(cx, cy) {
+                self.col_resize = Some((bi, ci, cx, bx));
+                let off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
+                self.ed.sel = Selection::caret(off);
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return;
+            }
+        }
         // clicking empty space below/after the content places the caret at
         // the end of the document
         let off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
@@ -1599,6 +1660,50 @@ impl Controller {
         ui.invoke_editor_focus();
     }
 
+    /// Test hook: content-absolute point of the column boundary immediately
+    /// RIGHT of the cell containing `off` (for the col-resize drive test).
+    pub fn debug_table_boundary_right(&mut self, off: usize) -> Option<(f32, f32)> {
+        let src = self.ed.source();
+        let bi = slint_markdown_core::ops::in_table(&self.ed.ctx, off)?;
+        let block = self.ed.ctx.parsed.blocks[bi].clone();
+        let grid = slint_markdown_core::table::parse_table(&src, &block)?;
+        let (_r, c) = slint_markdown_core::table::cell_at(&grid, off).unwrap_or((0, 0));
+        let ci = c + 1;
+        if ci >= grid.ncols() {
+            return None;
+        }
+        let font = self.font.clone();
+        let (_col_w, col_x, _total) = grid_columns(&grid, &font);
+        let block_x = self.page_x() + block_x_for(&block);
+        // y: middle of the caret's line
+        self.ed.sel = Selection::caret(off);
+        let layout_w = block_layout_w(self.content_width, &block);
+        let y = self.eng.with_block(&src, &self.ed.ctx.parsed, bi, layout_w, &font, Some(off), |bl| {
+            let (cx, cy, _cw, ch) = bl.caret_rect(off, block.range.start);
+            let _ = cx;
+            cy + ch / 2.0
+        });
+        // block y offset: walk the stacking like block_at_point
+        let parsed = self.ed.ctx.parsed.clone();
+        let caret = self.ed.sel.head;
+        let width = self.content_width;
+        let wf = |b: &Block| block_layout_w(width, b);
+        let by = self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
+            let mut acc = PAD_TOP;
+            for (i, b) in parsed.blocks.iter().enumerate() {
+                let (top, bottom) = block_spacing(&b.kind, &font);
+                let btop = acc + top;
+                if i == bi {
+                    return btop;
+                }
+                let h = layouts.get(i).map(|l| l.height).unwrap_or(0.0);
+                acc = btop + h + bottom;
+            }
+            0.0
+        });
+        Some((block_x + col_x[ci], by + y))
+    }
+
     /// Click on an overlaid control (table row/column buttons).
     pub fn deco_click(&mut self, block_index: i32, payload: &str, ui: &AppWindow) {
         let src = self.ed.source();
@@ -1688,6 +1793,10 @@ impl Controller {
             y = new_vp + edge;
         }
         let doc_end = self.ed.source().len();
+        // column-resize drag: track the boundary position, apply on release
+        if self.col_resize.is_some() {
+            return;
+        }
         let off = self.hit_at(x, y).unwrap_or(doc_end);
         // dragging a selection: show the drop caret at the target; the actual
         // move happens once on release (release_at)
@@ -1707,7 +1816,52 @@ impl Controller {
     /// progress, move the source selection to the release point (one undo
     /// step); if the pointer never moved, collapse the caret to the press
     /// point (plain click inside a selection).
-    pub fn release_at(&mut self, _cx: f32, _cy: f32, ui: &AppWindow) {
+    pub fn release_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
+        // column-resize drag finished: apply the new width of the column left
+        // of the grabbed boundary (as padding spaces in every cell of it)
+        if let Some((bi, ci, press_cx, bx)) = self.col_resize.take() {
+            let new_bx = bx + (cx - press_cx);
+            let src = self.ed.source();
+            let parsed = self.ed.ctx.parsed.clone();
+            let font = self.font.clone();
+            let width = self.content_width;
+            let caret = self.ed.sel.head;
+            let wf = |b: &Block| block_layout_w(width, b);
+            let block = parsed.blocks[bi].clone();
+            let block_x = self.page_x() + block_x_for(&block);
+            let chars = self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
+                let _ = layouts;
+                let grid = slint_markdown_core::table::parse_table(&src, &block)?;
+                let (_col_w, col_x, _) = grid_columns(&grid, &font);
+                let pad = font.size * 0.55 * 2.0;
+                let char_w = font.size * 0.55;
+                let w = (new_bx - (block_x + col_x[ci - 1]) - pad).max(char_w * 3.0 + pad);
+                Some((((w - pad) / char_w) as usize).max(3))
+            });
+            if let Some(chars) = chars {
+                // the op targets the caret's column: place the caret in the
+                // cell left of the boundary first
+                let off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
+                self.ed.sel = Selection::caret(off);
+                // hit may land in the right cell; nudge left into col ci-1
+                if let Some(bi2) = slint_markdown_core::ops::in_table(&self.ed.ctx, self.ed.sel.head) {
+                    let block = self.ed.ctx.parsed.blocks[bi2].clone();
+                    if let Some(grid) = slint_markdown_core::table::parse_table(&src, &block) {
+                        if let Some((r, c)) = slint_markdown_core::table::cell_at(&grid, self.ed.sel.head) {
+                            if c == ci && c > 0 {
+                                if let Some(cell) = grid.rows.get(r).and_then(|row| row.get(c - 1)) {
+                                    self.ed.sel = Selection::caret(cell.content.start);
+                                }
+                            }
+                        }
+                    }
+                }
+                self.ed.table_set_col_width(chars);
+            }
+            self.reproject(ui);
+            ui.invoke_editor_focus();
+            return;
+        }
         if let Some((src_range, press_off)) = self.drag_src.take() {
             if self.dragged {
                 let to = self.ed.sel.head.min(self.ed.source().len());
@@ -1834,6 +1988,7 @@ impl Controller {
         }
         let has_sel = self.ed.sel.start() != self.ed.sel.end();
         let in_link = self.ed.link_at_caret().is_some();
+        let in_table = slint_markdown_core::ops::in_table(&self.ed.ctx, self.ed.sel.head).is_some();
         let item = |text: &str, action: &str, enabled: bool| MdMenuItem {
             text: slint::SharedString::from(text),
             action: slint::SharedString::from(action),
@@ -1868,6 +2023,13 @@ impl Controller {
         items.push(item("Move line down", "move-down", true));
         items.push(item("Duplicate line", "dup-line", true));
         items.push(item("Delete line", "del-line", true));
+        if in_table {
+            items.push(sep());
+            items.push(item("Align column left", "align-left", true));
+            items.push(item("Align column center", "align-center", true));
+            items.push(item("Align column right", "align-right", true));
+            items.push(item("Align column default", "align-none", true));
+        }
         items.push(sep());
         items.push(item("Copy as HTML", "copy-html", true));
         items.push(item("Export HTML…", "export-html", true));
@@ -2108,6 +2270,10 @@ impl Controller {
             "move-down" => self.ed.move_line(false),
             "dup-line" => self.ed.duplicate_line(),
             "del-line" => self.ed.delete_line(),
+            "align-left" => self.ed.table_set_align(slint_markdown_core::model::ColumnAlign::Left),
+            "align-center" => self.ed.table_set_align(slint_markdown_core::model::ColumnAlign::Center),
+            "align-right" => self.ed.table_set_align(slint_markdown_core::model::ColumnAlign::Right),
+            "align-none" => self.ed.table_set_align(slint_markdown_core::model::ColumnAlign::None),
             "select-all" => self.ed.select_all(),
             "zoom-in" => self.zoom(1.15, ui),
             "zoom-out" => self.zoom(1.0 / 1.15, ui),

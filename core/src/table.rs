@@ -325,6 +325,29 @@ pub fn set_cell_text(grid: &mut TableGrid, ri: usize, ci: usize, text: &str) {
     }
 }
 
+/// Set a column's alignment marker (`:--` / `:-:` / `--:` / `---`).
+pub fn set_column_align(grid: &mut TableGrid, ci: usize, align: ColumnAlign) {
+    while grid.alignments.len() <= ci {
+        grid.alignments.push(ColumnAlign::None);
+    }
+    grid.alignments[ci] = align;
+}
+
+/// Resize a column to `chars` content characters by padding/trimming every
+/// cell's raw text (markdown tables have no width syntax; padding spaces are
+/// the canonical way to express it, and `raw` round-trips them).
+pub fn set_column_width(grid: &mut TableGrid, ci: usize, chars: usize) {
+    let chars = chars.max(3);
+    for row in grid.rows.iter_mut() {
+        if let Some(cell) = row.get_mut(ci) {
+            let text = cell.text.trim();
+            let pad = chars.saturating_sub(text.chars().count());
+            // keep one leading space and pad on the right (like `| a   |`)
+            cell.raw = format!(" {}{} ", text, " ".repeat(pad));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

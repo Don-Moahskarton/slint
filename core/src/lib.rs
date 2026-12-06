@@ -312,6 +312,18 @@ impl Editor {
             self.apply(Some(undo::keys::NONE), |d, s, c| ops::table_remove_column(d, s, c, bi));
         }
     }
+    pub fn table_set_align(&mut self, align: crate::model::ColumnAlign) {
+        let bi = ops::in_table(&self.ctx, self.sel.head);
+        if let Some(bi) = bi {
+            self.apply(Some(undo::keys::NONE), |d, s, c| ops::table_set_column_align(d, s, c, bi, align));
+        }
+    }
+    pub fn table_set_col_width(&mut self, chars: usize) {
+        let bi = ops::in_table(&self.ctx, self.sel.head);
+        if let Some(bi) = bi {
+            self.apply(Some(undo::keys::NONE), |d, s, c| ops::table_set_column_width(d, s, c, bi, chars));
+        }
+    }
 
     /// Selected text (for clipboard copy).
     pub fn selected_text(&self) -> String {

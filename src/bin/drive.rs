@@ -210,6 +210,29 @@ fn main() {
                     headless::pump();
                 }
             }
+            "colresize" => {
+                // colresize <needle> <dx>: full press/drag/release on the column
+                // boundary right of the needle's cell, dragged by dx px
+                let needle = parts.get(1).map(|s| s.to_string()).unwrap_or_default();
+                let dx: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+                let src = controller.borrow().ed.source().to_string();
+                let off = src.find(&needle).unwrap_or(0);
+                let pt = {
+                    let mut c = controller.borrow_mut();
+                    c.debug_table_boundary_right(off)
+                };
+                if let Some((bx, by)) = pt {
+                    controller.borrow_mut().press_at(bx, by, &app);
+                    headless::pump();
+                    controller.borrow_mut().drag(-1, bx + dx, by, &app);
+                    headless::pump();
+                    controller.borrow_mut().release_at(bx + dx, by, &app);
+                    headless::pump();
+                    println!("colresize {needle:?} dx={dx}: boundary at ({bx:.1},{by:.1})");
+                } else {
+                    println!("colresize {needle:?}: no table boundary found");
+                }
+            }
             "pagew" => {
                 // pagew <0-3>: set the page width preset and print geometry
                 let m: u8 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(3);
