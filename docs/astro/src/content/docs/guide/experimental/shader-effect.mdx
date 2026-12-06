@@ -1,0 +1,259 @@
+---
+title: Shader Effects
+description: Experimental ShaderEffect element that runs a WGSL fragment shader, which samples Slint elements as textures.
+---
+
+import SlintProperty from '@slint/common-files/src/components/SlintProperty.astro';
+
+To run your own WGSL fragment shader over a part of your UI, use the `ShaderEffect` element.
+The shader samples Slint elements as textures, and renders the result in place of the element.
+It reads its uniforms from properties of the element, so bindings and animations drive it like any other property.
+
+:::note
+`ShaderEffect` and `ShaderEffectSource` are experimental and subject to change.
+To use them, enable the `shader-effects` [experimental feature](../overview/).
+:::
+
+The following example turns a card gray:
+
+```slint no-test
+export component Example inherits Window {
+    ShaderEffect {
+        width: 200px;
+        height: 120px;
+        in property <float> amount: 0.5;
+        fragment-shader: @wgsl-url("grayscale.wgsl");
+        source: @texture(card);
+
+        card := Rectangle {
+            background: @linear-gradient(90deg, #e5484d, #3d8bfd);
+            border-radius: 12px;
+        }
+    }
+}
+```
+
+In a file called `grayscale.wgsl` next to your `.slint` file, write the shader:
+
+```wgsl
+struct Uniforms {
+    amount: f32,
+}
+
+@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+@group(0) @binding(1) var source: texture_2d<f32>;
+@group(0) @binding(2) var linear: sampler;
+
+@fragment
+fn main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+    let color = textureSample(source, linear, uv);
+    let gray = vec3(dot(color.rgb, vec3(0.2126, 0.7152, 0.0722)));
+    return vec4(mix(color.rgb, gray, uniforms.amount), color.a);
+}
+```
+
+## Textures
+
+Each `texture_2d<f32>` of the shader samples an element.
+To choose the element, add a binding with the texture's name to the `ShaderEffect`, write `_` as `-`, and pass the element's id to `@texture`.
+For example, `source: @texture(card);` binds the texture `source` to the element `card`.
+
+- The texture covers the element's geometry, and holds the element and its children with premultiplied alpha.
+  It's transparent where they don't draw.
+  Children or a shadow that reach outside the element are cut off.
+- The element can be a child of the `ShaderEffect` or any other element of your component.
+  Several textures can sample different elements, or the same one.
+- A texture that no binding names is transparent.
+- A shader without textures draws a picture of its own, such as a gradient or a pattern.
+
+The children of a `ShaderEffect` only show through the textures that sample them.
+Other elements keep drawing where they are.
+To hide them, wrap them in a [`ShaderEffectSource`](#shadereffectsource).
+
+If the element doesn't cover the `ShaderEffect` exactly, declare a `vec4<f32>` uniform named after the texture with a `_rect` suffix.
+Slint fills `source_rect` with the position and size of the element bound to `source`, in logical pixels relative to the `ShaderEffect`.
+To turn a position into the texture's coordinates, use the uniform as follows:
+
+```wgsl
+let source_uv = (pos - uniforms.source_rect.xy) / uniforms.source_rect.zw;
+```
+
+The sampler clamps to the edge of the texture.
+To get transparency outside the element, check that the coordinates are between `0` and `1`.
+
+:::note
+If the element bound to a texture contains the `ShaderEffect`, such as one of its parents, the effect is transparent in that texture.
+:::
+
+## ShaderEffectSource
+
+To hide elements where they are, to keep a texture from following their changes, or to change the texture's resolution, wrap them in a `ShaderEffectSource`.
+Then, bind a texture to the `ShaderEffectSource`; it renders its children into the texture:
+
+```slint no-test
+export component Example inherits Window {
+    photo := ShaderEffectSource {
+        render-in-place: false;
+        Image {
+            source: @image-url("photo.png");
+        }
+    }
+
+    ShaderEffect {
+        fragment-shader: @wgsl-url("blur.wgsl");
+        picture: @texture(photo);
+    }
+}
+```
+
+### render-in-place
+<SlintProperty propName="render-in-place" typeName="bool" defaultValue="true">
+Whether the children render where they are.
+When `false`, they only show through a `ShaderEffect`.
+Pointer and keyboard events still reach them.
+</SlintProperty>
+
+### live
+<SlintProperty propName="live" typeName="bool" defaultValue="true">
+Whether textures follow changes of the children.
+When `false`, a texture keeps what the children looked like when Slint first rendered it.
+Slint renders it again when the size of the `ShaderEffectSource`, its `texture-scale`, or `live` changes.
+</SlintProperty>
+
+### texture-scale
+<SlintProperty propName="texture-scale" typeName="float" defaultValue="1">
+The resolution of the texture, relative to the window's.
+Use a value below `1`, such as `0.5`, to make a blur or a glow cheaper; the shader samples fewer pixels and the texture takes less memory.
+Use a value above `1` so that a magnifier shows text and shapes with more detail.
+Slint reduces the scale if the texture would exceed the largest size the GPU supports.
+</SlintProperty>
+
+## Blur or Bend What's Behind an Element
+
+For a frosted glass look, such as a toolbar over a scrolling page, you don't need a shader.
+Give a `Rectangle` a translucent `background` and a [`backdrop-blur`](../../../reference/elements/rectangle/#backdrop-blur), which blurs whatever is drawn behind it, like CSS's `backdrop-filter: blur()`.
+
+For other effects, such as bending the page near the edges like a lens, sample the elements behind with a `ShaderEffect`.
+A shader can't read what's drawn behind it, so name those elements:
+
+1. Wrap them in a `ShaderEffectSource`, and give it a background, so that the texture has no transparent gaps.
+2. Place the `ShaderEffect` after the wrapper, so that it draws on top.
+   It can't be inside the wrapper, since a [texture can't contain its own effect](#textures).
+3. Put the toolbar's content next to the `ShaderEffect`, not inside it.
+
+```slint no-test
+export component Example inherits Window {
+    page := ShaderEffectSource {
+        // A blur hides the lower resolution, and the texture has a quarter of the pixels.
+        texture-scale: 0.5;
+        Rectangle {
+            background: root.background;
+        }
+        ScrollView {
+            // ...
+        }
+    }
+
+    Rectangle {
+        y: parent.height - self.height - 16px;
+        width: 320px;
+        height: 56px;
+
+        ShaderEffect {
+            fragment-shader: @wgsl-url("frosted.wgsl");
+            page: @texture(page);
+        }
+
+        Text {
+            text: "Toolbar";
+        }
+    }
+}
+```
+
+The shader reads the page through the `page_rect` uniform.
+To blur it, average `page_color` at several positions around `pos`:
+
+```wgsl
+fn page_color(pos: vec2<f32>) -> vec4<f32> {
+    let page_uv = (pos - uniforms.page_rect.xy) / uniforms.page_rect.zw;
+    return textureSampleLevel(page, linear, page_uv, 0.0);
+}
+```
+
+To bend the page near the edges, like the rim of a lens, move `pos` towards the middle before you sample it.
+
+## Renderer Support
+
+The shaders run in these renderers:
+
+- FemtoVG on wgpu
+- Skia on wgpu
+
+In the browser, FemtoVG runs them through WebGPU, or through WebGL 2 where WebGPU isn't available.
+Other renderers draw the children of the `ShaderEffect` unchanged.
+The wgpu renderers do the same when the shader fails to compile on the device.
+
+## Properties
+
+### fragment-shader
+<SlintProperty propName="fragment-shader" typeName="string">
+The WGSL source of the shader.
+To load it from a file, use `@wgsl-url("path.wgsl")`, which resolves the path like `@image-url`.
+You can also use a string literal on one line.
+Slint checks the shader at compile time, so a mistake in it is a compile error.
+</SlintProperty>
+
+### extend
+<SlintProperty propName="extend" typeName="length" defaultValue="0px">
+How far the shader draws beyond the element on each side.
+Use it for effects that cover more than the element, such as a glow or a drop shadow.
+To set one side only, use `extend-left`, `extend-top`, `extend-right`, or `extend-bottom`; they default to `extend`.
+</SlintProperty>
+
+## Write the Shader
+
+Your shader module needs a `@fragment` entry point that returns `@location(0) vec4<f32>`, a color with premultiplied alpha.
+The entry point takes up to two inputs, each one optional:
+
+- `@location(0) uv: vec2<f32>` runs from `(0, 0)` at the top-left to `(1, 1)` at the bottom-right of the area the shader draws.
+  That area is the element, grown by its `extend` margins.
+- `@location(1) pos: vec2<f32>` is the position in logical pixels, relative to the element's top-left corner.
+
+Declare the shader's bindings in group 0:
+
+| Binding | Declaration | Content |
+| --- | --- | --- |
+| `0` | `var<uniform> uniforms: Uniforms` | The uniforms. See [Uniforms](#uniforms). |
+| Any other | `var name: texture_2d<f32>` | The element bound to `name`. |
+| Any other | `var name: sampler` | A linear sampler that clamps to the edge. |
+
+You can choose the variable names, except for the textures; their names must match the `@texture` bindings on the `ShaderEffect`.
+If your shader needs no uniforms, leave out binding `0`.
+
+## Uniforms
+
+Each member of the uniform struct reads the property of the same name on the `ShaderEffect`, with `_` written as `-`.
+For example, a uniform `glow_color` reads the property `glow-color`.
+Declare the properties on the element, or in a component that inherits `ShaderEffect`.
+The geometry properties, such as `width` and `height`, work as uniforms too.
+
+| WGSL type | Slint property type | Value |
+| --- | --- | --- |
+| `f32` | `float`, `int` | The number. |
+| `f32` | `length` | Logical pixels. |
+| `f32` | `duration` | Milliseconds. |
+| `f32` | `angle` | Degrees. |
+| `f32` | `percent` | A fraction: `50%` is `0.5`. |
+| `f32` | `bool` | `1.0` for `true`, `0.0` for `false`. |
+| `vec2<f32>` | A struct with numeric `x` and `y` fields, such as `Point` | `x` and `y`. |
+| `vec3<f32>`, `vec4<f32>` | `color` | Red, green, blue, and alpha, from `0` to `1`, not premultiplied. |
+| `vec4<f32>` named `<texture>_rect` | None | The rectangle of the texture's element. See [Textures](#textures). |
+
+When a property that a uniform reads changes, Slint repaints the element.
+If only uniforms change, Slint keeps the textures and only runs the shader again.
+To animate the shader over time, bind a `duration` uniform to `animation-tick()`.
+
+## Input
+
+The children of a `ShaderEffect` receive pointer and keyboard events where they are, not where the shader draws them.

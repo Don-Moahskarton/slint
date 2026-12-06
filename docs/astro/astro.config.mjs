@@ -325,6 +325,10 @@ export default defineSlintDocsConfig({
                                                   label: "Custom Mouse Cursor",
                                                   slug: "guide/experimental/custom-mouse-cursor",
                                               },
+                                              {
+                                                  label: "Shader Effects",
+                                                  slug: "guide/experimental/shader-effect",
+                                              },
                                           ],
                                       },
                                   ]
