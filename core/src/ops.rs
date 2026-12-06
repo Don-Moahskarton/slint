@@ -45,18 +45,58 @@ fn line_end_no_nl(src: &str, line: &ByteRange) -> usize {
 // Low-level helpers
 // ---------------------------------------------------------------------------
 
-pub fn delete_selection(doc: &mut Doc, sel: &mut Selection) {
-    if !sel.is_empty() {
-        let r = sel.ordered_range();
-        doc.delete(r.clone());
-        sel.collapse(r.start);
+pub fn delete_selection(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx) {
+    if sel.is_empty() {
+        return;
     }
+    let r = sel.ordered_range();
+    let (_, block) = ctx.block_at(r.start);
+    // If the deletion intersects an inline construct but does not cover it
+    // wholly, delete ALL of that construct's marker ranges too — otherwise a
+    // half-deleted `**…**` would leave an orphan delimiter that renders as
+    // visible raw text. (Fully covered constructs lose their markers with
+    // the range itself.)
+    let mut dels: Vec<ByteRange> = vec![r.clone()];
+    for m in &block.markers {
+        if !is_inline_marker(m.kind) {
+            continue;
+        }
+        let c = &m.construct;
+        let intersects = c.start < r.end && c.end > r.start;
+        let fully_covered = c.start >= r.start && c.end <= r.end;
+        if intersects && !fully_covered {
+            for mm in &block.markers {
+                if mm.construct == *c {
+                    dels.push(mm.range.clone());
+                }
+            }
+        }
+    }
+    dels.sort_by_key(|d| d.start);
+    dels.dedup();
+    // merge overlapping ranges
+    let mut merged: Vec<ByteRange> = Vec::new();
+    for d in dels {
+        if let Some(last) = merged.last_mut() {
+            if d.start <= last.end {
+                last.end = last.end.max(d.end);
+                continue;
+            }
+        }
+        merged.push(d);
+    }
+    let edits: Vec<(usize, usize, usize)> =
+        merged.iter().map(|d| (d.start, d.end - d.start, 0)).collect();
+    for d in merged.iter().rev() {
+        doc.delete(d.clone());
+    }
+    sel.collapse(map_point(r.start, &edits));
 }
 
 /// Replace the selection with `text` (plain, no newline semantics).
-pub fn replace_selection(doc: &mut Doc, sel: &mut Selection, text: &str) {
+pub fn replace_selection(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &OpCtx) {
     let start = sel.start();
-    delete_selection(doc, sel);
+    delete_selection(doc, sel, ctx);
     doc.insert(start, text);
     sel.collapse(start + text.len());
 }
@@ -282,7 +322,7 @@ pub fn select_line(_doc: &Doc, sel: &mut Selection, ctx: &OpCtx) {
 /// Insert an image construct `![alt](url)` at the caret (used for drag & drop
 /// of image files and the IMG toolbar button).
 pub fn insert_image(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, alt: &str, url: &str) {
-    delete_selection(doc, sel);
+    delete_selection(doc, sel, ctx);
     let at = sel.head;
     let text = format!("![{alt}]({url})");
     doc.insert(at, &text);
@@ -349,7 +389,7 @@ fn utf8_len_at(b: &[u8], i: usize) -> usize {
 }
 
 pub fn insert_text(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &mut OpCtx) {
-    delete_selection(doc, sel);
+    delete_selection(doc, sel, ctx);
     // Pasted text with newlines inside a table cell cannot contain raw
     // newlines (a table row is one line) — collapse them to spaces.
     let (_, block) = ctx.block_at(sel.head);
@@ -458,7 +498,7 @@ fn split_inline_markers(src: &str, block: &Block, at: usize) -> (String, String)
 /// Structure-aware Enter (docs/plan.md §3: structure-aware Enter for
 /// lists/quotes/tables/fences).
 pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
-    delete_selection(doc, sel);
+    delete_selection(doc, sel, ctx);
     let caret = sel.head;
     let (bi, block) = ctx.block_at(caret);
     let block_kind = block.kind.clone();
@@ -639,7 +679,7 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
 /// the previous line; otherwise delete the previous grapheme.
 pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     if !sel.is_empty() {
-        delete_selection(doc, sel);
+        delete_selection(doc, sel, ctx);
         ctx.refresh(doc);
         return;
     }
@@ -844,7 +884,7 @@ fn is_inline_marker(kind: MarkerKind) -> bool {
 /// un-formats the construct).
 pub fn delete_forward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     if !sel.is_empty() {
-        delete_selection(doc, sel);
+        delete_selection(doc, sel, ctx);
         ctx.refresh(doc);
         return;
     }
@@ -1977,7 +2017,7 @@ pub fn remove_link(doc: &mut Doc, sel: &mut Selection, construct: &ByteRange, ct
 /// which renders as an actual line break within the same block. No-op in
 /// tables (a row is a single line).
 pub fn insert_hard_break(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
-    delete_selection(doc, sel);
+    delete_selection(doc, sel, ctx);
     let caret = sel.head;
     let (_, block) = ctx.block_at(caret);
     if matches!(block.kind, BlockKind::Table { .. }) {

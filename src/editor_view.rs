@@ -729,8 +729,8 @@ impl Controller {
                     let s = self.ed.source();
                     clipboard_set(ui, &s[sel.start()..sel.end()]);
                     self.ed
-                        .apply(Some(slint_markdown_core::undo::keys::DELETE_BACKWARD), |d, s2, _| {
-                            slint_markdown_core::ops::delete_selection(d, s2);
+                        .apply(Some(slint_markdown_core::undo::keys::DELETE_BACKWARD), |d, s2, _ctx| {
+                            slint_markdown_core::ops::delete_selection(d, s2, _ctx);
                         });
                     self.reproject(ui);
                 }
@@ -1892,8 +1892,8 @@ impl Controller {
                     clipboard_set(ui, &s[sel.start()..sel.end()]);
                     if name == "cut" {
                         self.ed
-                            .apply(Some(slint_markdown_core::undo::keys::DELETE_BACKWARD), |d, s2, _| {
-                                slint_markdown_core::ops::delete_selection(d, s2);
+                            .apply(Some(slint_markdown_core::undo::keys::DELETE_BACKWARD), |d, s2, _ctx| {
+                                slint_markdown_core::ops::delete_selection(d, s2, _ctx);
                             });
                         self.reproject(ui);
                     }

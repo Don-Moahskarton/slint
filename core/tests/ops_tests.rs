@@ -1541,3 +1541,30 @@ fn enter_inside_inline_construct_keeps_markers_balanced() {
     let (s, _) = run("**bold**", 2, |e| e.newline());
     assert_eq!(s, "**\n\nbold**", "boundary split unchanged: {s:?}");
 }
+
+#[test]
+fn delete_selection_partial_construct_removes_whole_markers() {
+    // selecting from mid-bold through the closing marker: the orphaned
+    // opening `**` must be deleted too, not left as visible raw text
+    let (s, _) = run_sel("**bold** tail", 3, 12, |e| {
+        let d = e.ctx.clone();
+        let _ = d;
+        e.apply_no_undo(|d, sel, ctx| slint_markdown_core::ops::delete_selection(d, sel, ctx));
+    });
+    assert_eq!(s, "bl", "orphan markers removed: {s:?}");
+    // selecting only the bold TEXT: the now-empty `**…**` markers go away
+    let (s, _) = run_sel("**bold** tail", 2, 7, |e| {
+        e.apply_no_undo(|d, sel, ctx| slint_markdown_core::ops::delete_selection(d, sel, ctx));
+    });
+    assert_eq!(s, " tail");
+    // fully covering the construct deletes it whole (markers included)
+    let (s, _) = run_sel("**bold** tail", 0, 8, |e| {
+        e.apply_no_undo(|d, sel, ctx| slint_markdown_core::ops::delete_selection(d, sel, ctx));
+    });
+    assert_eq!(s, " tail");
+    // a selection not touching any construct is unchanged
+    let (s, _) = run_sel("**bold** tail", 9, 13, |e| {
+        e.apply_no_undo(|d, sel, ctx| slint_markdown_core::ops::delete_selection(d, sel, ctx));
+    });
+    assert_eq!(s, "**bold** ", "tail-only deletion: {s:?}");
+}
