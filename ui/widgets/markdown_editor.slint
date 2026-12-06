@@ -73,6 +73,8 @@ export struct MdLinkPopup {
     visible: bool,
     x: length, y: length, width: length,
     url: string,
+    alt: string,        // image alt text (empty for links)
+    is-image: bool,
 }
 
 /// One entry of the right-click context menu. `separator` renders a divider
@@ -202,7 +204,7 @@ export component MarkdownEditor inherits Rectangle {
     // true when the document has no visible content — shows a placeholder
     in-out property <bool> doc-empty: false;
     // link editor popup (shown when the caret is inside a link)
-    in-out property <MdLinkPopup> link-popup: { visible: false, x: 0px, y: 0px, width: 280px, url: "" };
+    in-out property <MdLinkPopup> link-popup: { visible: false, x: 0px, y: 0px, width: 280px, url: "", alt: "", is-image: false };
     in-out property <bool> find-visible: false;
     // right-click context menu (content-absolute anchor; rendered screen-fixed)
     in-out property <bool> ctx-visible: false;
@@ -248,6 +250,7 @@ export component MarkdownEditor inherits Rectangle {
     callback overlay-key-pressed(event: KeyEvent) -> EventResult;
     callback overlay-cursor-changed();
     callback link-popup-applied(url: string);
+    callback link-popup-alt-applied(alt: string);   // image alt text field
     callback link-popup-removed();
     callback link-popup-dismissed();
     callback action(name: string);
@@ -681,7 +684,8 @@ export component MarkdownEditor inherits Rectangle {
                 // link editor popup (on top of everything in content)
                 if root.link-popup.visible: Rectangle {
                     x: root.link-popup.x; y: root.link-popup.y;
-                    width: root.link-popup.width; height: 30px;
+                    width: root.link-popup.width;
+                    height: root.link-popup.is-image ? 58px : 30px;
                     background: root.theme.toolbar-bg;
                     border-color: root.theme.toolbar-border;
                     border-width: 1px;
@@ -690,7 +694,7 @@ export component MarkdownEditor inherits Rectangle {
                     drop-shadow-color: #00000033;
                     lp := TextInput {
                         x: 5px; y: 4px;
-                        width: parent.width - 70px; height: parent.height - 8px;
+                        width: parent.width - 70px; height: 22px;
                         text: root.link-popup.url;
                         font-size: 12px;
                         color: root.theme.toolbar-text;
@@ -703,9 +707,26 @@ export component MarkdownEditor inherits Rectangle {
                             return reject;
                         }
                     }
+                    // image alt text row (only visible for image constructs)
+                    alt-inp := TextInput {
+                        x: 5px; y: 30px;
+                        width: parent.width - 70px; height: 22px;
+                        visible: root.link-popup.is-image;
+                        text: root.link-popup.alt;
+                        font-size: 12px;
+                        color: root.theme.toolbar-text;
+                        accepted => { root.link-popup-alt-applied(self.text); }
+                        key-pressed(e) => {
+                            if (e.text == Key.Escape) {
+                                root.link-popup-dismissed();
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
                     ok-btn := Rectangle {
                         x: parent.width - 62px; y: 4px;
-                        width: 28px; height: parent.height - 8px;
+                        width: 28px; height: 22px;
                         border-radius: 3px;
                         background: ok-ta.has-hover ? root.theme.toolbar-hover : transparent;
                         Text {
@@ -713,7 +734,10 @@ export component MarkdownEditor inherits Rectangle {
                             x: parent.width / 2 - self.width / 2; y: parent.height / 2 - self.height / 2;
                         }
                         ok-ta := TouchArea {
-                            clicked => { root.link-popup-applied(lp.text); }
+                            clicked => {
+                                root.link-popup-applied(lp.text);
+                                if (root.link-popup.is-image) { root.link-popup-alt-applied(alt-inp.text); }
+                            }
                         }
                     }
                     rm-btn := Rectangle {

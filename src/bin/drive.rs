@@ -260,6 +260,11 @@ fn main() {
                 controller.borrow_mut().link_popup_removed(&app);
                 headless::pump();
             }
+            "linkalt" => {
+                let alt = parts[1..].join(" ");
+                controller.borrow_mut().link_popup_alt_applied(&alt, &app);
+                headless::pump();
+            }
             "linkesc" => {
                 controller.borrow_mut().link_popup_dismissed(&app);
                 headless::pump();

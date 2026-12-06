@@ -1689,3 +1689,20 @@ fn move_range_partial_construct_moves_whole_construct() {
     assert!(s.contains("**bold**"), "construct kept whole after move: {s:?}");
     assert!(!s[..s.len().saturating_sub(2)].contains("**bo") || s.contains("**bold**"));
 }
+
+#[test]
+fn set_construct_alt_edits_image_alt() {
+    let mut ed = Editor::new("a ![old](img.png) b\n");
+    let off = ed.source().find("old").unwrap();
+    ed.sel = Selection::caret(off);
+    let (_, construct, _, _) = ed.link_at_caret().unwrap();
+    ed.set_construct_alt(&construct, "new alt]");
+    assert_eq!(ed.source(), "a ![new alt\\]](img.png) b\n");
+    // links: text replaced too
+    let mut ed = Editor::new("a [txt](https://x) b\n");
+    let off = ed.source().find("txt").unwrap();
+    ed.sel = Selection::caret(off);
+    let (_, construct, _, _) = ed.link_at_caret().unwrap();
+    ed.set_construct_alt(&construct, "label");
+    assert_eq!(ed.source(), "a [label](https://x) b\n");
+}

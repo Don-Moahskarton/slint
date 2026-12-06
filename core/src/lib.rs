@@ -420,6 +420,13 @@ impl Editor {
         let construct = construct.clone();
         self.apply(Some(undo::keys::DELETE_BACKWARD), |d, s, c| ops::remove_link(d, s, &construct, c));
     }
+
+    /// Set the alt text of an image (or text of a link) construct.
+    pub fn set_construct_alt(&mut self, construct: &std::ops::Range<usize>, alt: &str) {
+        let construct = construct.clone();
+        let alt = alt.to_string();
+        self.apply(Some(undo::keys::INSERT), |d, s, c| ops::set_construct_alt(d, s, &construct, &alt, c));
+    }
 }
 
 impl Editor {

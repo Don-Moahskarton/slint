@@ -2195,6 +2195,21 @@ fn set_link_url_inline(doc: &mut Doc, sel: &mut Selection, construct: &ByteRange
 
 /// Remove a link/image construct, keeping its text (works for inline and
 /// reference-style forms alike).
+/// Set the alt text / link text of an inline construct (`![alt](url)` or
+/// `[text](url)`), escaping `]` so the construct keeps parsing.
+pub fn set_construct_alt(doc: &mut Doc, sel: &mut Selection, construct: &ByteRange, alt: &str, ctx: &mut OpCtx) {
+    let Some((text, _url)) = crate::model::construct_parts(&ctx.src, construct) else {
+        return;
+    };
+    let new = alt.replace(']', "\\]");
+    let old_len = text.end - text.start;
+    doc.replace(text.clone(), &new);
+    let edits = [(text.start, old_len, new.len())];
+    sel.anchor = shift_offset(sel.anchor, &edits);
+    sel.head = shift_offset(sel.head, &edits);
+    ctx.refresh(doc);
+}
+
 pub fn remove_link(doc: &mut Doc, sel: &mut Selection, construct: &ByteRange, ctx: &mut OpCtx) {
     // an image construct (`![alt](url)`) is removed WHOLE (web-editor
     // behavior); a link unwraps to its text

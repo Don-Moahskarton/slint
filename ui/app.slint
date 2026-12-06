@@ -74,6 +74,7 @@ export component AppWindow inherits Window {
     callback editor-overlay-key-pressed(event: KeyEvent) -> EventResult;
     callback editor-overlay-cursor-changed();
     callback editor-link-popup-applied(url: string);
+    callback editor-link-popup-alt-applied(alt: string);
     callback editor-link-popup-removed();
     callback editor-link-popup-dismissed();
     callback editor-action(name: string);
@@ -131,6 +132,7 @@ export component AppWindow inherits Window {
         overlay-key-pressed(ev) => { return root.editor-overlay-key-pressed(ev); }
         overlay-cursor-changed() => { root.editor-overlay-cursor-changed(); }
         link-popup-applied(u) => { root.editor-link-popup-applied(u); }
+        link-popup-alt-applied(a) => { root.editor-link-popup-alt-applied(a); }
         link-popup-removed() => { root.editor-link-popup-removed(); }
         link-popup-dismissed() => { root.editor-link-popup-dismissed(); }
         action(n) => { root.editor-action(n); }

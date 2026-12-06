@@ -183,6 +183,15 @@ pub fn wire(
     {
         let c = controller.clone();
         let app2 = app.clone_strong();
+        app.on_editor_link_popup_alt_applied(move |alt| {
+            if let Ok(mut c) = c.try_borrow_mut() {
+                c.link_popup_alt_applied(&alt.to_string(), &app2);
+            }
+        });
+    }
+    {
+        let c = controller.clone();
+        let app2 = app.clone_strong();
         app.on_editor_link_popup_removed(move || {
             if let Ok(mut c) = c.try_borrow_mut() {
                 c.link_popup_removed(&app2);

@@ -610,20 +610,23 @@ impl Controller {
         // link or image construct
         let link = self.ed.link_at_caret();
         let popup = match &link {
-            Some((_, construct, _text, url)) if self.link_dismissed.as_ref() != Some(construct) => {
+            Some((kind, construct, text, url)) if self.link_dismissed.as_ref() != Some(construct) => {
                 let layout_w = block_layout_w(width, block);
                 let rect = self.eng.with_block(&src, &parsed, ab, layout_w, &font, Some(caret), |bl| {
                     bl.caret_rect(construct.start, block.range.start)
                 });
+                let is_image = *kind == slint_markdown_core::model::MarkerKind::Image;
                 MdLinkPopup {
                     visible: true,
                     x: len(p.x + rect.0),
                     y: len(p.y + rect.1 + rect.3 + 4.0),
                     width: len(280.0),
                     url: SharedString::from(url.as_str()),
+                    alt: SharedString::from(&src[text.clone()]),
+                    is_image,
                 }
             }
-            _ => MdLinkPopup { visible: false, x: len(0.0), y: len(0.0), width: len(280.0), url: SharedString::new() },
+            _ => MdLinkPopup { visible: false, x: len(0.0), y: len(0.0), width: len(280.0), url: SharedString::new(), alt: SharedString::new(), is_image: false },
         };
         ui.set_editor_link_popup(popup);
         let bstart = block.range.start;
@@ -1970,6 +1973,16 @@ impl Controller {
             self.ed.set_link_url(&construct, url);
         }
         self.link_dismissed = None;
+        self.reproject(ui);
+        ui.invoke_editor_focus();
+    }
+
+    pub fn link_popup_alt_applied(&mut self, alt: &str, ui: &AppWindow) {
+        if let Some((kind, construct, _, _)) = self.ed.link_at_caret() {
+            if kind == slint_markdown_core::model::MarkerKind::Image {
+                self.ed.set_construct_alt(&construct, alt);
+            }
+        }
         self.reproject(ui);
         ui.invoke_editor_focus();
     }
