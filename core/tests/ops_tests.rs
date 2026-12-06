@@ -1717,3 +1717,32 @@ fn table_remove_deletes_whole_block() {
     // caret at the old table start
     assert_eq!(ed.sel.head, 8);
 }
+
+#[test]
+fn code_block_fence_lines_are_immovable_and_undeletable() {
+    // block-type ops must not corrupt a code fence
+    let (s, _) = run("```\ncode\n```\n", 6, |e| e.set_heading(2));
+    assert_eq!(s, "```\ncode\n```\n");
+    let (s, _) = run("```\ncode\n```\n", 6, |e| e.toggle_bullet_list());
+    assert_eq!(s, "```\ncode\n```\n");
+    // moving the opening fence line is refused; interior lines can move
+    let (s, _) = run("```\na\nb\n```\n", 5, |e| e.move_line(true)); // on "```"
+    assert_eq!(s, "```\na\nb\n```\n");
+    let (s, _) = run("```\na\nb\n```\n", 5, |e| e.move_line(false)); // "a" down
+    assert_eq!(s, "```\nb\na\n```\n");
+    // moving the last interior line down across the closing fence: refused
+    let (s, _) = run("```\na\nb\n```\n", 7, |e| e.move_line(false)); // "b" down
+    assert_eq!(s, "```\na\nb\n```\n");
+    // deleting the fence line is refused; deleting an interior line works
+    let (s, _) = run("```\na\n```\n", 1, |e| e.delete_line());
+    assert_eq!(s, "```\na\n```\n");
+    let (s, _) = run("```\na\n```\n", 5, |e| e.delete_line());
+    assert_eq!(s, "```\n```\n");
+    // Enter inside a code block auto-indents
+    let mut ed = Editor::new("```\n    indented\n```\n");
+    let off = ed.source().find("indented").unwrap() + "indented".len();
+    ed.sel = Selection::caret(off);
+    ed.newline();
+    assert_eq!(ed.source(), "```\n    indented\n    \n```\n");
+    assert_eq!(ed.sel.head, off + 5);
+}

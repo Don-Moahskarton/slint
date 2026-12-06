@@ -538,8 +538,16 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
 
     match &block_kind {
         BlockKind::CodeBlock { .. } => {
-            doc.insert(at, "\n");
-            sel.collapse(at + 1);
+            // auto-indent: carry the current line's leading whitespace onto
+            // the new line (web-editor code behavior)
+            let lead: String = ctx.src[line.start..at]
+                .chars()
+                .take_while(|c| *c == ' ' || *c == '\t')
+                .collect();
+            let mut ins = String::from("\n");
+            ins.push_str(&lead);
+            doc.insert(at, &ins);
+            sel.collapse(at + ins.len());
         }
         BlockKind::Table { .. } => {
             table_enter(doc, sel, ctx, bi);
@@ -1407,6 +1415,12 @@ fn line_is_blank(src: &str, line: &ByteRange) -> bool {
     prefix.tokens.is_empty() && src[line.start..le].trim().is_empty()
 }
 
+/// True for blocks whose lines are structural (converting their prefix would
+/// corrupt the block): code fences, tables, raw HTML blocks.
+fn structural_block(kind: &BlockKind) -> bool {
+    matches!(kind, BlockKind::CodeBlock { .. } | BlockKind::Table { .. } | BlockKind::Html)
+}
+
 /// Set the heading level of all selected lines (0 = remove heading).
 /// Cycle the heading level of the selected lines: paragraph -> H1 -> H2 ->
 /// ... -> H6 -> paragraph. (GUI button for changing the header level.)
@@ -1425,7 +1439,7 @@ pub fn set_heading(doc: &mut Doc, sel: &mut Selection, level: u8, ctx: &mut OpCt
     let lines = selected_lines(ctx, sel);
     // process last-to-first so earlier offsets stay valid
     for line in lines.iter().rev() {
-        if line_is_blank(&ctx.src, line) {
+        if line_is_blank(&ctx.src, line) || structural_block(&ctx.block_at(line.start).1.kind) {
             continue;
         }
         let le = line_end_no_nl(&ctx.src, line);
@@ -1486,7 +1500,7 @@ pub fn toggle_list(doc: &mut Doc, sel: &mut Selection, target: ListKind, ctx: &m
     let lines = selected_lines(ctx, sel);
     let mut touched_block: Option<usize> = None;
     for line in lines.iter().rev() {
-        if line_is_blank(&ctx.src, line) {
+        if line_is_blank(&ctx.src, line) || structural_block(&ctx.block_at(line.start).1.kind) {
             continue;
         }
         let le = line_end_no_nl(&ctx.src, line);
@@ -1589,7 +1603,7 @@ pub fn toggle_list(doc: &mut Doc, sel: &mut Selection, target: ListKind, ctx: &m
 pub fn toggle_quote(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     let lines = selected_lines(ctx, sel);
     for line in lines.iter().rev() {
-        if line_is_blank(&ctx.src, line) {
+        if line_is_blank(&ctx.src, line) || structural_block(&ctx.block_at(line.start).1.kind) {
             continue;
         }
         let le = line_end_no_nl(&ctx.src, line);
@@ -1654,6 +1668,30 @@ pub fn move_lines(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, up: bool)
     let span_len = span_end - span_start;
     if span_len == 0 {
         return;
+    }
+    // code fences are structural: never move the opening/closing fence line,
+    // and never move a code line across the block boundary
+    {
+        let (_, cb) = ctx.block_at(span_start);
+        if matches!(cb.kind, BlockKind::CodeBlock { .. }) {
+            let first = cb.lines.first().map(|l| l.start);
+            let last = cb.lines.last().map(|l| l.start);
+            let is_fence = |ls: usize| Some(ls) == first || Some(ls) == last;
+            if lines.iter().any(|l| is_fence(l.start)) {
+                return;
+            }
+            // the neighbor line must be inside the same block and not a fence
+            let neighbor_start = if up {
+                if span_start == 0 { return; }
+                src[..span_start - 1].rfind('\n').map(|i| i + 1).unwrap_or(0)
+            } else {
+                if span_end >= src.len() { return; }
+                span_end
+            };
+            if neighbor_start < cb.range.start || neighbor_start >= cb.range.end || is_fence(neighbor_start) {
+                return;
+            }
+        }
     }
     let (seg_start, seg_end, span_new_start) = if up {
         if span_start == 0 {
@@ -1740,6 +1778,17 @@ pub fn delete_line(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     let src = ctx.src.clone();
     let span_start = lines.first().unwrap().start;
     let span_end = lines.last().unwrap().end.min(src.len());
+    // never delete a code fence line (it would corrupt the block)
+    {
+        let (_, cb) = ctx.block_at(span_start);
+        if matches!(cb.kind, BlockKind::CodeBlock { .. }) {
+            let first = cb.lines.first().map(|l| l.start);
+            let last = cb.lines.last().map(|l| l.start);
+            if lines.iter().any(|l| Some(l.start) == first || Some(l.start) == last) {
+                return;
+            }
+        }
+    }
     // when deleting the last line (no trailing newline), also remove the
     // newline immediately before it so no empty line is left behind
     let (del_start, del_end) = if span_end >= src.len() && span_start > 0 && src.as_bytes()[span_start - 1] == b'\n' {

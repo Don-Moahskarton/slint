@@ -45,7 +45,7 @@ them:
   matches inside concealed markup are skipped. **Ctrl+G** turns the bar into
   a go-to-line input (Enter jumps, clamps to the last line; the count shows
   `Ln n/total`).
-- **File**: open a Markdown file with `markdown-editor-v70.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog). Closing the window with unsaved changes asks Save / Discard / Cancel (native dialog). Long unbroken text (e.g. URLs) wraps at the page edge instead of overflowing.
+- **File**: open a Markdown file with `markdown-editor-v71.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog). Closing the window with unsaved changes asks Save / Discard / Cancel (native dialog). Long unbroken text (e.g. URLs) wraps at the page edge instead of overflowing.
 - **Triple-click** selects the line's visible content.
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition and clicking a definition's label jumps back to the ref; definitions render in a footnotes section at the end of the document.
 - **Inline HTML**: whitelisted formatting tags (`<b>/<strong>`, `<i>/<em>`, `<del>/<s>`, `<code>`) style their content like web editors; every tag is concealed, and non-whitelisted tags (e.g. `<u>`, `<br>`, comments) are concealed without effect. Block-level HTML stays hidden.
@@ -86,7 +86,7 @@ them:
   brackets/quotes auto-pair while typing; bare URLs autolink on space.
   In tables: Tab/Shift-Tab move between cells, Tab in the last cell appends a
   row, Enter moves to the next row, Alt+arrows add/remove rows/columns;
-  column alignments (`:--`/`--:`) render left/center/right. Enter at the end
+  column alignments (`:--`/`--:`) render left/center/right. In code blocks Tab inserts two spaces at the caret, Shift+Tab outdents, and Enter auto-indents (carries the line's leading whitespace); fence lines can't be converted, moved, or deleted. Ctrl+1..6 set H1..H6. Enter at the end
   of a pipe line auto-inserts the `|---|` delimiter row so tables can be
   built by typing; typing `|` in a cell auto-escapes to `\|`; structural
   table edits preserve your cell spacing. Clicking a rendered image selects
@@ -180,7 +180,7 @@ bash build.sh drive [script.txt]     # no script = built-in demo session
 
 ## Testable build
 
-`markdown-editor-v70.exe` at the repo root is a release build of the bench
+`markdown-editor-v71.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).

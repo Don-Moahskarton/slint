@@ -827,6 +827,12 @@ impl Controller {
                 Some("h2")
             } else if is(Key::Digit3) || (shift && key_char == Some('#')) {
                 Some("h3")
+            } else if is(Key::Digit4) || (shift && key_char == Some('$')) {
+                Some("h4")
+            } else if is(Key::Digit5) || (shift && key_char == Some('%')) {
+                Some("h5")
+            } else if is(Key::Digit6) || (shift && key_char == Some('^')) {
+                Some("h6")
             } else if shift && is_ci(Key::X) {
                 Some("strike")
             } else if shift && is_shift_digit(Key::Digit7, '&') {
@@ -953,7 +959,16 @@ impl Controller {
                 self.ed.newline();
             }
         } else if is(Key::Tab) {
-            if slint_markdown_core::ops::in_table(&self.ed.ctx, self.ed.sel.head).is_some() {
+            // in a code block, Tab inserts two spaces at the caret (and
+            // Shift+Tab outdents the line) like web editors
+            let bi = self.ed.ctx.parsed.block_index_for_offset(self.ed.sel.head);
+            if matches!(self.ed.ctx.parsed.blocks[bi].kind, slint_markdown_core::model::BlockKind::CodeBlock { .. }) {
+                if shift {
+                    self.ed.indent(true);
+                } else {
+                    self.ed.insert_text("  ");
+                }
+            } else if slint_markdown_core::ops::in_table(&self.ed.ctx, self.ed.sel.head).is_some() {
                 if !shift && slint_markdown_core::ops::in_last_cell(&self.ed.ctx, self.ed.sel.head) {
                     self.ed.table_add_row(); // Tab in the last cell appends a row
                 } else {
@@ -2310,6 +2325,9 @@ impl Controller {
             "h1" => self.ed.set_heading(1),
             "h2" => self.ed.set_heading(2),
             "h3" => self.ed.set_heading(3),
+            "h4" => self.ed.set_heading(4),
+            "h5" => self.ed.set_heading(5),
+            "h6" => self.ed.set_heading(6),
             "para" => self.ed.set_heading(0),
             "cycleh" => self.ed.cycle_heading(),
             "bullet" => self.ed.toggle_bullet_list(),
