@@ -343,6 +343,11 @@ impl Controller {
         self.clean_src = self.ed.source();
     }
 
+    /// True when the source differs from the last saved/opened state.
+    pub fn is_dirty(&self) -> bool {
+        self.ed.source() != self.clean_src
+    }
+
     pub fn set_width(&mut self, w: f32) {
         self.view_width = w;
         let w = self.effective_width(w);

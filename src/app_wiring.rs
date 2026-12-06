@@ -333,20 +333,7 @@ pub fn wire(
         let app3 = app.clone_strong();
         app.on_editor_save_requested(move || {
             if let Ok(mut c) = c.try_borrow_mut() {
-                let doc = c.ed.source();
-                let target = save_path
-                    .borrow()
-                    .clone()
-                    .unwrap_or_else(|| std::path::PathBuf::from("document.md"));
-                let n = doc.len();
-                match std::fs::write(&target, doc) {
-                    Ok(()) => {
-                        c.mark_clean();
-                        c.reproject(&app3);
-                        println!("[save] {} bytes -> {}", n, target.display())
-                    }
-                    Err(e) => eprintln!("[save] failed to write {}: {e}", target.display()),
-                }
+                do_save(&app3, &mut c, &save_path);
             }
         });
     }
@@ -532,7 +519,60 @@ pub fn wire(
         });
     }
 
+    {
+        // desktop convention: closing with unsaved changes asks Save /
+        // Discard / Cancel (native dialog; headless just closes)
+        let app2 = app.clone_strong();
+        let save_path2 = save_path.clone();
+        let controller2 = controller.clone();
+        app.window().on_close_requested(move || {
+            if crate::headless::is_headless() {
+                return slint::CloseRequestResponse::HideWindow;
+            }
+            let dirty = match controller2.borrow() {
+                c => c.is_dirty(),
+            };
+            if !dirty {
+                return slint::CloseRequestResponse::HideWindow;
+            }
+            let ans = rfd::MessageDialog::new()
+                .set_title("Unsaved changes")
+                .set_description("Save changes before closing?")
+                .set_buttons(rfd::MessageButtons::YesNoCancel)
+                .show();
+            match ans {
+                rfd::MessageDialogResult::Yes => {
+                    if let Ok(mut c) = controller2.try_borrow_mut() {
+                        do_save(&app2, &mut c, &save_path2);
+                    }
+                    slint::CloseRequestResponse::HideWindow
+                }
+                rfd::MessageDialogResult::No => slint::CloseRequestResponse::HideWindow,
+                _ => slint::CloseRequestResponse::KeepWindowShown,
+            }
+        });
+    }
+
     controller
+}
+
+/// Write the current document to `save_path` (or document.md), mark clean,
+/// refresh. Shared by Ctrl+S and the close-with-unsaved-changes prompt.
+fn do_save(app: &AppWindow, c: &mut crate::editor_view::Controller, save_path: &Rc<RefCell<Option<std::path::PathBuf>>>) {
+    let doc = c.ed.source();
+    let target = save_path
+        .borrow()
+        .clone()
+        .unwrap_or_else(|| std::path::PathBuf::from("document.md"));
+    let n = doc.len();
+    match std::fs::write(&target, &doc) {
+        Ok(()) => {
+            c.mark_clean();
+            c.reproject(app);
+            println!("[save] {} bytes -> {}", n, target.display());
+        }
+        Err(e) => eprintln!("[save] failed to write {}: {e}", target.display()),
+    }
 }
 
 pub fn run() -> Result<(), slint::PlatformError> {
