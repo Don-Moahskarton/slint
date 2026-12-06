@@ -163,6 +163,8 @@ pub struct Controller {
     pub find_query: String,
     pub find_matches: Vec<std::ops::Range<usize>>,
     pub find_idx: usize,
+    /// source text as of the last save/open — used to derive the dirty flag
+    clean_src: String,
 }
 
 impl Controller {
@@ -327,7 +329,13 @@ impl Controller {
             find_query: String::new(),
             find_matches: Vec::new(),
             find_idx: 0,
+            clean_src: src.to_string(),
         }
+    }
+
+    /// Mark the current source as saved/opened (clears the dirty flag).
+    pub fn mark_clean(&mut self) {
+        self.clean_src = self.ed.source();
     }
 
     pub fn set_width(&mut self, w: f32) {
@@ -655,6 +663,7 @@ impl Controller {
             String::new()
         };
         ui.set_status(SharedString::from(format!("Ln {line}, Col {col} · {kind_name}{sel_txt} · {words} words")));
+        ui.set_dirty(src != self.clean_src);
         ui.set_editor_doc_empty(src.trim().is_empty());
         // find bar state
         ui.set_editor_find_visible(self.find_open);
@@ -2014,7 +2023,12 @@ impl Controller {
             sep(),
         ];
         if in_link {
-            items.push(item("Remove link", "rmlink", true));
+            let is_img = self
+                .ed
+                .link_at_caret()
+                .map(|(k, _, _, _)| k == slint_markdown_core::model::MarkerKind::Image)
+                .unwrap_or(false);
+            items.push(item(if is_img { "Remove image" } else { "Remove link" }, "rmlink", true));
             items.push(sep());
         }
         items.push(item("Select all", "select-all", true));

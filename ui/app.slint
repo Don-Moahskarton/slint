@@ -24,6 +24,8 @@ export component AppWindow inherits Window {
     in-out property <length> active-height <=> editor.active-height;
     in-out property <string> active-text <=> editor.active-text;
     in-out property <string> status <=> editor.status;
+    in-out property <bool> dirty <=> editor.dirty;
+    changed dirty => { root.editor-dirty-changed(); }
     in-out property <bool> editor-doc-empty <=> editor.doc-empty;
     in-out property <MdLinkPopup> editor-link-popup <=> editor.link-popup;
     in-out property <bool> editor-ctx-visible <=> editor.ctx-visible;
@@ -56,6 +58,7 @@ export component AppWindow inherits Window {
     in-out property <length> editor-hover-tip-x <=> editor.hover-tip-x;
     in-out property <length> editor-hover-tip-y <=> editor.hover-tip-y;
     callback editor-theme-changed();
+    callback editor-dirty-changed();
 
     callback editor-content-pressed(x: length, y: length, ctrl: bool, shift: bool);
     callback editor-content-dragged(x: length, y: length);

@@ -38,7 +38,7 @@ them:
 - **Find & replace** (Ctrl+F, Ctrl+H): case-insensitive in-document search with
   match highlights, next/previous stepping, replace-one and replace-all;
   matches inside concealed markup are skipped.
-- **File**: open a Markdown file with `markdown-editor-v63.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog).
+- **File**: open a Markdown file with `markdown-editor-v64.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog).
 - **Triple-click** selects the line's visible content.
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition and clicking a definition's label jumps back to the ref; definitions render in a footnotes section at the end of the document.
 - **Inline HTML**: whitelisted formatting tags (`<b>/<strong>`, `<i>/<em>`, `<del>/<s>`, `<code>`) style their content like web editors; every tag is concealed, and non-whitelisted tags (e.g. `<u>`, `<br>`, comments) are concealed without effect. Block-level HTML stays hidden.
@@ -53,6 +53,7 @@ them:
 - **HTML export**: right-click → "Copy as HTML" puts a standalone, theme-matched HTML document on the clipboard; "Export HTML…" writes `<file>.html` next to the open document (same pulldown-cmark pipeline as the view, so the export matches what you see).
 - **Drop to open**: dropping a single `.md`/`.markdown` file onto the page opens it as the document (window title + Ctrl+S follow the new file); dropping a `.txt` inserts its contents at the drop point, images become image constructs, URLs become links.
 - **Table column resize & alignment**: drag a table's vertical grid line to resize the column (stored as canonical padding spaces, one undo step); right-click in a table for Align column left/center/right/default (`:--`/`:-:`/`--:`). Status bar shows the selection length while selecting.
+- **Dirty tracking**: the window title shows `●` while there are unsaved changes (cleared by save/open). Right-clicking inside an image offers "Remove image" (deletes the whole `![alt](url)` construct; links unwrap to their text); the URL of a link or image is editable in the caret popup.
 - **Focus mode**: F11 hides the toolbar/status chrome so the page fills the window (distraction-free, like web editors); F11 again restores it.
 - **Line editing**: Ctrl+Shift+Up/Down (or Alt+Up/Down outside tables) move the current line(s), Ctrl+Shift+D duplicates them, Ctrl+Shift+K deletes them — each one undo step; in tables these swap/remove rows (the header/delimiter rows never move). Also in the right-click context menu.
 - **Clipboard**: Ctrl+C/X copy the raw Markdown source of the selection; Ctrl+V pastes as a raw source splice — pasted Markdown renders as-is, single newlines are soft breaks (continuation), blank lines make paragraphs, CRLF is normalized; Ctrl+Shift+V pastes as plain text (Markdown metacharacters are escaped, so the text renders literally — inside code blocks it is inserted verbatim).
@@ -172,7 +173,7 @@ bash build.sh drive [script.txt]     # no script = built-in demo session
 
 ## Testable build
 
-`markdown-editor-v63.exe` at the repo root is a release build of the bench
+`markdown-editor-v64.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).

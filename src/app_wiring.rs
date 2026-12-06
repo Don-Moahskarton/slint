@@ -293,8 +293,9 @@ pub fn wire(
     {
         let c = controller.clone();
         let save_path = save_path.clone();
+        let app3 = app.clone_strong();
         app.on_editor_save_requested(move || {
-            if let Ok(c) = c.try_borrow() {
+            if let Ok(mut c) = c.try_borrow_mut() {
                 let doc = c.ed.source();
                 let target = save_path
                     .borrow()
@@ -302,7 +303,11 @@ pub fn wire(
                     .unwrap_or_else(|| std::path::PathBuf::from("document.md"));
                 let n = doc.len();
                 match std::fs::write(&target, doc) {
-                    Ok(()) => println!("[save] {} bytes -> {}", n, target.display()),
+                    Ok(()) => {
+                        c.mark_clean();
+                        c.reproject(&app3);
+                        println!("[save] {} bytes -> {}", n, target.display())
+                    }
                     Err(e) => eprintln!("[save] failed to write {}: {e}", target.display()),
                 }
             }
@@ -462,9 +467,31 @@ pub fn wire(
                 let doc = app2.get_document().to_string();
                 if doc != c.ed.source() {
                     c.ed = slint_markdown_core::Editor::new(&doc);
+                    c.mark_clean();
                     c.reproject(&app2);
                 }
             }
+        });
+    }
+    {
+        // window title shows the file + a dirty bullet while there are unsaved
+        // changes (desktop-editor convention)
+        let app2 = app.clone_strong();
+        let save_path_t = save_path.clone();
+        app.on_editor_dirty_changed(move || {
+            let dirty = app2.get_dirty();
+            let path = save_path_t.borrow().clone();
+            let title = match &path {
+                Some(p) => format!("{}{} — Slint Markdown", if dirty { "● " } else { "" }, p.display()),
+                None => {
+                    if dirty {
+                        "● Slint Markdown — native WYSIWYG bench".to_string()
+                    } else {
+                        "Slint Markdown — native WYSIWYG bench".to_string()
+                    }
+                }
+            };
+            app2.set_app_title(slint::SharedString::from(title.as_str()));
         });
     }
 

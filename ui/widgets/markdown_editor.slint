@@ -197,6 +197,8 @@ export component MarkdownEditor inherits Rectangle {
     in-out property <length> hover-tip-x: 0px;
     in-out property <length> hover-tip-y: 0px;
     in-out property <string> status: "";
+    // dirty flag (unsaved changes): the app shows it in the window title
+    in-out property <bool> dirty: false;
     // true when the document has no visible content — shows a placeholder
     in-out property <bool> doc-empty: false;
     // link editor popup (shown when the caret is inside a link)

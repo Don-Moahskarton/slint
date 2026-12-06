@@ -1284,6 +1284,23 @@ fn line_editing_in_table_swaps_rows_not_delimiter() {
 }
 
 #[test]
+fn remove_image_construct_removes_whole() {
+    // images are removed whole (not unwrapped to alt text); links unwrap
+    let mut ed = Editor::new("a ![alt](img.png) b\n");
+    let off = ed.source().find("alt").unwrap();
+    ed.sel = Selection::caret(off);
+    let (_, construct, _, _) = ed.link_at_caret().unwrap();
+    ed.remove_link(&construct);
+    assert_eq!(ed.source(), "a  b\n");
+    let mut ed = Editor::new("a [txt](https://x) b\n");
+    let off = ed.source().find("txt").unwrap();
+    ed.sel = Selection::caret(off);
+    let (_, construct, _, _) = ed.link_at_caret().unwrap();
+    ed.remove_link(&construct);
+    assert_eq!(ed.source(), "a txt b\n");
+}
+
+#[test]
 fn table_align_and_resize_column() {
     use slint_markdown_core::model::ColumnAlign;
     let mut ed = Editor::new("| a | b |\n|---|---|\n| 1 | 2 |\n");

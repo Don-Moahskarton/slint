@@ -816,6 +816,9 @@ fn main() {
                 headless::redraw(&shared);
                 println!("resized to {w}x{h}, win={:?} controller width={}", app.window().size(), controller.borrow().content_width);
             }
+            "dirty" => {
+                println!("dirty={} title={:?}", app.get_dirty(), app.get_app_title().to_string());
+            }
             "info" => {
                 let win = app.window();
                 println!(
@@ -858,6 +861,7 @@ fn main() {
                 let content = std::fs::read_to_string(path).unwrap();
                 let mut c = controller.borrow_mut();
                 c.ed = slint_markdown_core::Editor::new(&content);
+                c.mark_clean();
                 c.reproject(&app);
                 headless::pump();
                 println!("loaded {} bytes from {path}", content.len());
