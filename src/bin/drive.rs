@@ -848,6 +848,21 @@ fn main() {
             "dirty" => {
                 println!("dirty={} title={:?}", app.get_dirty(), app.get_app_title().to_string());
             }
+            "themeconf" => {
+                // themeconf <path>: apply a theme.conf-style file and print the
+                // resulting theme's caret color + dark flag for verification
+                let path = parts.get(1).map(|s| s.to_string()).unwrap_or_else(|| "theme.conf".to_string());
+                app_wiring::apply_theme_conf_file(&app, &controller, &path);
+                headless::pump();
+                let th = app.get_editor_theme();
+                let c = th.caret.color();
+                println!(
+                    "themeconf {path:?}: dark={} caret=#{:02x}{:02x}{:02x} page=#{:02x}{:02x}{:02x} font-size={}",
+                    app.get_dark(), c.red(), c.green(), c.blue(),
+                    th.page_bg.color().red(), th.page_bg.color().green(), th.page_bg.color().blue(),
+                    app.get_editor_font_size(),
+                );
+            }
             "info" => {
                 let win = app.window();
                 println!(

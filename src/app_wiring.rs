@@ -247,9 +247,32 @@ pub fn wire(
         let c = controller.clone();
         let app2 = app.clone_strong();
         app.on_editor_action(move |name| {
+            // Interactive app only: the img toolbar button / Ctrl+Shift+I opens
+            // a native file picker first; picking a file inserts the image
+            // construct at the caret, cancelling falls back to the URL popup.
+            // (The headless drive harness keeps the plain popup behavior.)
+            let name_s = name.to_string();
+            if name_s == "image" && !crate::headless::is_headless() {
+                let picked = rfd::FileDialog::new()
+                    .add_filter("Images", &["png", "jpg", "jpeg", "gif", "bmp", "webp", "svg", "ico"])
+                    .add_filter("All files", &["*"])
+                    .pick_file();
+                if let Some(p) = picked {
+                    if let Ok(mut cc) = c.try_borrow_mut() {
+                        let url = p.to_string_lossy().replace('\\', "/");
+                        let alt = p
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "image".to_string());
+                        cc.ed.insert_image(&alt, &url);
+                        cc.reproject(&app2);
+                    }
+                    return;
+                }
+            }
             let (mut save, mut export, mut open_dlg, mut save_as) = (false, false, false, false);
             if let Ok(mut c) = c.try_borrow_mut() {
-                c.action(&name.to_string(), &app2);
+                c.action(&name_s, &app2);
                 save = c.take_save_requested();
                 export = c.take_export_requested();
                 open_dlg = c.take_open_dialog_requested();
@@ -562,6 +585,155 @@ pub fn wire(
     controller
 }
 
+/// Parse a color from a theme.conf value: `#rgb`, `#rrggbb`, `#rrggbbaa`,
+/// or a small set of names.
+fn parse_color(v: &str) -> Option<slint::Color> {
+    let names: &[(&str, u8, u8, u8)] = &[
+        ("white", 255, 255, 255), ("black", 0, 0, 0), ("transparent", 0, 0, 0),
+        ("red", 220, 38, 38), ("green", 22, 163, 74), ("blue", 37, 99, 235),
+        ("gray", 107, 114, 128), ("grey", 107, 114, 128), ("yellow", 234, 179, 8),
+        ("orange", 249, 115, 22), ("purple", 147, 51, 234), ("pink", 236, 72, 153),
+    ];
+    if let Some(&(_, r, g, b)) = names.iter().find(|(n, _, _, _)| *n == v.to_ascii_lowercase()) {
+        if v.to_ascii_lowercase() == "transparent" {
+            return Some(slint::Color::from_argb_u8(0, 0, 0, 0));
+        }
+        return Some(slint::Color::from_rgb_u8(r, g, b));
+    }
+    let h = v.strip_prefix('#')?;
+    let byte = |i: usize| -> Option<u8> { u8::from_str_radix(h.get(i..i + 2)?, 16).ok() };
+    match h.len() {
+        3 => {
+            let r = u8::from_str_radix(&h[0..1].repeat(2), 16).ok()?;
+            let g = u8::from_str_radix(&h[1..2].repeat(2), 16).ok()?;
+            let b = u8::from_str_radix(&h[2..3].repeat(2), 16).ok()?;
+            Some(slint::Color::from_rgb_u8(r, g, b))
+        }
+        6 => Some(slint::Color::from_rgb_u8(byte(0)?, byte(2)?, byte(4)?)),
+        8 => Some(slint::Color::from_argb_u8(byte(6)?, byte(0)?, byte(2)?, byte(4)?)),
+        _ => None,
+    }
+}
+
+/// Optional host configuration: if a `theme.conf` file exists in the working
+/// directory, apply it. One `key = value` per line, `#` comments. Keys are the
+/// MdTheme field names (page-bg, text, link, caret, ...) for colors, plus
+/// `dark = true|false`, `font-size = <px>`, `font-family = ...`,
+/// `mono-font-family = ...`. The widget itself only exposes these as public
+/// properties — this loader is bench-side host code, exactly how an upstream
+/// integrator would configure the widget.
+fn apply_theme_conf(app: &AppWindow, controller: &Rc<RefCell<Controller>>) {
+    apply_theme_conf_file(app, controller, "theme.conf");
+}
+
+/// Testable core of `apply_theme_conf`: read `path` (missing file = no-op).
+pub fn apply_theme_conf_file(app: &AppWindow, controller: &Rc<RefCell<Controller>>, path: &str) {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let mut dark: Option<bool> = None;
+    let mut font_size: Option<f32> = None;
+    let mut font_family: Option<String> = None;
+    let mut mono_family: Option<String> = None;
+    let mut colors: Vec<(&'static str, slint::Color)> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        let (k, v) = (k.trim(), v.trim());
+        match k {
+            "dark" => dark = v.parse().ok(),
+            "font-size" => font_size = v.trim_end_matches("px").trim().parse().ok(),
+            "font-family" => font_family = Some(v.to_string()),
+            "mono-font-family" => mono_family = Some(v.to_string()),
+            _ => {
+                if let Some(c) = parse_color(v) {
+                    // validate the key is a real theme field
+                    const FIELDS: &[&str] = &[
+                        "page-bg", "canvas-bg", "text", "heading", "muted", "link", "image",
+                        "code-text", "code-bg", "quote-bar", "fence-bg", "fence-lang", "grid",
+                        "rule", "bullet", "checkbox", "checkbox-check", "selection", "caret",
+                        "active-band", "match-bg", "match-current", "toolbar-bg",
+                        "toolbar-border", "toolbar-hover", "toolbar-active", "toolbar-text",
+                        "tooltip-bg", "tooltip-text",
+                    ];
+                    if let Some(&f) = FIELDS.iter().find(|f| **f == k) {
+                        colors.push((f, c));
+                    } else {
+                        eprintln!("[theme.conf] unknown key {k:?}");
+                    }
+                } else {
+                    eprintln!("[theme.conf] bad color for {k:?}: {v:?}");
+                }
+            }
+        }
+    }
+    if dark.is_none() && font_size.is_none() && font_family.is_none() && mono_family.is_none() && colors.is_empty() {
+        return;
+    }
+    if let Some(d) = dark {
+        app.set_dark(d);
+    }
+    if !colors.is_empty() {
+        let mut th = app.get_editor_theme();
+        for (k, c) in &colors {
+            let b = slint::Brush::from(*c);
+            match *k {
+                "page-bg" => th.page_bg = b,
+                "canvas-bg" => th.canvas_bg = b,
+                "text" => th.text = b,
+                "heading" => th.heading = b,
+                "muted" => th.muted = b,
+                "link" => th.link = b,
+                "image" => th.image = b,
+                "code-text" => th.code_text = b,
+                "code-bg" => th.code_bg = b,
+                "quote-bar" => th.quote_bar = b,
+                "fence-bg" => th.fence_bg = b,
+                "fence-lang" => th.fence_lang = b,
+                "grid" => th.grid = b,
+                "rule" => th.rule = b,
+                "bullet" => th.bullet = b,
+                "checkbox" => th.checkbox = b,
+                "checkbox-check" => th.checkbox_check = b,
+                "selection" => th.selection = b,
+                "caret" => th.caret = b,
+                "active-band" => th.active_band = b,
+                "match-bg" => th.match_bg = b,
+                "match-current" => th.match_current = b,
+                "toolbar-bg" => th.toolbar_bg = b,
+                "toolbar-border" => th.toolbar_border = b,
+                "toolbar-hover" => th.toolbar_hover = b,
+                "toolbar-active" => th.toolbar_active = b,
+                "toolbar-text" => th.toolbar_text = b,
+                "tooltip-bg" => th.tooltip_bg = b,
+                "tooltip-text" => th.tooltip_text = b,
+                _ => {}
+            }
+        }
+        app.set_editor_theme(th);
+    }
+    {
+        let mut c = controller.borrow_mut();
+        if let Some(px) = font_size {
+            c.font.size = px.clamp(9.0, 34.0);
+            c.font.line_height = c.font.size * 1.35;
+        }
+        if let Some(f) = &font_family {
+            c.font.family = f.clone();
+            app.set_editor_font_family(slint::SharedString::from(f.as_str()));
+            app.set_editor_active_font_family(slint::SharedString::from(f.as_str()));
+        }
+        if let Some(f) = &mono_family {
+            app.set_editor_mono_font_family(slint::SharedString::from(f.as_str()));
+        }
+        c.reproject(app);
+    }
+    println!("[theme.conf] applied ({} color overrides)", colors.len());
+}
+
 /// Write the current document to `save_path` (or document.md), mark clean,
 /// refresh. Shared by Ctrl+S and the close-with-unsaved-changes prompt.
 fn do_save(app: &AppWindow, c: &mut crate::editor_view::Controller, save_path: &Rc<RefCell<Option<std::path::PathBuf>>>) {
@@ -599,6 +771,7 @@ pub fn run() -> Result<(), slint::PlatformError> {
         }
     }
     app.show()?;
-    let _controller = wire(&app, save_path);
+    let _controller = wire(&app, save_path.clone());
+    apply_theme_conf(&app, &_controller);
     app.run()
 }

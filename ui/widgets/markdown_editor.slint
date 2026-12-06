@@ -340,7 +340,7 @@ export component MarkdownEditor inherits Rectangle {
                 ToolbarButton { th: root.theme; label: "S"; tip: "Strikethrough (Ctrl+Shift+X)"; clicked => { root.action("strike"); } }
                 ToolbarButton { th: root.theme; label: "</>"; tip: "Inline code (Ctrl+`)"; clicked => { root.action("code"); } }
                 ToolbarButton { th: root.theme; label: "link"; tip: "Link (Ctrl+K)"; clicked => { root.action("link"); } }
-                ToolbarButton { th: root.theme; label: "img"; tip: "Image: wrap selection as ![text](url), or insert an image and type/paste the file path in the popup (Ctrl+Shift+I). You can also drag & drop an image file onto the page."; clicked => { root.action("image"); } }
+                ToolbarButton { th: root.theme; label: "img"; tip: "Image (Ctrl+Shift+I): in the desktop app opens a file picker; otherwise wraps the selection as ![text](url) or opens the URL popup. Drag & drop an image file onto the page also works."; clicked => { root.action("image"); } }
                 Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
                 ToolbarButton { th: root.theme; label: "H1"; clicked => { root.action("h1"); } }
                 ToolbarButton { th: root.theme; label: "H2"; clicked => { root.action("h2"); } }
@@ -368,7 +368,7 @@ export component MarkdownEditor inherits Rectangle {
                 ToolbarButton { th: root.theme; label: "L"; tip: "Page width: large (960px column, centered)"; clicked => { root.action("page-l"); } }
                 ToolbarButton { th: root.theme; label: "W"; tip: "Page width: full window width"; clicked => { root.action("page-full"); } }
                 Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
-                ToolbarButton { th: root.theme; label: root.dark ? "light" : "dark"; tip: "Toggle light/dark theme"; clicked => { root.dark = !root.dark; } }
+                ToolbarButton { th: root.theme; label: root.dark ? "light" : "dark"; tip: "Toggle light/dark theme"; clicked => { root.dark = !root.dark; root.theme = root.dark ? MdThemes.dark : MdThemes.light; } }
             }
 
             status-lbl := Text {

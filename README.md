@@ -45,7 +45,7 @@ them:
   matches inside concealed markup are skipped. **Ctrl+G** turns the bar into
   a go-to-line input (Enter jumps, clamps to the last line; the count shows
   `Ln n/total`).
-- **File**: open a Markdown file with `markdown-editor-v75.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog). Closing the window with unsaved changes asks Save / Discard / Cancel (native dialog). Long unbroken text (e.g. URLs) wraps at the page edge instead of overflowing.
+- **File**: open a Markdown file with `markdown-editor-v76.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog). Closing the window with unsaved changes asks Save / Discard / Cancel (native dialog). Long unbroken text (e.g. URLs) wraps at the page edge instead of overflowing.
 - **Triple-click** selects the line's visible content.
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition and clicking a definition's label jumps back to the ref; definitions render in a footnotes section at the end of the document.
 - **Inline HTML**: whitelisted formatting tags (`<b>/<strong>`, `<i>/<em>`, `<del>/<s>`, `<code>`) style their content like web editors; every tag is concealed, and non-whitelisted tags (e.g. `<u>`, `<br>`, comments) are concealed without effect. Block-level HTML stays hidden.
@@ -160,7 +160,7 @@ cd /c/LocalStorage/Slint-markdown
 bash build.sh          # cargo build  (first run installs the toolchain)
 bash build.sh run      # cargo run — opens the bench window
 bash build.sh check    # cargo check --workspace
-bash build.sh test     # cargo test --workspace (85 core tests)
+bash build.sh test     # cargo test --workspace (197 core tests)
 ```
 
 The bench resolves **Slint 1.19.1** (see `Cargo.lock`).
@@ -178,9 +178,26 @@ bash build.sh shot shots/out.png [script.txt]
 bash build.sh drive [script.txt]     # no script = built-in demo session
 ```
 
+## Theming / configuration
+
+The `MarkdownEditor` widget exposes its whole styling surface as public
+properties — `theme` (an `MdTheme` struct with a color for every Markdown
+element and the render surface: page/canvas background, text, headings,
+links, images, inline code, quote bar, fence, table grid, rule, bullets,
+checkboxes, selection, caret, active band, find matches, toolbar, tooltip),
+plus `dark` (light/dark preset switch, also on the toolbar), `font-size`,
+`font-family` and `mono-font-family`. An upstream integrator assigns these
+from its own settings; no config file is needed inside the widget.
+
+The bench demonstrates this with an optional `theme.conf` in the working
+directory (see `theme.example.conf` for the full key list): one
+`key = value` per line, applied at startup on top of the chosen preset.
+Colors are `#rgb` / `#rrggbb` / `#rrggbbaa` or a name; `dark = true|false`,
+`font-size = <px>`, `font-family` and `mono-font-family` set the fonts.
+
 ## Testable build
 
-`markdown-editor-v75.exe` at the repo root is a release build of the bench
+`markdown-editor-v76.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).

@@ -1622,6 +1622,13 @@ impl Controller {
     /// text (e.g. a URL dragged from a browser) is inserted — URLs as links.
     pub fn drop_at(&mut self, cx: f32, cy: f32, data: &slint::DataTransfer, ui: &AppWindow) {
         let mut off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
+        // never drop into the middle of a concealed construct (image/link
+        // markup): dropping onto one appends after it, like web editors
+        if let Some((_, cr, _, _)) = self.ed.link_at_offset(off) {
+            if off > cr.start && off < cr.end {
+                off = cr.end;
+            }
+        }
         // 1) dropped files: a single .md/.markdown file OPENS as the document
         //    (web-editor drop-to-open); images become image constructs; .txt
         //    gets its contents inserted at the drop point
@@ -1684,7 +1691,20 @@ impl Controller {
                 self.ed.sel = Selection::caret(off);
                 if trimmed.starts_with("http://") || trimmed.starts_with("https://") || trimmed.starts_with("www.") {
                     let u = if trimmed.starts_with("www.") { format!("https://{trimmed}") } else { trimmed.to_string() };
-                    self.ed.insert_text(&format!("[{trimmed}]({u})"));
+                    // an image URL dropped from a browser becomes an image
+                    // construct, not a link (web-editor behavior)
+                    if slint_markdown_core::image::is_image_path(&u) {
+                        let name = u
+                            .rsplit('/')
+                            .next()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("image")
+                            .to_string();
+                        self.ed.sel = Selection::caret(off);
+                        self.ed.insert_image(&name, &u);
+                    } else {
+                        self.ed.insert_text(&format!("[{trimmed}]({u})"));
+                    }
                 } else {
                     self.ed.insert_text(&t);
                 }

@@ -1405,10 +1405,15 @@ fn selected_lines(ctx: &OpCtx, sel: &Selection) -> Vec<ByteRange> {
     let mut out = Vec::new();
     let s = sel.start();
     let e = sel.end().max(s + 1);
+    let len = ctx.src.len();
     for b in &ctx.parsed.blocks {
         for l in &b.lines {
-            // line range includes the trailing newline; intersect with selection
-            if l.start < e && l.end > s {
+            // line range includes the trailing newline; intersect with selection.
+            // A caret sitting exactly at a line end belongs to the NEXT line —
+            // except at the very end of the document, where it belongs to the
+            // last line (otherwise block ops do nothing on the final line).
+            let caret_on_line = l.end > s || (s == l.end && l.end == len);
+            if l.start < e && caret_on_line {
                 out.push(l.clone());
             }
         }

@@ -298,6 +298,26 @@ fn set_heading_preserves_quote() {
 }
 
 #[test]
+fn block_ops_apply_with_caret_at_doc_end() {
+    // regression: a bare caret at the very end of the document (offset == len)
+    // must still target the last line — block ops used to no-op there
+    let (s, _) = run("body", 4, |e| e.set_heading(1));
+    assert_eq!(s, "# body");
+    let (s, _) = run("body", 4, |e| e.toggle_bullet_list());
+    assert_eq!(s, "- body");
+    let (s, _) = run("body", 4, |e| e.toggle_quote());
+    assert_eq!(s, "> body");
+    let (s, _) = run("body", 4, |e| e.toggle_ordered_list());
+    assert_eq!(s, "1. body");
+    // caret at end of a middle line still targets the FOLLOWING line
+    let (s, _) = run("one\ntwo", 4, |e| e.set_heading(2));
+    assert_eq!(s, "one\n## two");
+    // selection spanning lines still covers both
+    let (s, _) = run_sel("one\ntwo", 0, 7, |e| e.set_heading(1));
+    assert_eq!(s, "# one\n# two");
+}
+
+#[test]
 fn toggle_bullet_list() {
     let (s, _) = run("text", 2, |e| e.toggle_bullet_list());
     assert_eq!(s, "- text");
