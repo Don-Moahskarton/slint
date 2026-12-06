@@ -190,3 +190,60 @@ fn fuzz_typing_then_undo_all_restores() {
         assert_eq!(ed.source(), original, "typing then undo-all must restore byte-exact (seed {seed})");
     }
 }
+
+const RICH_FRAGMENTS: &[&str] = &[
+    "a", "b", " ", "hello", "world", "\n", "**", "*", "`", "~~", "[", "]", "(", ")",
+    "# ", "- ", "1. ", "> ", "```", "|", "- [ ] ", "text ", "é", "👨‍👩‍👧", "x",
+    "](https://x)", "![a](b.png)", "[^f]", ":", "|---|", "---", "===",
+];
+
+#[test]
+fn fuzz_extended_rich_fragments_many_seeds() {
+    for seed in 1..200u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+        let n = 1 + rng.below(14);
+        let mut doc = String::new();
+        for _ in 0..n {
+            doc.push_str(rng.pick(RICH_FRAGMENTS));
+        }
+        let mut ed = Editor::new(&doc);
+        ed.sel = Selection::caret(ed.source().len() / 2);
+        let original = ed.source();
+        for _ in 0..80 {
+            let len = ed.source().len();
+            let caret = if len == 0 { 0 } else { rng.below(len + 1) };
+            let mut c = caret;
+            let s = ed.source();
+            while c > 0 && !s.is_char_boundary(c) {
+                c -= 1;
+            }
+            ed.sel = Selection::caret(c);
+            match rng.below(14) {
+                0 => ed.insert_text(rng.pick(RICH_FRAGMENTS)),
+                1 => ed.backspace(),
+                2 => ed.delete_forward(),
+                3 => ed.newline(),
+                4 => ed.move_left(rng.below(2) == 0),
+                5 => ed.move_right(rng.below(2) == 0),
+                6 => ed.toggle_strong(),
+                7 => ed.toggle_emphasis(),
+                8 => ed.set_heading(1 + rng.below(6) as u8),
+                9 => ed.toggle_quote(),
+                10 => ed.toggle_bullet_list(),
+                11 => ed.hard_break(),
+                12 => ed.indent(rng.below(2) == 0),
+                _ => {
+                    let f = rng.below(2) == 0;
+                    ed.move_word_left(f);
+                    ed.move_word_right(f);
+                }
+            }
+            check_invariants(&ed, "rich fuzz");
+        }
+        let final_src = ed.source();
+        while ed.undo() {}
+        assert_eq!(ed.source(), original, "seed {seed} undo-all");
+        while ed.redo() {}
+        assert_eq!(ed.source(), final_src, "seed {seed} redo-all");
+    }
+}

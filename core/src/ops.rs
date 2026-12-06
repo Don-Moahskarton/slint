@@ -1496,9 +1496,13 @@ pub fn toggle_list(doc: &mut Doc, sel: &mut Selection, target: ListKind, ctx: &m
             doc.delete(hr.clone());
             sel.anchor = shift_offset(sel.anchor, &[(hr.start, hr.end - hr.start, 0)]);
             sel.head = shift_offset(sel.head, &[(hr.start, hr.end - hr.start, 0)]);
-            ctx.refresh(doc);
-            let le2 = line_end_no_nl(&ctx.src, line);
-            prefix = scan_line_prefix(&ctx.src, line.start, le2);
+            // re-scan against the NEW source with the line range shifted by
+            // the deleted marker (do NOT ctx.refresh — `line` would go stale)
+            let new_src = doc.text.text();
+            let new_src: &str = &new_src;
+            let line = line.start..line.end - (hr.end - hr.start);
+            let le2 = line_end_no_nl(new_src, &line);
+            prefix = scan_line_prefix(new_src, line.start, le2);
         }
         let mut edits: Vec<(usize, usize, usize)> = Vec::new();
         let insert_at = prefix
