@@ -1746,3 +1746,29 @@ fn code_block_fence_lines_are_immovable_and_undeletable() {
     assert_eq!(ed.source(), "```\n    indented\n    \n```\n");
     assert_eq!(ed.sel.head, off + 5);
 }
+
+#[test]
+fn toggle_strong_with_cjk_text_no_panic() {
+    // selection after multibyte chars: s-mlen must not slice mid-char
+    let src = "你好 world 日本語\n";
+    let off = src.find("world").unwrap();
+    let (s, sel) = run_sel(src, off, off + 5, |e| e.toggle_strong());
+    assert_eq!(s, "你好 **world** 日本語\n");
+    assert_eq!(sel, Selection::range(off + 2, off + 7));
+    // unwrap works too
+    let off = s.find("world").unwrap();
+    let (s2, _) = run_sel(&s, off, off + 5, |e| e.toggle_strong());
+    assert_eq!(s2, "你好 world 日本語\n");
+    // selection reaching the construct's inner end unwraps it (no panic,
+    // no mid-char slice even though s-mlen lands inside 好)
+    let src2 = "**你好 world**\n";
+    let off = src2.find("world").unwrap();
+    let (s3, _) = run_sel(src2, off, off + 5, |e| e.toggle_strong());
+    assert_eq!(s3, "你好 world\n");
+    // strictly inside: splits the construct (whitespace-flanked delimiters
+    // pair as siblings, so the bold becomes "你好" and "日本")
+    let src3 = "**你好 world 日本**\n";
+    let off = src3.find("world").unwrap();
+    let (s4, _) = run_sel(src3, off, off + 5, |e| e.toggle_strong());
+    assert_eq!(s4, "**你好** world **日本**\n");
+}

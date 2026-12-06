@@ -1115,11 +1115,18 @@ fn toggle_marker_range(
     }
     // unwrap if the selection is immediately surrounded by the marker, OR
     // if the selection itself is the whole construct including its markers
+    // (boundary guards: with multibyte text, s-mlen can land mid-char)
     let outer = s >= mlen
         && e + mlen <= src.len()
+        && src.is_char_boundary(s - mlen)
+        && src.is_char_boundary(e + mlen)
         && &src[s - mlen..s] == marker
         && &src[e..e + mlen] == marker;
-    let inner = e - s >= 2 * mlen && &src[s..s + mlen] == marker && &src[e - mlen..e] == marker;
+    let inner = e - s >= 2 * mlen
+        && src.is_char_boundary(s + mlen)
+        && src.is_char_boundary(e - mlen)
+        && &src[s..s + mlen] == marker
+        && &src[e - mlen..e] == marker;
     if outer {
         doc.delete(e..e + mlen);
         doc.delete(s - mlen..s);
