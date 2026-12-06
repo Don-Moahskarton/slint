@@ -1514,3 +1514,30 @@ fn block_type_conversion_removes_old_marker() {
     ed.cycle_heading();
     assert_eq!(ed.source(), "one\n", "H6 cycles back to paragraph");
 }
+
+#[test]
+fn enter_inside_inline_construct_keeps_markers_balanced() {
+    // splitting `**bold**` mid-text must close the marker before the break
+    // and reopen it after — otherwise the unbalanced `**` renders as raw text
+    let (s, sel) = run("**bold**", 4, |e| e.newline());
+    assert_eq!(s, "**bo**\n\n**ld**", "balanced bold halves: {s:?}");
+    assert_eq!(sel.head, 4 + 2 + 2 + 2);
+    // links: both halves stay links
+    let (s, _) = run("[my link](https://x.example)", 6, |e| e.newline());
+    assert_eq!(s, "[my li](https://x.example)\n\n[nk](https://x.example)");
+    // nested emphasis: inner closes before outer
+    let (s, _) = run("**bold *it***", 9, |e| e.newline());
+    assert_eq!(s, "**bold *i***\n\n***t***", "nested: {s:?}");
+    // code span
+    let (s, _) = run("`code`", 2, |e| e.newline());
+    assert_eq!(s, "`c`\n\n`ode`");
+    // in a list item: marker copied AND inline construct reopened
+    let (s, _) = run("- **bold**", 6, |e| e.newline());
+    assert_eq!(s, "- **bo**\n- **ld**", "list + bold: {s:?}");
+    // in a quote
+    let (s, _) = run("> **bold**", 6, |e| e.newline());
+    assert_eq!(s, "> **bo**\n> **ld**", "quote + bold: {s:?}");
+    // at a construct boundary (not strictly inside) nothing is duplicated
+    let (s, _) = run("**bold**", 2, |e| e.newline());
+    assert_eq!(s, "**\n\nbold**", "boundary split unchanged: {s:?}");
+}

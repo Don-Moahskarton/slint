@@ -64,6 +64,20 @@ impl Editor {
         let sel_before = self.sel;
         self.doc.recorder = Some(Vec::new());
         f(&mut self.doc, &mut self.sel, &mut self.ctx);
+        // safety net: an op must never leave the selection mid-char (e.g. a
+        // caret inside a marker next to a multi-byte grapheme) — snap both
+        // ends down to a char boundary of the new source
+        let text = self.doc.text.text();
+        let len = text.len();
+        let snap = |o: usize| {
+            let mut o = o.min(len);
+            while o > 0 && !text.is_char_boundary(o) {
+                o -= 1;
+            }
+            o
+        };
+        self.sel.anchor = snap(self.sel.anchor);
+        self.sel.head = snap(self.sel.head);
         let edits = self.doc.take_edits();
         self.doc.recorder = None;
         self.ctx.refresh(&self.doc);

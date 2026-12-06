@@ -421,6 +421,40 @@ pub fn move_range(
     ctx.refresh(doc);
 }
 
+/// When Enter splits a line inside inline constructs (bold/link/code/…), the
+/// construct delimiters must be balanced on both halves, otherwise the
+/// unbalanced markers render as visible raw text. Returns
+/// (closing delimiters to insert before the break, opening delimiters to
+/// insert after it). Empty when the split is not inside any construct.
+fn split_inline_markers(src: &str, block: &Block, at: usize) -> (String, String) {
+    let mut enclosed: Vec<&MarkerRange> = Vec::new();
+    for m in &block.markers {
+        if !is_inline_marker(m.kind) || !(m.construct.start < at && at < m.construct.end) {
+            continue;
+        }
+        let ts = inline_text_start(&block.markers, &m.construct).unwrap_or(m.construct.start);
+        let te = inline_text_end(&block.markers, &m.construct).unwrap_or(m.construct.end);
+        if ts < at && at < te {
+            enclosed.push(m);
+        }
+    }
+    enclosed.sort_by_key(|m| m.construct.start); // outermost first
+    enclosed.dedup_by(|a, b| a.construct.start == b.construct.start); // one entry per construct
+    let mut close = String::new();
+    for m in enclosed.iter().rev() {
+        // innermost first
+        let te = inline_text_end(&block.markers, &m.construct).unwrap_or(m.construct.end);
+        close.push_str(&src[te..m.construct.end]);
+    }
+    let mut open = String::new();
+    for m in &enclosed {
+        // outermost first
+        let ts = inline_text_start(&block.markers, &m.construct).unwrap_or(m.construct.start);
+        open.push_str(&src[m.construct.start..ts]);
+    }
+    (close, open)
+}
+
 /// Structure-aware Enter (docs/plan.md §3: structure-aware Enter for
 /// lists/quotes/tables/fences).
 pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
@@ -438,6 +472,12 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     // start instead — otherwise the newline lands inside the marker and the
     // copied prefix duplicates onto the original line
     let at = caret.max(content_start);
+
+    // If the split point lies inside inline constructs (bold/link/...), the
+    // delimiters must be balanced on both halves or the unbalanced markers
+    // would render as visible raw text: insert the closing delimiters before
+    // the break and the opening ones after it (web-editor behavior).
+    let (close_ins, open_ins) = split_inline_markers(&ctx.src, &block, at);
 
     match &block_kind {
         BlockKind::CodeBlock { .. } => {
@@ -464,8 +504,8 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 }
             }
             // split the line, then give the new line the same marker
-            doc.insert(at, "\n");
-            let new_line_start = at + 1;
+            doc.insert(at, &format!("{close_ins}\n"));
+            let new_line_start = at + close_ins.len() + 1;
             let marker_text = match prefix.list_marker() {
                 Some((_, ListKind::Bullet, _)) => "- ".to_string(),
                 Some((_, ListKind::Ordered { delimiter, .. }, _)) => {
@@ -481,7 +521,8 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             };
             // copy the whole prefix (indent + quotes) onto the new line, with
             // the list marker regenerated (ordered items get index+1) — this
-            // keeps nested items nested when Enter is pressed inside them
+            // keeps nested items nested when Enter is pressed inside them;
+            // re-open any inline constructs split by the break after the marker
             let mut insert = String::new();
             for t in &prefix.tokens {
                 match t {
@@ -489,6 +530,7 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                     _ => insert.push_str(&ctx.src[t.range()].to_string()),
                 }
             }
+            insert.push_str(&open_ins);
             if !insert.is_empty() {
                 doc.insert(new_line_start, &insert);
                 sel.collapse(new_line_start + insert.len());
@@ -503,8 +545,8 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             // be a PARAGRAPH — in Markdown a paragraph break needs a blank
             // line, so insert two newlines (the renderer collapses runs of
             // blank lines, so this never stacks visually)
-            doc.insert(at, "\n\n");
-            sel.collapse(at + 2);
+            doc.insert(at, &format!("{close_ins}\n\n{open_ins}"));
+            sel.collapse(at + close_ins.len() + 2 + open_ins.len());
         }
         _ => {
             // Paragraph / Blank / Rule / Html / FootnoteDef
@@ -560,12 +602,13 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             if has_quote {
                 // quote continuation: a single newline keeps the quote going
                 // (no blank line between quote lines)
-                doc.insert(at, "\n");
-                let new_line_start = at + 1;
+                doc.insert(at, &format!("{close_ins}\n"));
+                let new_line_start = at + close_ins.len() + 1;
                 let mut insert = String::new();
                 for t in &prefix.tokens {
                     insert.push_str(&ctx.src[t.range()].to_string());
                 }
+                insert.push_str(&open_ins);
                 if !insert.is_empty() {
                     doc.insert(new_line_start, &insert);
                     sel.collapse(new_line_start + insert.len());
@@ -583,8 +626,8 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 // which in Markdown source is a blank line — insert two
                 // newlines so the rendered view shows a paragraph break,
                 // not a soft continuation
-                doc.insert(at, "\n\n");
-                sel.collapse(at + 2);
+                doc.insert(at, &format!("{close_ins}\n\n{open_ins}"));
+                sel.collapse(at + close_ins.len() + 2 + open_ins.len());
             }
         }
     }
