@@ -577,9 +577,12 @@ pub fn wire(
             if crate::headless::is_headless() {
                 return slint::CloseRequestResponse::HideWindow;
             }
+            save_bench_conf(&app2, &controller2);
             let dirty = match controller2.borrow() {
                 c => c.is_dirty(),
             };
+            // (save_bench_conf runs only in the interactive app; headless
+            //  harness returns above without touching bench.conf)
             if !dirty {
                 return slint::CloseRequestResponse::HideWindow;
             }
@@ -772,6 +775,59 @@ fn do_save(app: &AppWindow, c: &mut crate::editor_view::Controller, save_path: &
     }
 }
 
+/// Optional UI-state persistence: `bench.conf` (key = value, like theme.conf)
+/// stores dark / page-mode / font-size (zoom) so the bench restores its look
+/// across launches.
+fn load_bench_conf(app: &AppWindow, controller: &Rc<RefCell<Controller>>) {
+    let Ok(text) = std::fs::read_to_string("bench.conf") else {
+        return;
+    };
+    let mut dark: Option<bool> = None;
+    let mut page_mode: Option<u8> = None;
+    let mut font_size: Option<f32> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else { continue };
+        match k.trim() {
+            "dark" => dark = v.trim().parse().ok(),
+            "page-mode" => page_mode = v.trim().parse().ok(),
+            "font-size" => font_size = v.trim().trim_end_matches("px").trim().parse().ok(),
+            _ => {}
+        }
+    }
+    let mut c = controller.borrow_mut();
+    if let Some(d) = dark {
+        app.set_dark(d);
+    }
+    if let Some(m) = page_mode {
+        c.set_page_mode(m);
+    }
+    if let Some(px) = font_size {
+        c.font.size = px.clamp(9.0, 34.0);
+        c.font.line_height = c.font.size * 1.35;
+    }
+    c.reproject(app);
+    println!("[bench.conf] restored UI state");
+}
+
+/// Persist the current UI state (theme preset, page width, zoom) to
+/// `bench.conf`. Called on window close.
+fn save_bench_conf(app: &AppWindow, controller: &Rc<RefCell<Controller>>) {
+    let c = controller.borrow();
+    let text = format!(
+        "# Slint-markdown bench UI state (auto-saved on close)\ndark = {}\npage-mode = {}\nfont-size = {:.1}\n",
+        app.get_dark(),
+        c.page_mode,
+        c.font.size
+    );
+    if let Err(e) = std::fs::write("bench.conf", text) {
+        eprintln!("[bench.conf] failed to save: {e}");
+    }
+}
+
 pub fn run() -> Result<(), slint::PlatformError> {
     // optional CLI arg: a Markdown file to open; Ctrl+S writes back to it
     let file = std::env::args().nth(1);
@@ -792,5 +848,6 @@ pub fn run() -> Result<(), slint::PlatformError> {
     app.show()?;
     let _controller = wire(&app, save_path.clone());
     apply_theme_conf(&app, &_controller);
+    load_bench_conf(&app, &_controller);
     app.run()
 }
