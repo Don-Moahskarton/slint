@@ -146,11 +146,13 @@ pub fn wire(
         let c = controller.clone();
         let app2 = app.clone_strong();
         app.on_editor_overlay_key_pressed(move |ev| {
-            let mut save = false;
+            let (mut save, mut open_dlg, mut save_as) = (false, false, false);
             let r = match c.try_borrow_mut() {
                 Ok(mut c) => {
                     let r = c.handle_key(&ev, &app2);
                     save = c.take_save_requested();
+                    open_dlg = c.take_open_dialog_requested();
+                    save_as = c.take_save_as_requested();
                     r
                 }
                 Err(_) => EventResult::Reject,
@@ -159,6 +161,12 @@ pub fn wire(
                 // invoke AFTER the borrow is dropped: the save handler borrows
                 // the controller to read the source
                 app2.invoke_editor_save_requested();
+            }
+            if open_dlg {
+                app2.invoke_editor_open_dialog_requested();
+            }
+            if save_as {
+                app2.invoke_editor_save_as_requested();
             }
             r
         });
@@ -202,12 +210,13 @@ pub fn wire(
         let c = controller.clone();
         let app2 = app.clone_strong();
         app.on_editor_action(move |name| {
-            let mut save = false;
-            let mut export = false;
+            let (mut save, mut export, mut open_dlg, mut save_as) = (false, false, false, false);
             if let Ok(mut c) = c.try_borrow_mut() {
                 c.action(&name.to_string(), &app2);
                 save = c.take_save_requested();
                 export = c.take_export_requested();
+                open_dlg = c.take_open_dialog_requested();
+                save_as = c.take_save_as_requested();
             }
             if save {
                 // invoke AFTER the borrow is dropped: the handler may borrow
@@ -216,6 +225,12 @@ pub fn wire(
             }
             if export {
                 app2.invoke_editor_export_html_requested();
+            }
+            if open_dlg {
+                app2.invoke_editor_open_dialog_requested();
+            }
+            if save_as {
+                app2.invoke_editor_save_as_requested();
             }
         });
     }
@@ -306,6 +321,61 @@ pub fn wire(
                     println!("[open] {} bytes from {}", content.len(), p.display());
                 }
                 Err(e) => eprintln!("[open] {}: {e}", p.display()),
+            }
+        });
+    }
+    {
+        // Ctrl+O: native open dialog (interactive app); headless harness prints
+        let app2 = app.clone_strong();
+        let save_path_d = save_path.clone();
+        app.on_editor_open_dialog_requested(move || {
+            if crate::headless::is_headless() {
+                println!("[open-dialog] headless: no native dialog");
+                return;
+            }
+            let picked = rfd::FileDialog::new()
+                .add_filter("Markdown", &["md", "markdown", "txt"])
+                .add_filter("All files", &["*"])
+                .pick_file();
+            if let Some(p) = picked {
+                match std::fs::read_to_string(&p) {
+                    Ok(content) => {
+                        *save_path_d.borrow_mut() = Some(p.clone());
+                        app2.set_document(slint::SharedString::from(content.as_str()));
+                        app2.set_app_title(slint::SharedString::from(format!("{} — Slint Markdown", p.display()).as_str()));
+                        println!("[open] {} bytes from {}", content.len(), p.display());
+                    }
+                    Err(e) => eprintln!("[open] {}: {e}", p.display()),
+                }
+            }
+        });
+    }
+    {
+        // Ctrl+Shift+S: native save-as dialog
+        let c = controller.clone();
+        let app2 = app.clone_strong();
+        let save_path_s = save_path.clone();
+        app.on_editor_save_as_requested(move || {
+            if crate::headless::is_headless() {
+                println!("[save-as] headless: no native dialog");
+                return;
+            }
+            let target = rfd::FileDialog::new()
+                .add_filter("Markdown", &["md", "markdown"])
+                .set_file_name("document.md")
+                .save_file();
+            if let Some(p) = target {
+                if let Ok(c) = c.try_borrow() {
+                    let doc = c.ed.source();
+                    match std::fs::write(&p, &doc) {
+                        Ok(()) => {
+                            *save_path_s.borrow_mut() = Some(p.clone());
+                            app2.set_app_title(slint::SharedString::from(format!("{} — Slint Markdown", p.display()).as_str()));
+                            println!("[save] {} bytes -> {}", doc.len(), p.display());
+                        }
+                        Err(e) => eprintln!("[save] failed to write {}: {e}", p.display()),
+                    }
+                }
             }
         });
     }

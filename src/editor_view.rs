@@ -119,6 +119,10 @@ pub struct Controller {
     /// set when a dropped .md file should be OPENED as the document (deferred
     /// like save/export: the wiring invokes open-requested after the borrow)
     pending_open: std::cell::RefCell<Option<std::path::PathBuf>>,
+    /// set by Ctrl+O: the interactive app shows a native open dialog
+    pending_open_dialog: std::cell::Cell<bool>,
+    /// set by Ctrl+Shift+S: the interactive app shows a native save-as dialog
+    pending_save_as: std::cell::Cell<bool>,
     /// last viewport width reported by the widget (the page column may be
     /// narrower — see `page_mode`)
     view_width: f32,
@@ -166,6 +170,12 @@ impl Controller {
     }
     pub fn take_open_requested(&self) -> Option<std::path::PathBuf> {
         self.pending_open.borrow_mut().take()
+    }
+    pub fn take_open_dialog_requested(&self) -> bool {
+        self.pending_open_dialog.replace(false)
+    }
+    pub fn take_save_as_requested(&self) -> bool {
+        self.pending_save_as.replace(false)
     }
     /// Page width preset text-column widths in px (index 3 = full viewport).
     pub const PAGE_WIDTHS: [f32; 4] = [640.0, 768.0, 960.0, f32::MAX];
@@ -292,6 +302,8 @@ impl Controller {
             pending_save: std::cell::Cell::new(false),
             pending_export: std::cell::Cell::new(false),
             pending_open: std::cell::RefCell::new(None),
+            pending_open_dialog: std::cell::Cell::new(false),
+            pending_save_as: std::cell::Cell::new(false),
             view_width: width,
             page_mode: 3,
             last_press: None,
@@ -713,6 +725,44 @@ impl Controller {
                 self.zoom_reset(ui);
                 return EventResult::Accept;
             }
+            // line editing (before the named actions: Ctrl+Shift+K is delete
+            // line, not link)
+            if shift && is(Key::UpArrow) {
+                self.ed.move_line(true);
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return EventResult::Accept;
+            }
+            if shift && is(Key::DownArrow) {
+                self.ed.move_line(false);
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return EventResult::Accept;
+            }
+            if shift && is_ci(Key::D) {
+                self.ed.duplicate_line();
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return EventResult::Accept;
+            }
+            if shift && is_ci(Key::K) {
+                self.ed.delete_line();
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return EventResult::Accept;
+            }
+            if is_ci(Key::O) {
+                // Ctrl+O: native open dialog (registered by the interactive
+                // app; headless harnesses just print)
+                self.pending_open_dialog.set(true);
+                self.reproject(ui);
+                return EventResult::Accept;
+            }
+            if shift && is_ci(Key::S) {
+                self.pending_save_as.set(true);
+                self.reproject(ui);
+                return EventResult::Accept;
+            }
             let name = if is_ci(Key::B) {
                 Some("bold")
             } else if shift && is_ci(Key::I) {
@@ -725,9 +775,9 @@ impl Controller {
                 Some("redo")
             } else if is_ci(Key::A) {
                 Some("select-all")
-            } else if is_ci(Key::K) {
+            } else if !shift && is_ci(Key::K) {
                 Some("link")
-            } else if is_ci(Key::S) {
+            } else if !shift && is_ci(Key::S) {
                 Some("save")
             } else if is(Key::Digit0) || (shift && key_char == Some(')')) {
                 Some("para")
@@ -889,14 +939,23 @@ impl Controller {
                 self.ed.move_right(shift);
             }
         } else if is(Key::UpArrow) {
-            if alt && in_table {
-                self.ed.table_remove_row();
+            if alt {
+                if in_table {
+                    self.ed.table_remove_row();
+                } else {
+                    // Alt+Up outside tables: move the line up (web-editor parity)
+                    self.ed.move_line(true);
+                }
             } else {
                 self.vertical(true, shift);
             }
         } else if is(Key::DownArrow) {
-            if alt && in_table {
-                self.ed.table_add_row();
+            if alt {
+                if in_table {
+                    self.ed.table_add_row();
+                } else {
+                    self.ed.move_line(false);
+                }
             } else {
                 self.vertical(false, shift);
             }
@@ -1805,6 +1864,11 @@ impl Controller {
         }
         items.push(item("Select all", "select-all", true));
         items.push(sep());
+        items.push(item("Move line up", "move-up", true));
+        items.push(item("Move line down", "move-down", true));
+        items.push(item("Duplicate line", "dup-line", true));
+        items.push(item("Delete line", "del-line", true));
+        items.push(sep());
         items.push(item("Copy as HTML", "copy-html", true));
         items.push(item("Export HTML…", "export-html", true));
         items.push(sep());
@@ -2040,6 +2104,10 @@ impl Controller {
             "page-m" => self.set_page_mode(1),
             "page-l" => self.set_page_mode(2),
             "page-full" => self.set_page_mode(3),
+            "move-up" => self.ed.move_line(true),
+            "move-down" => self.ed.move_line(false),
+            "dup-line" => self.ed.duplicate_line(),
+            "del-line" => self.ed.delete_line(),
             "select-all" => self.ed.select_all(),
             "zoom-in" => self.zoom(1.15, ui),
             "zoom-out" => self.zoom(1.0 / 1.15, ui),

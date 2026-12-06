@@ -82,6 +82,8 @@ export component AppWindow inherits Window {
     callback editor-save-requested();
     callback editor-export-html-requested();
     callback editor-open-requested(path: string);
+    callback editor-open-dialog-requested();
+    callback editor-save-as-requested();
     callback editor-find-changed(text: string);
     callback editor-find-next();
     callback editor-find-prev();
@@ -137,6 +139,8 @@ export component AppWindow inherits Window {
         save-requested() => { root.editor-save-requested(); }
         export-html-requested() => { root.editor-export-html-requested(); }
         open-requested(p) => { root.editor-open-requested(p); }
+        open-dialog-requested() => { root.editor-open-dialog-requested(); }
+        save-as-requested() => { root.editor-save-as-requested(); }
         find-changed(t) => { root.editor-find-changed(t); }
         find-next() => { root.editor-find-next(); }
         find-prev() => { root.editor-find-prev(); }

@@ -37,5 +37,10 @@ unicode-segmentation = "1"
 # PNG output for the headless golden-screenshot harness only.
 png = "0.18"
 
+# Native file dialogs (Ctrl+O open / Ctrl+Shift+S save-as) in the interactive
+# app only; the headless harness prints instead (see src/headless.rs HEADLESS).
+# Needed because Slint 1.19 ships no file-dialog API of its own.
+rfd = "0.15"
+
 [build-dependencies]
 slint-build = "1"

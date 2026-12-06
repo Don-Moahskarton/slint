@@ -1608,6 +1608,152 @@ pub fn toggle_quote(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     ctx.refresh(doc);
 }
 
+// ---------------------------------------------------------------------------
+// Line editing (VS Code / web-editor parity): move / duplicate / delete the
+// selected source line(s). In tables these delegate to row ops.
+// ---------------------------------------------------------------------------
+
+/// Move the selected line(s) one line up/down by swapping the source segment
+/// with the adjacent line's segment (length-preserving, so offsets outside the
+/// two segments are untouched).
+pub fn move_lines(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, up: bool) {
+    let lines = selected_lines(ctx, sel);
+    if lines.is_empty() {
+        return;
+    }
+    // in a table, only swap rows of the same table (never the delimiter line)
+    let bi = ctx.block_at(sel.head).0;
+    if matches!(ctx.parsed.blocks[bi].kind, BlockKind::Table { .. }) {
+        let block = &ctx.parsed.blocks[bi];
+        let li = block.line_index_at(sel.head);
+        let swap_li = if up { li.checked_sub(1) } else { Some(li + 1) };
+        let Some(swap_li) = swap_li else { return };
+        if swap_li >= block.lines.len() {
+            return;
+        }
+        let a = block.lines[li].clone();
+        let b = block.lines[swap_li].clone();
+        // never move the delimiter row
+        let delim = if let BlockKind::Table { delimiter, .. } = &block.kind { delimiter.start } else { usize::MAX };
+        if a.start == delim || b.start == delim {
+            return;
+        }
+        let (first, second) = if up { (b, a) } else { (a, b) };
+        let t1 = ctx.src[first.clone()].to_string();
+        let t2 = ctx.src[second.clone()].to_string();
+        // swap the two line segments (both include their trailing \n)
+        doc.replace(second.start..second.end, &t1);
+        doc.replace(first.start..first.end, &t2);
+        // length-preserving: selection offsets are unchanged
+        ctx.refresh(doc);
+        return;
+    }
+    let src = ctx.src.clone();
+    let span_start = lines.first().unwrap().start;
+    let span_end = lines.last().unwrap().end.min(src.len());
+    let span_len = span_end - span_start;
+    if span_len == 0 {
+        return;
+    }
+    let (seg_start, seg_end, span_new_start) = if up {
+        if span_start == 0 {
+            return;
+        }
+        let prev_start = src[..span_start - 1].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        (prev_start, span_end, prev_start)
+    } else {
+        if span_end >= src.len() {
+            return;
+        }
+        let next_end = src[span_end..].find('\n').map(|i| span_end + i + 1).unwrap_or(src.len());
+        if next_end == span_end {
+            return;
+        }
+        (span_start, next_end, span_start + (next_end - span_end))
+    };
+    let span_text = src[span_start..span_end].to_string();
+    let neighbor_text = if up {
+        src[seg_start..span_start].to_string()
+    } else {
+        src[span_end..seg_end].to_string()
+    };
+    let combined = if up {
+        format!("{span_text}{neighbor_text}")
+    } else {
+        format!("{neighbor_text}{span_text}")
+    };
+    doc.replace(seg_start..seg_end, &combined);
+    // map selection into the moved span (offsets outside are unchanged:
+    // the swap is length-preserving)
+    let map = |o: usize| -> usize {
+        if o >= span_start && o <= span_end {
+            (span_new_start + (o - span_start)).min(seg_start + combined.len())
+        } else if up && o >= seg_start && o < span_start {
+            seg_start + span_len + (o - seg_start)
+        } else if !up && o >= span_end && o < seg_end {
+            seg_start + (o - span_end)
+        } else {
+            o
+        }
+    };
+    sel.anchor = map(sel.anchor);
+    sel.head = map(sel.head);
+    ctx.refresh(doc);
+}
+
+/// Duplicate the selected line(s) below themselves (Ctrl+Shift+D).
+pub fn duplicate_line(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    let lines = selected_lines(ctx, sel);
+    if lines.is_empty() {
+        return;
+    }
+    let src = ctx.src.clone();
+    let span_start = lines.first().unwrap().start;
+    let span_end = lines.last().unwrap().end.min(src.len());
+    let span_text = src[span_start..span_end].to_string();
+    // when the last line has no trailing newline, the copy needs a newline
+    // BEFORE it (inserted at span_end), otherwise the two lines merge
+    let text = if span_text.ends_with('\n') {
+        span_text
+    } else {
+        format!("\n{span_text}")
+    };
+    doc.insert(span_end, &text);
+    sel.anchor = shift_offset(sel.anchor, &[(span_end, 0, text.len())]);
+    sel.head = shift_offset(sel.head, &[(span_end, 0, text.len())]);
+    ctx.refresh(doc);
+}
+
+/// Delete the selected line(s) entirely, newline included (Ctrl+Shift+K).
+/// In a table this removes the caret's row instead.
+pub fn delete_line(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
+    let bi = ctx.block_at(sel.head).0;
+    if matches!(ctx.parsed.blocks[bi].kind, BlockKind::Table { .. }) {
+        // in a table, "delete line" removes the caret's row
+        table_remove_row(doc, sel, ctx, bi);
+        return;
+    }
+    let lines = selected_lines(ctx, sel);
+    if lines.is_empty() {
+        return;
+    }
+    let src = ctx.src.clone();
+    let span_start = lines.first().unwrap().start;
+    let span_end = lines.last().unwrap().end.min(src.len());
+    // when deleting the last line (no trailing newline), also remove the
+    // newline immediately before it so no empty line is left behind
+    let (del_start, del_end) = if span_end >= src.len() && span_start > 0 && src.as_bytes()[span_start - 1] == b'\n' {
+        (span_start - 1, span_end)
+    } else {
+        (span_start, span_end)
+    };
+    doc.delete(del_start..del_end);
+    let caret = del_start.min(doc.text.text().len());
+    sel.anchor = caret;
+    sel.head = caret;
+    ctx.refresh(doc);
+}
+
 /// Tab: indent the selected lines by two spaces (Shift-Tab outdents).
 pub fn indent_lines(doc: &mut Doc, sel: &mut Selection, outdent: bool, ctx: &mut OpCtx) {
     let lines = selected_lines(ctx, sel);

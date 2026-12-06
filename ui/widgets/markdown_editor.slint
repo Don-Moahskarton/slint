@@ -256,6 +256,8 @@ export component MarkdownEditor inherits Rectangle {
     callback save-requested();
     callback export-html-requested();
     callback open-requested(path: string);   // drop a .md file -> open as document
+    callback open-dialog-requested();        // Ctrl+O: native open dialog (interactive app)
+    callback save-as-requested();            // Ctrl+Shift+S: native save-as dialog
     callback find-changed(text: string);
     callback find-next();
     callback find-prev();

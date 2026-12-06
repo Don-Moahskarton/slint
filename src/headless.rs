@@ -11,6 +11,19 @@ use slint::platform::{Platform, PlatformError, WindowAdapter};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// True when running on the headless software platform (drive/screenshot
+/// harnesses): native file dialogs are replaced by a printed notice.
+pub static HEADLESS: AtomicBool = AtomicBool::new(false);
+
+pub fn set_headless() {
+    HEADLESS.store(true, Ordering::Relaxed);
+}
+
+pub fn is_headless() -> bool {
+    HEADLESS.load(Ordering::Relaxed)
+}
 
 #[derive(Clone)]
 pub struct SharedWindow(pub Rc<RefCell<Option<Rc<MinimalSoftwareWindow>>>>);
@@ -39,6 +52,7 @@ impl Platform for HeadlessPlatform {
 
 /// Install the headless platform. Call once at startup, before creating components.
 pub fn install() -> SharedWindow {
+    set_headless();
     let shared = SharedWindow(Rc::new(RefCell::new(None)));
     slint::platform::set_platform(Box::new(HeadlessPlatform(shared.clone()))).unwrap();
     shared

@@ -55,7 +55,11 @@ decision below.
     paints (see §4).
   - `unicode-segmentation` (core) — grapheme-cluster-aware caret movement.
   - `png` (bench only) — writes the golden screenshots of the headless
-    harness. No other runtime dependencies.
+    harness.
+  - `rfd` (bench only, interactive app) — native Open/Save-As dialogs
+    (Ctrl+O / Ctrl+Shift+S); Slint 1.19 ships no file-dialog API of its own.
+    The headless harness never calls it (prints instead). No other runtime
+    dependencies.
 
 ## 2. Source-first document model (the central decision)
 

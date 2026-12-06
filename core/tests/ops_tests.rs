@@ -1235,6 +1235,55 @@ fn bullet_between_ordered_items_does_not_consume_numbers() {
 }
 
 #[test]
+fn line_editing_move_duplicate_delete() {
+    // move line down / up (length-preserving swap, caret follows the line)
+    let (s, sel) = run("aaa\nbbb\nccc\n", 5, |e| e.move_line(false)); // caret in "bbb"
+    assert_eq!(s, "aaa\nccc\nbbb\n");
+    assert_eq!(sel, Selection::caret(9)); // "bbb" now at 8..11, caret rel 1 -> 9
+    let (s, sel) = run("aaa\nbbb\nccc\n", 5, |e| e.move_line(true));
+    assert_eq!(s, "bbb\naaa\nccc\n");
+    assert_eq!(sel, Selection::caret(1));
+    // no-op at the edges
+    let (s, _) = run("aaa\nbbb\n", 1, |e| e.move_line(true));
+    assert_eq!(s, "aaa\nbbb\n");
+    let (s, _) = run("aaa\nbbb", 5, |e| e.move_line(false));
+    assert_eq!(s, "aaa\nbbb");
+    // duplicate line (caret stays on the original)
+    let (s, sel) = run("aaa\nbbb\n", 5, |e| e.duplicate_line());
+    assert_eq!(s, "aaa\nbbb\nbbb\n");
+    assert_eq!(sel, Selection::caret(5));
+    // duplicate the last line without trailing newline
+    let (s, _) = run("aaa\nbbb", 5, |e| e.duplicate_line());
+    assert_eq!(s, "aaa\nbbb\nbbb");
+    // delete line removes the newline too; caret lands on the next line
+    let (s, sel) = run("aaa\nbbb\nccc\n", 5, |e| e.delete_line());
+    assert_eq!(s, "aaa\nccc\n");
+    assert_eq!(sel, Selection::caret(4));
+    // delete the last line: preceding newline goes with it
+    let (s, _) = run("aaa\nbbb", 5, |e| e.delete_line());
+    assert_eq!(s, "aaa");
+    // selection spanning three lines moves all of them
+    let (s, _) = run_sel("aaa\nbbb\nccc\nddd\n", 1, 12, |e| e.move_line(false));
+    assert_eq!(s, "ddd\naaa\nbbb\nccc\n");
+}
+
+#[test]
+fn line_editing_in_table_swaps_rows_not_delimiter() {
+    let src = "| h |\n|---|\n| a |\n| b |\n";
+    // move body row "| a |" down: swaps with "| b |"
+    let off = src.find("a").unwrap();
+    let (s, _) = run(src, off, |e| e.move_line(false));
+    assert_eq!(s, "| h |\n|---|\n| b |\n| a |\n");
+    // moving the header row down would hit the delimiter: refused
+    let (s, _) = run(src, 2, |e| e.move_line(false));
+    assert_eq!(s, src);
+    // delete line in a table removes the row
+    let off = src.find("a").unwrap();
+    let (s, _) = run(src, off, |e| e.delete_line());
+    assert_eq!(s, "| h |\n|---|\n| b |\n");
+}
+
+#[test]
 fn nested_ordered_lists_number_per_level() {
     let mut ed = Editor::new("1. a\n  1. x\n  2. y\n2. b\n");
     // Enter at end of "  2. y" continues the nested list at 3

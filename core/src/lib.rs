@@ -254,6 +254,18 @@ impl Editor {
     pub fn indent(&mut self, outdent: bool) {
         self.apply(Some(undo::keys::NONE), |d, s, c| ops::indent_lines(d, s, outdent, c));
     }
+    /// Move the caret's line(s) up/down (Ctrl+Shift+Up/Down, Alt+Up/Down).
+    pub fn move_line(&mut self, up: bool) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::move_lines(d, s, c, up));
+    }
+    /// Duplicate the caret's line(s) below (Ctrl+Shift+D).
+    pub fn duplicate_line(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::duplicate_line(d, s, c));
+    }
+    /// Delete the caret's line(s) (Ctrl+Shift+K); in tables, the caret's row.
+    pub fn delete_line(&mut self) {
+        self.apply(Some(undo::keys::NONE), |d, s, c| ops::delete_line(d, s, c));
+    }
     pub fn insert_rule(&mut self) {
         self.apply(Some(undo::keys::NONE), |d, s, c| ops::insert_rule(d, s, c));
     }
