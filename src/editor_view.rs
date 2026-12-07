@@ -982,14 +982,20 @@ impl Controller {
             }
             // word-delete: select to the word boundary, then delete the range
             if is(Key::Backspace) {
-                self.ed.move_word_left(true);
+                // with an active selection, Ctrl+Backspace deletes the whole
+                // selection (standard); only an empty caret word-deletes
+                if self.ed.sel.is_empty() {
+                    self.ed.move_word_left(true);
+                }
                 self.ed.backspace();
                 self.reproject(ui);
                 ui.invoke_editor_focus();
                 return EventResult::Accept;
             }
             if is(Key::Delete) {
-                self.ed.move_word_right(true);
+                if self.ed.sel.is_empty() {
+                    self.ed.move_word_right(true);
+                }
                 self.ed.delete_forward();
                 self.reproject(ui);
                 ui.invoke_editor_focus();
