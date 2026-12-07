@@ -249,6 +249,9 @@ pub enum Expression {
     /// Reference to the property
     PropertyReference(NamedReference),
 
+    /// A read of a collection length or expansion index, lowered by `lower_slot_collections`.
+    SlotCollectionMetadata(NamedReference),
+
     /// A reference to a specific element. This isn't possible to create in .slint syntax itself, but intermediate passes may generate this
     /// type of expression.
     ElementReference(Weak<RefCell<Element>>),
@@ -562,6 +565,7 @@ impl Expression {
     pub fn referenced_property(&self) -> Option<&NamedReference> {
         match self {
             Expression::PropertyReference(nr)
+            | Expression::SlotCollectionMetadata(nr)
             | Expression::FunctionCall {
                 function: Callable::Callback(nr) | Callable::Function(nr),
                 ..
@@ -578,7 +582,7 @@ impl Expression {
             Expression::StringLiteral(_) => Type::String,
             Expression::NumberLiteral(_, unit) => unit.ty(),
             Expression::BoolLiteral(_) => Type::Bool,
-            Expression::PropertyReference(nr) => nr.ty(),
+            Expression::PropertyReference(nr) | Expression::SlotCollectionMetadata(nr) => nr.ty(),
             Expression::ElementReference(_) => Type::ElementReference,
             Expression::RepeaterIndexReference { .. } => Type::Int32,
             Expression::RepeaterModelReference { element } => element
@@ -673,7 +677,7 @@ impl Expression {
             Expression::StringLiteral(_) => {}
             Expression::NumberLiteral(_, _) => {}
             Expression::BoolLiteral(_) => {}
-            Expression::PropertyReference { .. } => {}
+            Expression::PropertyReference(_) | Expression::SlotCollectionMetadata(_) => {}
             Expression::FunctionParameterReference { .. } => {}
             Expression::ElementReference(_) => {}
             Expression::StructFieldAccess { base, .. } => visitor(base),
@@ -820,7 +824,7 @@ impl Expression {
             Expression::StringLiteral(_) => {}
             Expression::NumberLiteral(_, _) => {}
             Expression::BoolLiteral(_) => {}
-            Expression::PropertyReference { .. } => {}
+            Expression::PropertyReference(_) | Expression::SlotCollectionMetadata(_) => {}
             Expression::FunctionParameterReference { .. } => {}
             Expression::ElementReference(_) => {}
             Expression::StructFieldAccess { base, .. } => visitor(base),
@@ -980,7 +984,9 @@ impl Expression {
             Expression::BoolLiteral(_) => true,
             Expression::PropertyReference(nr) => nr.is_constant(),
             Expression::ElementReference(_) => false,
-            Expression::RepeaterIndexReference { .. } => false,
+            Expression::RepeaterIndexReference { .. } | Expression::SlotCollectionMetadata(_) => {
+                false
+            }
             Expression::RepeaterModelReference { .. } => false,
             // Allow functions to be marked as const
             Expression::FunctionParameterReference { .. } => true,
@@ -1511,23 +1517,16 @@ impl Expression {
         node: &dyn Spanned,
     ) -> bool {
         match self {
+            Expression::SlotCollectionMetadata(_) => {
+                ctx.diag.push_error(
+                    "Collection metadata is read-only; \
+                     bind a property on the supplied component instead"
+                        .into(),
+                    node,
+                );
+                false
+            }
             Expression::PropertyReference(nr) => {
-                if (nr.element().borrow().slot_collection && nr.name() == "length")
-                    || nr
-                        .element()
-                        .borrow()
-                        .slot_expansion
-                        .as_ref()
-                        .is_some_and(|s| &s.index_property == nr.name())
-                {
-                    ctx.diag.push_error(
-                        "Collection metadata is read-only; \
-                         bind a property on the supplied component instead"
-                            .into(),
-                        node,
-                    );
-                    return false;
-                }
                 nr.mark_as_set();
                 let mut lookup = nr
                     .element()
@@ -1961,6 +1960,7 @@ pub fn pretty_print(f: &mut dyn std::fmt::Write, expression: &Expression) -> std
         Expression::NumberLiteral(vl, unit) => write!(f, "{vl}{unit}"),
         Expression::BoolLiteral(b) => write!(f, "{b:?}"),
         Expression::PropertyReference(a) => write!(f, "{a:?}"),
+        Expression::SlotCollectionMetadata(a) => write!(f, "collection-metadata({a:?})"),
         Expression::ElementReference(a) => write!(f, "{a:?}"),
         Expression::RepeaterIndexReference { element } => {
             crate::namedreference::pretty_print_element_ref(f, element)
