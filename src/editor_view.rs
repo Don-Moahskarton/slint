@@ -429,6 +429,15 @@ impl Controller {
         let width = self.content_width;
         let active_bi = parsed.block_index_for_offset(caret);
 
+        // Viewport culling: on large documents only paint blocks near the
+        // visible window (layouts stay memoized in the engine, so heights of
+        // offscreen blocks are cheap); small documents paint everything.
+        let cull = parsed.blocks.len() > 400;
+        let vp_y0 = ui.get_viewport_y() as f32;
+        let vp_h0 = self.viewport_height(ui);
+        let vis_lo = vp_y0 - vp_h0;
+        let vis_hi = vp_y0 + vp_h0 * 2.0;
+
         // Per-block layout width depends on indent, so lay out per block.
         let mut paints: Vec<BlockPaint> = Vec::with_capacity(parsed.blocks.len());
         let mut table_metrics: Vec<Option<TableMetrics>> = Vec::with_capacity(parsed.blocks.len());
@@ -444,20 +453,40 @@ impl Controller {
             let block_y = y + top;
             // tables: measure the grid + pre-layout each cell (inline-styled,
             // markers concealed) so the grid paint, caret and hit-test all agree
-            let tmet = if matches!(block.kind, BlockKind::Table { .. }) {
+            // cheap memoized height first (cache hit for unchanged blocks)
+            let h0 = self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| bl.height);
+            let in_sel = sel.end() > block.range.start && sel.start() < block.range.end;
+            let visible = !cull || i == active_bi || in_sel || (block_y + h0 > vis_lo && block_y < vis_hi);
+            let tmet = if matches!(block.kind, BlockKind::Table { .. }) && visible {
                 slint_markdown_core::table::parse_table(&src, block)
                     .map(|g| measure_table(&mut self.eng, &src, block, &g, &font, layout_w))
             } else {
                 None
             };
             table_metrics.push(tmet);
-            let mut h = 0.0f32;
-            let paint = self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
-                h = bl.height;
-                paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel, table_metrics[i].as_ref(), self.img_resize_preview)
-            });
+            let paint = if visible {
+                self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
+                    paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel, table_metrics[i].as_ref(), self.img_resize_preview)
+                })
+            } else {
+                // offscreen: geometry only, no runs/decos/images
+                BlockPaint {
+                    x: block_x,
+                    y: block_y,
+                    w: layout_w,
+                    h: h0,
+                    kind: format!("{:?}", block.kind).split('(').next().unwrap_or("").to_string(),
+                    active: false,
+                    runs: Vec::new(),
+                    decos: Vec::new(),
+                    btns: Vec::new(),
+                    images: Vec::new(),
+                    source_start: block.range.start,
+                    source_end: block.range.end,
+                }
+            };
             let mut paint = paint;
-            paint.h = h;
+            paint.h = h0;
             // a rule above the footnotes section (first FootnoteDef block
             // that doesn't directly follow another one)
             if matches!(block.kind, BlockKind::FootnoteDef { .. })
@@ -478,7 +507,7 @@ impl Controller {
                 });
             }
             paints.push(paint);
-            y = block_y + h + bottom;
+            y = block_y + h0 + bottom;
         }
         let content_height = y + PAD_TOP;
 
@@ -601,11 +630,15 @@ impl Controller {
             }
         }
 
-        // build the model
+        // build the model (culled to the visible window on large documents;
+        // `index` stays the PARSED block index so hit-testing and the drive
+        // harness agree)
         let views: Vec<MdBlockView> = paints
             .iter()
-            .map(|p| MdBlockView {
-                index: 0, // set below
+            .enumerate()
+            .filter(|(i, p)| !cull || *i == active_bi || (p.y + p.h > vis_lo && p.y < vis_hi))
+            .map(|(i, p)| MdBlockView {
+                index: i as i32,
                 x: len(p.x),
                 y: len(p.y),
                 width: len(p.w),
@@ -620,10 +653,7 @@ impl Controller {
                 source_end: p.source_end as i32,
             })
             .collect();
-        let mut views = views;
-        for (i, v) in views.iter_mut().enumerate() {
-            v.index = i as i32;
-        }
+        let views = views;
 
         // active block overlay. For text blocks the overlay holds the
         // DISPLAY text (concealed markers removed) so that clipboard copy
@@ -2056,11 +2086,13 @@ impl Controller {
             let new_vp = vp_y + step;
             ui.set_viewport_y(len(new_vp));
             y = new_vp + vh - edge;
+            self.reproject(ui);
         } else if y < vp_y + edge && vp_y > 0.0 {
             let step = (((vp_y + edge - y) / edge).clamp(0.0, 1.0) * 28.0 + 8.0).min(vp_y);
             let new_vp = vp_y - step;
             ui.set_viewport_y(len(new_vp));
             y = new_vp + edge;
+            self.reproject(ui);
         }
         let doc_end = self.ed.source().len();
         // image-resize drag: preview the new size (aspect kept), apply on release
@@ -2201,6 +2233,7 @@ impl Controller {
         let cur = ui.get_viewport_y() as f32;
         let new = (cur + dy * max_scroll / denom).clamp(0.0, max_scroll);
         ui.set_viewport_y(len(new));
+        self.reproject(ui);
     }
 
     /// Click on the scrollbar track: page up/down.
@@ -2214,6 +2247,7 @@ impl Controller {
             (cur + vp_h * 0.9).min(max_scroll)
         };
         ui.set_viewport_y(len(new));
+        self.reproject(ui);
     }
 
     /// Zoom the editor font (Ctrl +/- , Ctrl+Shift+0 resets, toolbar A-/A+/A0).
@@ -2242,6 +2276,7 @@ impl Controller {
         let max_scroll = (ui.get_content_height() as f32 - self.viewport_height(ui)).max(0.0);
         let vp = (ui.get_viewport_y() as f32 - delta_y).clamp(0.0, max_scroll);
         ui.set_viewport_y(len(vp));
+        self.reproject(ui); // re-cull the visible block window
     }
 
     pub fn link_popup_applied(&mut self, url: &str, ui: &AppWindow) {

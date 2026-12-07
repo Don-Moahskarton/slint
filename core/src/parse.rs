@@ -1111,9 +1111,34 @@ impl<'a> ParserState<'a> {
                 self.link_urls.insert(url_range.start, url);
             }
         }
+        let link_urls = std::mem::take(&mut self.link_urls);
+        let link_hash = {
+            use std::hash::{Hash, Hasher};
+            let mut acc: u64 = 0x9E37_79B9_7F4A_7C15;
+            for (k, v) in &link_urls {
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                k.hash(&mut h);
+                v.hash(&mut h);
+                acc = acc.wrapping_add(h.finish());
+            }
+            acc
+        };
+        let mut block_link_hash = vec![0u64; blocks.len()];
+        for (k, v) in &link_urls {
+            use std::hash::{Hash, Hasher};
+            let i = blocks.partition_point(|b| b.range.start <= *k).saturating_sub(1);
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            // hash the construct offset RELATIVE to its block: an edit elsewhere
+            // shifts absolute offsets without changing any block's rendering
+            (k - blocks[i].range.start).hash(&mut h);
+            v.hash(&mut h);
+            block_link_hash[i] = block_link_hash[i].wrapping_add(h.finish());
+        }
         ParsedDoc {
             blocks,
-            link_urls: std::mem::take(&mut self.link_urls),
+            link_urls,
+            link_hash,
+            block_link_hash,
         }
     }
 }

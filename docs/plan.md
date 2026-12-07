@@ -246,6 +246,25 @@ caret's own line, so raw Markdown is never visible.
 - The bench app itself (`bash build.sh run`) is the interactive harness for
   manual exploration.
 
+### Performance model (large documents)
+
+Per keystroke the cost must not scale with document size beyond one parse:
+
+- `Doc::version` bumps on every mutation; `OpCtx::refresh` skips the full
+  reparse when the version is unchanged, so an op that refreshes several
+  times internally pays for exactly one parse per transaction
+  (`core/src/doc.rs`, `core/src/ops.rs`).
+- The `LayoutEngine` block-layout cache is keyed by block CONTENT, never by
+  source position: `(position-independent kind hash, text hash, width, font
+  size, caret-in-block, per-block link hash)`. An edit shifts the source
+  ranges of all later blocks, so a position key would re-layout the whole
+  document per keystroke. `ParsedDoc::block_link_hash` (parallel to
+  `blocks`, construct offsets hashed relative to their block) keeps a
+  link/autolink change local to the blocks that contain the construct.
+- The view culls painting to blocks near the viewport (`reproject` in
+  `src/editor_view.rs`); offscreen blocks still contribute their memoized
+  height so scroll geometry stays exact.
+
 ## 8. Non-goals / constraints
 
 Offline-only, no WebView/Electron, no remote fetches, minimal dependencies

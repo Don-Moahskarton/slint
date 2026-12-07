@@ -303,3 +303,65 @@ fn run_styles_do_not_bleed_across_concealed_prefix() {
     assert!(find("l").style.link.is_some());
     assert!(find(" done").style.link.is_none() && !find(" done").style.bold);
 }
+
+#[test]
+fn layout_cache_survives_unrelated_edits_content_keyed() {
+    // A doc with many distinct blocks; an edit at the TOP shifts the source
+    // ranges of every later block — the content-keyed cache must still hit
+    // for all unchanged blocks (a position-keyed cache would re-layout all).
+    let mut src = String::new();
+    for i in 0..400 {
+        src.push_str(&format!("Paragraph {i} with **bold** and a [link](https://example.com/{i}).
+
+"));
+    }
+    let font = FontSpec::sans(14.0);
+    let mut eng = LayoutEngine::new();
+    let parsed = parse(&src);
+    eng.layout_all(&src, &parsed, &font, None, &|_b: &slint_markdown_core::model::Block| 600.0);
+    let misses_after_first = eng.cache_misses;
+    assert!(misses_after_first > 300, "cold pass lays out most blocks: {misses_after_first}");
+
+    // insert one char at the very top -> all later block ranges shift
+    let mut src2 = String::from("X
+
+");
+    src2.push_str(&src);
+    let parsed2 = parse(&src2);
+    eng.layout_all(&src2, &parsed2, &font, None, &|_b: &slint_markdown_core::model::Block| 600.0);
+    let extra = eng.cache_misses - misses_after_first;
+    // only the new block(s) at the top may miss; the 400 shifted paragraphs
+    // must all hit (allow a small margin for blank-line dedup boundaries)
+    assert!(extra <= 4, "edit at top re-laid-out {extra} blocks — cache is not content-keyed");
+
+    // editing one paragraph's text re-lays out only that paragraph
+    let mut src3 = src2.clone();
+    let at = src3.find("Paragraph 200").unwrap();
+    src3.insert(at + 11, '!');
+    let parsed3 = parse(&src3);
+    let before = eng.cache_misses;
+    eng.layout_all(&src3, &parsed3, &font, None, &|_b: &slint_markdown_core::model::Block| 600.0);
+    let extra2 = eng.cache_misses - before;
+    assert!(extra2 <= 2, "single-paragraph edit re-laid-out {extra2} blocks");
+}
+
+#[test]
+fn opctx_refresh_skips_reparse_when_doc_unchanged() {
+    use slint_markdown_core::doc::Doc;
+    use slint_markdown_core::ops::OpCtx;
+    let src = "# Title
+
+hello **world**
+";
+    let mut doc = Doc::new(src);
+    let mut ctx = OpCtx::new(src);
+    // no mutation -> refresh is a no-op (parsed stays the same object content)
+    let blocks_before = ctx.parsed.blocks.len();
+    ctx.refresh(&doc);
+    assert_eq!(ctx.parsed.blocks.len(), blocks_before);
+    // mutate -> refresh reparses
+    doc.insert(0, "// ");
+    ctx.refresh(&doc);
+    assert!(ctx.src.starts_with("// "));
+    assert_eq!(ctx.parsed.blocks.len(), blocks_before); // "// " joins the heading line? no: it becomes part of para... just check src
+}

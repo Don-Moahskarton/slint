@@ -325,6 +325,9 @@ pub struct Doc {
     pub text: Document,
     /// Inverse edits of the currently-open transaction, if recording.
     pub recorder: Option<Vec<crate::undo::InverseEdit>>,
+    /// Bumped on every mutation (insert/delete/replace); `OpCtx::refresh`
+    /// uses it to skip reparsing when nothing changed since the last refresh.
+    pub version: u64,
 }
 
 /// One recorded inverse edit: "replace `[start, start + new.len())` with
@@ -339,11 +342,11 @@ pub struct RecordedEdit {
 
 impl Doc {
     pub fn new(text: &str) -> Self {
-        Self { text: Document::new(text), recorder: None }
+        Self { text: Document::new(text), recorder: None, version: 0 }
     }
 
     pub fn with_recorder(text: &str) -> Self {
-        Self { text: Document::new(text), recorder: Some(Vec::new()) }
+        Self { text: Document::new(text), recorder: Some(Vec::new()), version: 0 }
     }
 
     pub fn take_edits(&mut self) -> Vec<crate::undo::InverseEdit> {
@@ -363,6 +366,7 @@ impl Doc {
         let at = self.text.clamp_boundary(at);
         self.record(at, at, String::new(), text.to_string());
         self.text.insert(at, text);
+        self.version += 1;
     }
 
     pub fn delete(&mut self, range: Range<usize>) {
@@ -372,6 +376,7 @@ impl Doc {
             let old = self.text.slice(s..e);
             self.record(s, e, old, String::new());
             self.text.delete(s..e);
+            self.version += 1;
         }
     }
 
@@ -384,5 +389,6 @@ impl Doc {
         let old = self.text.slice(s..e);
         self.record(s, e, old, text.to_string());
         self.text.replace(s..e, text);
+        self.version += 1;
     }
 }

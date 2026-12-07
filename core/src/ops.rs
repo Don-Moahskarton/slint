@@ -17,15 +17,25 @@ use crate::table::{self, TableGrid};
 pub struct OpCtx {
     pub src: String,
     pub parsed: ParsedDoc,
+    /// `Doc::version` the current `parsed` was built from; `refresh` skips the
+    /// reparse when the document has not mutated since.
+    refreshed_at: u64,
 }
 
 impl OpCtx {
     pub fn new(src: &str) -> Self {
-        Self { src: src.to_string(), parsed: parse(src) }
+        Self { src: src.to_string(), parsed: parse(src), refreshed_at: 0 }
     }
     pub fn refresh(&mut self, doc: &Doc) {
+        // Skip the full reparse when the document has not changed since the
+        // last refresh (ops often refresh several times per transaction; only
+        // the first one after an actual mutation pays for the parse).
+        if doc.version == self.refreshed_at {
+            return;
+        }
         self.src = doc.text.text();
         self.parsed = parse(&self.src);
+        self.refreshed_at = doc.version;
     }
     pub fn block_at(&self, off: usize) -> (usize, &Block) {
         let i = self.parsed.block_index_for_offset(off);

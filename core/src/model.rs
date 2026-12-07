@@ -10,7 +10,7 @@ use std::ops::Range;
 pub type ByteRange = Range<usize>;
 
 /// What kind of list marker a line carries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ListKind {
     Bullet,
     Ordered { start: u32, delimiter: char }, // delimiter is '.' or ')'
@@ -356,7 +356,7 @@ pub fn scan_thematic_break(src: &str, pos: usize, end: usize) -> Option<ByteRang
 // Blocks
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum BlockKind {
     /// A blank line (paragraph separator) — rendered as vertical space.
     Blank,
@@ -405,7 +405,7 @@ impl BlockKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ColumnAlign {
     Left,
     Center,
@@ -545,6 +545,15 @@ pub struct ParsedDoc {
     /// links (`[t][label]`) internally; we keep its answer so the view can
     /// render ref-style images and offer the URL popup for ref-style links.
     pub link_urls: std::collections::HashMap<usize, String>,
+    /// Order-independent hash of `link_urls` (sum of per-entry hashes), so the
+    /// layout cache can tell whether the resolved link/image URLs changed
+    /// without re-hashing the map for every block.
+    pub link_hash: u64,
+    /// Per-block link hash (parallel to `blocks`): sum of the hashes of the
+    /// `link_urls` entries that start inside the block. Lets the layout cache
+    /// key on "the links this block contains" instead of the whole map, so an
+    /// autolink change in one paragraph does not re-layout the document.
+    pub block_link_hash: Vec<u64>,
 }
 
 impl ParsedDoc {

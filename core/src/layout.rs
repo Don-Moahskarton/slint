@@ -125,20 +125,93 @@ impl BlockLayout {
 pub struct LayoutEngine {
     pub fcx: FontContext,
     pub lcx: LayoutContext<Brush>,
-    /// Memoization cache: block start -> cached layout entry.
-    cache: std::collections::HashMap<usize, CacheEntry>,
-    /// Bumped on every document change; entries from older versions are dropped.
-    pub version: u64,
+    /// Memoization cache keyed by block CONTENT (kind + text + width + font +
+    /// caret-in-block + link-map hash), never by source position: an edit
+    /// shifts the ranges of all later blocks, so a position key would re-layout
+    /// the whole document on every keystroke. Identical blocks share an entry.
+    cache: std::collections::HashMap<CacheKey, CacheEntry>,
+    /// Monotonic tick, for cheap pruning of stale entries.
+    tick: u64,
+    /// Number of cache misses (real layouts built) since creation — exposed
+    /// for the performance-budget tests.
+    pub cache_misses: u64,
 }
 
+/// (content hash, width bits, font-size bits, caret-in-block, link-map hash)
+type CacheKey = (u64, u32, u32, Option<usize>, u64);
+
 struct CacheEntry {
-    version: u64,
-    block_end: usize,
-    text_hash: u64,
-    width: f32,
-    caret: Option<usize>,
-    font_size: f32,
+    tick: u64,
     layout: BlockLayout,
+}
+
+/// Position-independent hash of a block's kind: absolute source ranges inside
+/// the kind (list markers, fences, table rows…) are normalized relative to the
+/// block start, because an edit elsewhere in the document shifts them without
+/// changing what the block renders. Only layout-relevant data is hashed
+/// (heading level, list kind + numbering, code language, table alignments…).
+fn kind_hash(block: &Block) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let rs = block.range.start;
+    match &block.kind {
+        BlockKind::Blank => 0u8.hash(&mut h),
+        BlockKind::Paragraph => 1u8.hash(&mut h),
+        BlockKind::Heading { level } => {
+            2u8.hash(&mut h);
+            level.hash(&mut h);
+        }
+        BlockKind::ListItem { kind, marker, index } => {
+            3u8.hash(&mut h);
+            kind.hash(&mut h);
+            (marker.start - rs).hash(&mut h);
+            marker.len().hash(&mut h);
+            index.hash(&mut h);
+        }
+        BlockKind::CodeBlock { fenced, lang, .. } => {
+            4u8.hash(&mut h);
+            fenced.hash(&mut h);
+            lang.hash(&mut h);
+        }
+        BlockKind::Table { alignments, .. } => {
+            5u8.hash(&mut h);
+            alignments.hash(&mut h);
+        }
+        BlockKind::Rule { .. } => 6u8.hash(&mut h),
+        BlockKind::Html => 7u8.hash(&mut h),
+        BlockKind::FootnoteDef { label } => {
+            8u8.hash(&mut h);
+            label.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+/// Build the content key for one block. Everything `build_block_layout` reads
+/// outside the block's own bytes is captured here: the (position-independent)
+/// kind, the block text, the layout width, the font size, whether the caret
+/// sits inside the block (conceal/reveal), and the resolved link map.
+fn cache_key(
+    src: &str,
+    parsed: &ParsedDoc,
+    block_index: usize,
+    block: &Block,
+    width: f32,
+    font: &FontSpec,
+    caret_key: Option<usize>,
+) -> CacheKey {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    kind_hash(block).hash(&mut h);
+    block.range.len().hash(&mut h);
+    src[block.range.clone()].hash(&mut h);
+    (
+        h.finish(),
+        width.to_bits(),
+        font.size.to_bits(),
+        caret_key,
+        parsed.block_link_hash.get(block_index).copied().unwrap_or(0),
+    )
 }
 
 impl LayoutEngine {
@@ -155,17 +228,15 @@ impl LayoutEngine {
             fcx,
             lcx: LayoutContext::new(),
             cache: Default::default(),
-            version: 0,
+            tick: 0,
+            cache_misses: 0,
         }
     }
 
+    /// Drop every cached layout (used on width / font / page-mode changes,
+    /// where all keys change anyway; per-block keys make this cheap to skip).
     pub fn invalidate(&mut self) {
-        self.version += 1;
-        if self.version % 4 == 0 {
-            // periodically drop stale entries to bound memory
-            let v = self.version;
-            self.cache.retain(|_, e| e.version + 2 >= v);
-        }
+        self.cache.clear();
     }
 
     /// Lay out one block. `caret` (global source offset) controls conceal/reveal.
@@ -179,27 +250,12 @@ impl LayoutEngine {
         caret: Option<usize>,
     ) -> &BlockLayout {
         let block = &parsed.blocks[block_index];
-        // Only the block containing the caret has caret-dependent conceal, so
-        // key the cache per-block: other blocks share the None key and stay
-        // cached across keystrokes (only edited/active blocks re-layout).
+        // Only the block containing the caret has caret-dependent conceal.
         let caret_key = caret.filter(|c| block.contains_caret(*c));
-        let block_text = &src[block.range.clone()];
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        use std::hash::{Hash, Hasher};
-        block_text.hash(&mut hasher);
-        block.range.end.hash(&mut hasher);
-        let text_hash = hasher.finish();
-
-        let hit = self.cache.get(&block.range.start).and_then(|e| {
-            (e.version == self.version
-                && e.block_end == block.range.end
-                && e.text_hash == text_hash
-                && (e.width - width).abs() < 0.5
-                && e.caret == caret_key
-                && (e.font_size - font.size).abs() < 0.01)
-                .then_some(())
-        });
-        if hit.is_none() {
+        let key = cache_key(src, parsed, block_index, block, width, font, caret_key);
+        self.tick += 1;
+        if !self.cache.contains_key(&key) {
+            self.cache_misses += 1;
             let layout = build_block_layout(
                 &mut self.lcx,
                 &mut self.fcx,
@@ -211,20 +267,16 @@ impl LayoutEngine {
                 caret,
                 &parsed.link_urls,
             );
-            self.cache.insert(
-                block.range.start,
-                CacheEntry {
-                    version: self.version,
-                    block_end: block.range.end,
-                    text_hash,
-                    width,
-                    caret: caret_key,
-                    font_size: font.size,
-                    layout,
-                },
-            );
+            if self.cache.len() > 40_000 {
+                // bound memory: drop entries not used in the last 40k lookups
+                let t = self.tick;
+                self.cache.retain(|_, e| e.tick + 40_000 >= t);
+            }
+            self.cache.insert(key, CacheEntry { tick: self.tick, layout });
+        } else {
+            self.cache.get_mut(&key).unwrap().tick = self.tick;
         }
-        &self.cache.get(&block.range.start).unwrap().layout
+        &self.cache.get(&key).unwrap().layout
     }
 
     /// Lay out ONE table cell's content as a mini paragraph block (inline
@@ -279,11 +331,10 @@ impl LayoutEngine {
         f: impl FnOnce(&BlockLayout) -> R,
     ) -> R {
         self.layout_block(src, parsed, block_index, width, font, caret);
-        let bl = self
-            .cache
-            .get(&parsed.blocks[block_index].range.start)
-            .map(|e| &e.layout)
-            .expect("layout present");
+        let block = &parsed.blocks[block_index];
+        let caret_key = caret.filter(|c| block.contains_caret(*c));
+        let key = cache_key(src, parsed, block_index, block, width, font, caret_key);
+        let bl = self.cache.get(&key).map(|e| &e.layout).expect("layout present");
         f(bl)
     }
 
@@ -313,8 +364,10 @@ impl LayoutEngine {
     ) -> R {
         self.layout_all(src, parsed, font, caret, width_for);
         let mut v: Vec<&BlockLayout> = Vec::with_capacity(parsed.blocks.len());
-        for b in &parsed.blocks {
-            if let Some(e) = self.cache.get(&b.range.start) {
+        for (i, b) in parsed.blocks.iter().enumerate() {
+            let ck = caret.filter(|c| b.contains_caret(*c));
+            let key = cache_key(src, parsed, i, b, width_for(b), font, ck);
+            if let Some(e) = self.cache.get(&key) {
                 v.push(&e.layout);
             }
         }
