@@ -230,7 +230,7 @@ caret's own line, so raw Markdown is never visible.
 
 ## 7. Testing strategy
 
-- Headless unit tests for `core` (207 tests in `core/tests/` (incl. `zz_fuzz_hunt.rs`, a 2000-seed adversarial op fuzz)): offset-mapping
+- Headless unit tests for `core` (225 tests in `core/tests/` (incl. `zz_fuzz_hunt.rs`, a 2000-seed adversarial op fuzz); 235 across the workspace): offset-mapping
   invariants, conceal/reveal rules, ops semantics, and Markdown round-trip
   fuzzing — the fuzz invariant is that undoing every edit restores the
   original source byte-exactly and redoing restores the final one.
@@ -245,6 +245,9 @@ caret's own line, so raw Markdown is never visible.
   block document must stay within debug-build bounds; `layout_tests.rs`).
 - The bench app itself (`bash build.sh run`) is the interactive harness for
   manual exploration.
+- View-level fuzz campaigns: `shots/zz3/zz5/zz6/zz8/zz9-*.drive` (~450
+  scripted sessions over randomized op mixes) all exit 0 with no panics and
+  undo-all byte-exact on sampled runs.
 
 ### Performance model (large documents)
 
