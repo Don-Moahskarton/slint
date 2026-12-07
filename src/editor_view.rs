@@ -2948,6 +2948,21 @@ fn paint_block(
                             }
                             continue;
                         }
+                        // images inside a cell render as inline boxes at the cell origin
+                        if let Some(cd) = cd {
+                            for im in &cd.layout.image_boxes {
+                                if let Some(img) = slint_image_for(&im.url) {
+                                    images.push(MdImage {
+                                        x: len(ox + im.x),
+                                        y: len(block_y + ly + im.y),
+                                        width: len(im.w),
+                                        height: len(im.h),
+                                        source: img,
+                                        selected: false,
+                                    });
+                                }
+                            }
+                        }
                         for r in &cruns {
                             let st = &r.style;
                             let color = if st.link.is_some() || st.footnote.is_some() {
