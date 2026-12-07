@@ -1998,11 +1998,13 @@ fn delete_on_fence_line_is_noop() {
 fn enter_on_pipe_line_without_trailing_pipe_counts_cells() {
     // "| a | b" (no trailing pipe) is a 2-cell header: the auto delimiter
     // must have 2 columns, and a body row is appended
-    let (s, sel) = run("| a | b\n", 7, |e| e.newline());
-    assert!(s.contains("|---|---|"), "2-col delimiter: {s:?}");
+    let nl = char::from(10u8); let src1 = format!("| a | b{nl}");
+    let (s, sel) = run(&src1, 7, |e| e.newline());
     assert_eq!(s.lines().count(), 3, "body row appended: {s:?}");
+    assert!(s.contains("|---|---|"), "2-col delimiter: {s:?}");
     assert!(sel.head > s.find("---").unwrap());
     // trailing-pipe form still matches
-    let (s2, _) = run("| a | b |\n", 8, |e| e.newline());
+    let src2 = format!("| a | b |{nl}");
+    let (s2, _) = run(&src2, 9, |e| e.newline());
     assert!(s2.contains("|---|---|"), "2-col delimiter: {s2:?}");
 }
