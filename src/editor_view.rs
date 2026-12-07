@@ -2217,6 +2217,11 @@ impl Controller {
         items.push(item("Delete line", "del-line", true));
         if in_table {
             items.push(sep());
+            items.push(item("Add row below", "row-add", true));
+            items.push(item("Remove row", "row-del", true));
+            items.push(item("Add column right", "col-add", true));
+            items.push(item("Remove column", "col-del", true));
+            items.push(sep());
             items.push(item("Align column left", "align-left", true));
             items.push(item("Align column center", "align-center", true));
             items.push(item("Align column right", "align-right", true));
@@ -2512,6 +2517,10 @@ impl Controller {
             "dup-line" => self.ed.duplicate_line(),
             "del-line" => self.ed.delete_line(),
             "deltable" => self.ed.table_remove(),
+            "row-add" => self.ed.table_add_row(),
+            "row-del" => self.ed.table_remove_row(),
+            "col-add" => self.ed.table_add_column(),
+            "col-del" => self.ed.table_remove_column(),
             "align-left" => self.ed.table_set_align(slint_markdown_core::model::ColumnAlign::Left),
             "align-center" => self.ed.table_set_align(slint_markdown_core::model::ColumnAlign::Center),
             "align-right" => self.ed.table_set_align(slint_markdown_core::model::ColumnAlign::Right),

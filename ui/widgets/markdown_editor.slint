@@ -683,12 +683,16 @@ export component MarkdownEditor inherits Rectangle {
                             font-weight: r.font-weight;
                             font-italic: r.font-italic;
                             font-family: r.mono ? root.mono-font-family : root.font-family;
+                            // strike/underline hang off the TEXT line height,
+                            // not the line BOX height: a tall inline image on
+                            // the same wrapped line would otherwise drop them
+                            // into the empty space below the text
                             if r.strike: Rectangle {
-                                x: 0; y: r.height / 2 - 0.5px;
+                                x: 0; y: min(r.height, r.font-size * 1.35) / 2 - 0.5px;
                                 width: parent.width; height: 1px; background: r.color;
                             }
                             if r.underline: Rectangle {
-                                x: 0; y: r.height - 2px;
+                                x: 0; y: min(r.height, r.font-size * 1.35) - 2px;
                                 width: parent.width; height: 1px; background: r.color;
                             }
                         }
