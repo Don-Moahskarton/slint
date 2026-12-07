@@ -43,6 +43,20 @@ This repo maps 1:1 onto that layout:
   `WindowInner::from_pub(window).context().platform().clipboard_text(…)` and
   `i_slint_common::sharedfontique::create_collection(true)`.
 
+## Bug found in slint 1.19.1 while testing (candidate upstream issue)
+
+- `i-slint-renderer-software-1.19.1/draw_functions.rs:1571`: the
+  `PremultipliedRgbaColor::blend` for texture lines computes
+  `(self.red as u16 * a / 255) as u8 + color.red` — the final `as u8 + …` is a
+  **u8 addition that overflows** when a semi-transparent source pixel blends
+  over a bright destination (e.g. alpha=127 red over white: 204+255 > 255).
+  Debug builds panic ("attempt to add with overflow"); release wraps and
+  clips wrongly. Repro: render any `Image` whose PNG has an alpha<255 pixel
+  through the software renderer (headless `MinimalSoftwareWindow`); opaque
+  pixels are fine. GPU backends (femtovg/skia) are unaffected. Minimal repro
+  in this repo: `target/debug/drive --script shots/zz9-l1.drive` (data-URI
+  1x1 PNG with alpha 0x7f).
+
 ## The four public-API additions the PR needs in `crates/slint/src/lib.rs`
 
 1. `pub use i_slint_core::Coord;` (currently only in `private_unstable_api`,
