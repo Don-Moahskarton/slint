@@ -2,7 +2,7 @@
 
 # Shader Effects
 
-This demo runs eight WGSL fragment shaders with the experimental `ShaderEffect` element, which samples ordinary Slint elements:
+This demo runs nine WGSL fragment shaders with the experimental `ShaderEffect` element, which samples ordinary Slint elements:
 
 - a ripple that follows the pointer
 - a glow beyond the element's bounds
@@ -11,6 +11,7 @@ This demo runs eight WGSL fragment shaders with the experimental `ShaderEffect` 
 - a CRT screen
 - a magnifier over an element that keeps rendering
 - a plasma that samples nothing
+- snow in three layers, at a cost that doesn't grow with the number of flakes
 - a glass bar that blurs and bends the page behind it
 
 Each shader reads its uniforms from Slint properties, so animations and the intensity slider drive them.

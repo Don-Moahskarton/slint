@@ -245,6 +245,19 @@ export component MainWindow inherits Window {
                             color: white;
                         }
                     }
+
+                    Card {
+                        width: root.card-width;
+                        media-height: root.media-height;
+                        name: "Snow";
+                        description: "Gives each cell of a falling grid one flake, so the cost per pixel stays fixed.";
+                        ShaderEffect {
+                            in property <duration> time: root.time;
+                            in property <float> intensity: root.intensity;
+                            fragment-shader: @wgsl-url("shaders/snow.wgsl");
+                            Scene { }
+                        }
+                    }
                 }
             }
         }
