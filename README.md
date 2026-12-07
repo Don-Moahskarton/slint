@@ -40,13 +40,14 @@ them:
   active-band highlight; a transparent `TextInput` overlay on that block
   inherits the platform input stack (keys, IME, clipboard) while the widget
   paints its own caret and selection.
-- **Find & replace** (Ctrl+F, Ctrl+H): case-insensitive in-document search with
-  match highlights, next/previous stepping, replace-one and replace-all;
-  matches inside concealed markup are skipped. **Ctrl+G** turns the bar into
-  a go-to-line input (Enter jumps, clamps to the last line; the count shows
-  `Ln n/total`).
-- **File**: open a Markdown file with `markdown-editor-v81.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog). Closing the window with unsaved changes asks Save / Discard / Cancel (native dialog). Long unbroken text (e.g. URLs) wraps at the page edge instead of overflowing.
-- **Triple-click** selects the line's visible content.
+- **Find & replace** (Ctrl+F, Ctrl+H): in-document search with match
+  highlights, next/previous stepping, replace-one and replace-all; matches
+  inside concealed markup are skipped. **Match-case (Aa)** and **whole-word
+  (ab)** toggles in the bar (also host-settable via `find-case`/`find-word`).
+  Default is case-insensitive. **Ctrl+G** turns the bar into a go-to-line
+  input (Enter jumps, clamps to the last line; the count shows `Ln n/total`).
+- **File**: open a Markdown file with `markdown-editor-v81.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog); **Ctrl+N** starts a fresh empty document (title/save-path/dirty reset). Closing the window with unsaved changes asks Save / Discard / Cancel (native dialog). Long unbroken text (e.g. URLs) wraps at the page edge instead of overflowing.
+- **Triple-click** selects the line's visible content; **quadruple-click** selects the whole block.
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition and clicking a definition's label jumps back to the ref; definitions render in a footnotes section at the end of the document.
 - **Inline HTML**: whitelisted formatting tags (`<b>/<strong>`, `<i>/<em>`, `<del>/<s>`, `<code>`) style their content like web editors; every tag is concealed, and non-whitelisted tags (e.g. `<u>`, `<br>`, comments) are concealed without effect. Block-level HTML stays hidden.
 - **Ctrl+Click** a link to open it in the system browser.
@@ -54,22 +55,22 @@ them:
   elements (links, footnote refs, task checkboxes, images) and a tooltip
   shows the link/image URL (with a Ctrl+Click hint), "Jump to footnote",
   or "Toggle task".
-- **Images**: `![alt](path)` renders inline; drag & drop an image file onto the page to insert it at the drop point (or use the **img** toolbar button and type/paste the path in the popup).
+- **Images**: `![alt](path)` renders inline; drag & drop an image file onto the page to insert it at the drop point; dropping an image *URL* (e.g. from a browser) inserts an image construct; in the desktop app the **img** toolbar button / Ctrl+Shift+I opens a native file picker (cancel falls back to the URL popup where you can type/paste the path).
 - **Scrollbar** (draggable thumb, click-to-page, auto-hides when content fits) and **zoom** (Ctrl+= / Ctrl+- / Ctrl+Shift+0, Ctrl+wheel, toolbar A- / A+ / A0).
 - **Page width presets** (toolbar S / M / L / W or the context menu): the page column is capped to 640/768/960px and centered on a contrasting canvas, or spans the full window (W). Resizing the window re-wraps live in every mode; hit-testing and the caret follow the centered column.
 - **HTML export**: right-click → "Copy as HTML" puts a standalone, theme-matched HTML document on the clipboard; "Export HTML…" writes `<file>.html` next to the open document (same pulldown-cmark pipeline as the view, so the export matches what you see).
 - **Drop to open**: dropping a single `.md`/`.markdown` file onto the page opens it as the document (window title + Ctrl+S follow the new file); dropping a `.txt` inserts its contents at the drop point, images become image constructs, URLs become links.
-- **Table column resize & alignment**: drag a table's vertical grid line to resize the column (stored as canonical padding spaces, one undo step); right-click in a table for Align column left/center/right/default (`:--`/`:-:`/`--:`) or Delete table. Wide tables clamp to the page column and cell text clips at column boundaries. Status bar shows the selection length while selecting.
+- **Tables**: inline markdown inside cells renders styled (`**bold**`, `` `code` ``, links — markers concealed; each cell is laid out separately so paint, caret and hit-testing agree, pixel-exact). Select-all + bold styles every cell and keeps the table a table (pipes/delimiter untouched; code blocks are never styled). **Column resize & alignment**: drag a table's vertical grid line to resize the column (stored as canonical padding spaces, one undo step); right-click in a table for Align column left/center/right/default (`:--`/`:-:`/`--:`) or Delete table; overlaid row/column add-delete buttons appear on the active table. Wide tables clamp to the page column and cell text clips at column boundaries. Status bar shows the selection length while selecting.
 - **Dirty tracking**: the window title shows `●` while there are unsaved changes (cleared by save/open). Right-clicking inside an image offers "Remove image" (deletes the whole `![alt](url)` construct; links unwrap to their text). The caret popup edits a link's URL, and for images both URL and alt text (two-row popup).
 - **Focus mode**: F11 hides the toolbar/status chrome so the page fills the window (distraction-free, like web editors); F11 again restores it.
 - **Line editing**: Ctrl+Shift+Up/Down (or Alt+Up/Down outside tables) move the current line(s), Ctrl+Shift+D duplicates them, Ctrl+Shift+K deletes them — each one undo step; in tables these swap/remove rows (the header/delimiter rows never move). Also in the right-click context menu.
-- **Clipboard**: Ctrl+C/X copy the raw Markdown source of the selection; Ctrl+V pastes as a raw source splice — pasted Markdown renders as-is, single newlines are soft breaks (continuation), blank lines make paragraphs, CRLF is normalized; Ctrl+Shift+V pastes as plain text (Markdown metacharacters are escaped, so the text renders literally — inside code blocks it is inserted verbatim).
+- **Clipboard**: Ctrl+C/X copy the raw Markdown source of the selection; Ctrl+V pastes as a raw source splice — pasted Markdown renders as-is, single newlines are soft breaks (continuation), blank lines make paragraphs, CRLF is normalized; pasting a **URL over a selection turns it into a link**; Ctrl+Shift+V pastes as plain text (Markdown metacharacters are escaped, so the text renders literally — inside code blocks it is inserted verbatim).
 - **Editing**: typing, arrows/home/end/page-up/down, word-wise ctrl+arrows,
   shift-selection, backspace/delete (with exit semantics at content start:
   outdent, unlist, unquote, un-heading), structure-aware Enter (list
   continuation + ordered renumbering, quote continuation, empty-item exit,
   table cell navigation), toolbar ops (bold/italic/strike/code/link,
-  H1–H3/paragraph, bullet/ordered/task lists, quote, rule, code fence,
+  H1–H6/paragraph (Ctrl+1..6), bullet/ordered/task lists, quote, rule, code fence,
   table insert), undo/redo (coalesced typing runs), select-all, clipboard
   via the overlay, mouse wheel scrolling, click-to-position + drag selection
   + Shift+click extend, right-click context menu (Cut/Copy/Paste/Bold/Italic/
