@@ -748,9 +748,12 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
     // underline line (`===` / `---`) — conceal from the end of the title
     // text to the block end so the underline never renders as raw text.
     if matches!(block.kind, BlockKind::Heading { .. }) && block.lines.len() > 1 {
-        let first = &block.lines[0];
-        let mut title_end = first.end;
-        while title_end > first.start && matches!(src.as_bytes().get(title_end - 1), Some(b'\n') | Some(b'\r')) {
+        // setext: lines[..len-1] are title lines (a multi-line title is legal),
+        // the last line is the `===`/`---` underline — conceal from the end of
+        // the LAST title line to the block end so the whole title stays visible
+        let last_title = &block.lines[block.lines.len() - 2];
+        let mut title_end = last_title.end;
+        while title_end > last_title.start && matches!(src.as_bytes().get(title_end - 1), Some(b'\n') | Some(b'\r')) {
             title_end -= 1;
         }
         out.push(title_end..block.range.end);

@@ -572,7 +572,24 @@ impl<'a> ParserState<'a> {
                             self.stack.iter_mut().rev().find(|t| matches!(t, OpenTag::Table(..)))
                         {
                             let header = header.clone().unwrap_or(range.start..range.start);
-                            let rows = rows.clone();
+                            // pulldown row ranges can span several source
+                            // lines when a lazy paragraph continuation is
+                            // absorbed into the last row; a table row is one
+                            // line — clamp each row at its first newline
+                            let rows: Vec<ByteRange> = rows
+                                .iter()
+                                .map(|r| {
+                                    let b = self.src.as_bytes();
+                                    let mut e = r.start;
+                                    while e < r.end && !matches!(b.get(e), Some(b'\n') | Some(b'\r')) {
+                                        e += 1;
+                                    }
+                                    if e < r.end {
+                                        e += 1; // keep the newline
+                                    }
+                                    r.start..e.min(r.end)
+                                })
+                                .collect();
                             let range = range.clone();
                             if let Some(bi) = self.inline_target {
                                 if let Some(b) = self.blocks.get_mut(bi) {

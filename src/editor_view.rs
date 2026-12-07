@@ -2888,7 +2888,11 @@ fn paint_block(
         BlockKind::Html => {
             // no WebView: the raw HTML is concealed, but paint a small muted
             // "html" chip so the block's presence is visible in the single
-            // rendered surface (web editors render the HTML itself)
+            // rendered surface (web editors render the HTML itself).
+            // Exception: a block-level `<img>` renders as a real image box
+            // (the layout emits it), so no chip there.
+            let is_img = block.text(src).trim_start().to_ascii_lowercase().starts_with("<img");
+            if !is_img {
             let (x, y, _, h) = bl.caret_rect(block.range.start, bstart);
             let label = "html";
             let chip_h = font.line_height * 0.85;
@@ -2920,6 +2924,7 @@ fn paint_block(
                 font_weight: 400,
                 mono: true,
             });
+            }
         }
         BlockKind::ListItem { .. } => {
             // One bullet/number/checkbox per marked line in the left gutter

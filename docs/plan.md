@@ -206,6 +206,13 @@ caret's own line, so raw Markdown is never visible.
 - A single `\n` is a soft break (renders as a continuation space); only a
   blank line makes a paragraph break. Hard breaks: two+ trailing spaces or a
   backslash before the newline (the backslash is concealed).
+- Images: `![alt](url)` with a local/data URL renders as an inline box; raw
+  `<img src=... width height>` HTML tags render as image boxes too (tag stays
+  concealed, no html chip); remote URLs degrade to styled alt text (offline).
+- Pasting is a raw source splice: multi-line pastes never trigger autolink
+  rewriting, and table row ranges from the parser are clamped to single lines
+  so a ragged row never paints raw pipes. Multi-line setext titles render
+  fully (only the underline is concealed).
 - Drag & drop: the whole window is a drop target (toolbar included); dropped
   image files insert `![name](path)` at the drop point, dropped image data
   embeds as a PNG data URI, dropped text/URLs insert (URLs become links,

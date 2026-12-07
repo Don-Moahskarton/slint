@@ -649,9 +649,53 @@ fn build_block_layout(
             .or_else(|| crate::model::construct_parts(src, &construct).map(|(_, u)| u));
         if let Some(url) = url {
             if crate::image::url_loadable(&url) {
+                // pandoc-style explicit size: `![alt](url =WxH)`
+                let explicit = {
+                    let b = src.as_bytes();
+                    let mut j = construct.start;
+                    if b.get(j) == Some(&b'!') {
+                        j += 1;
+                    }
+                    let mut p = None;
+                    while j + 1 < construct.end {
+                        if b[j] == b']' && b[j + 1] == b'(' {
+                            p = Some(j + 2);
+                            break;
+                        }
+                        j += 1;
+                    }
+                    p.map(|ps| {
+                        let mut pe = construct.end;
+                        if b.get(pe.wrapping_sub(1)) == Some(&b')') {
+                            pe -= 1;
+                        }
+                        &src[ps..pe.max(ps)]
+                    })
+                    .and_then(|r| crate::image::split_size_suffix(r).1)
+                };
                 let max_h = font.size * 1.35 * 6.0;
-                let (w, h) = crate::image::image_box_size(&url, width.max(10.0), max_h);
+                let (w, h) = crate::image::image_box_size_sized(&url, explicit, width.max(10.0), max_h);
                 img_constructs.push((construct.clone(), url, w, h));
+            }
+        }
+    }
+    // raw `<img src=...>` HTML tags render as inline image boxes too
+    // (web editors render them; the tag itself stays concealed)
+    for m in &block.markers {
+        if m.kind == crate::model::MarkerKind::Html {
+            if let Some((u, w, h)) = crate::image::parse_img_tag(&src[m.range.clone()]) {
+                let (u, suffix) = crate::image::split_size_suffix(&u);
+                if crate::image::url_loadable(u) {
+                    let explicit = match (w, h) {
+                        (Some(w), Some(h)) => Some((w, h)),
+                        (Some(w), None) => Some((w, 0.0)),
+                        (None, Some(h)) => Some((0.0, h)),
+                        _ => suffix,
+                    };
+                    let max_h = font.size * 1.35 * 6.0;
+                    let (bw, bh) = crate::image::image_box_size_sized(u, explicit, width.max(10.0), max_h);
+                    img_constructs.push((m.range.clone(), u.to_string(), bw, bh));
+                }
             }
         }
     }

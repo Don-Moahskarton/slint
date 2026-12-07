@@ -2056,3 +2056,15 @@ fn backspace_at_rule_start_removes_rule() {
     assert_eq!(s, "para\n\nafter\n");
     assert_eq!(sel, Selection::caret(6));
 }
+
+#[test]
+fn multiline_paste_never_autolinks_or_rewrites() {
+    // raw splice: pasting multi-line markdown must not rewrite any line
+    // (a trailing newline must not trigger URL autolinking of a link def)
+    let host = "# Host\n\npara\n";
+    let clip = "[docs]: https://example.com/docs\n\nsee [the docs][docs]\n";
+    let mut ed = Editor::new(host);
+    ed.sel = Selection::caret(host.len());
+    ed.insert_text(clip);
+    assert_eq!(ed.source(), format!("{host}{clip}"));
+}

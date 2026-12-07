@@ -480,7 +480,10 @@ pub fn insert_text(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &mut OpC
     }
     ctx.refresh(doc);
     // a URL followed by the just-inserted trailing whitespace becomes a link
-    if text.ends_with(' ') || text.ends_with('\n') {
+    // — but only for single-line inserts (typing, or a one-line paste): a
+    // multi-line paste is a raw source splice and must never rewrite any of
+    // its lines (e.g. a pasted link-definition destination)
+    if !text.contains('\n') && !text.contains('\r') && text.ends_with(' ') {
         maybe_autolink(doc, sel, ctx);
     }
 }

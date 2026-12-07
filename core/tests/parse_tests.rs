@@ -668,3 +668,32 @@ fn intraword_single_star_emphasis_parses() {
     assert!(doc2.blocks[0].inlines.iter().all(|s| !s.style.italic));
     assert!(doc2.blocks[0].markers.iter().all(|m| m.kind != MarkerKind::Emphasis));
 }
+
+#[test]
+fn multiline_setext_title_fully_visible() {
+    // a setext title may span several lines; only the underline is concealed
+    let src = "line one\nline two\n=====\n\nafter\n";
+    let doc = parse(src);
+    let h = &doc.blocks[0];
+    assert!(matches!(h.kind, BlockKind::Heading { level: 1 }));
+    let conceal = all_conceal_ranges(h, src);
+    // conceal starts at the end of "line two" (offset 18), not after "line one"
+    assert!(conceal.iter().any(|c| c.start == 17), "conceal from last title line: {conceal:?}");
+    assert!(!conceal.iter().any(|c| c.start == 8), "must not hide the first title line's newline");
+}
+
+#[test]
+fn table_row_ranges_are_single_lines() {
+    // pulldown can absorb a lazy continuation line into the last table row
+    // range; rows must be clamped to one line each
+    let src = "para **X\n| a | b |\n|---|---|\n| c | d |\ncont text\n";
+    let doc = parse(src);
+    for b in &doc.blocks {
+        if let BlockKind::Table { rows, .. } = &b.kind {
+            for r in rows {
+                let interior = src[r.start..r.end].matches('\n').count();
+                assert!(interior <= 1, "row range spans lines: {r:?} {:?}", &src[r.clone()]);
+            }
+        }
+    }
+}
