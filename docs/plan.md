@@ -181,7 +181,15 @@ caret's own line, so raw Markdown is never visible.
 - Enter is structure-aware: paragraph/heading → blank line (`\n\n`, so the
   new block really breaks off), list → `\n` + marker copy (ordered items
   renumber, nested levels restart at 1), quote → `\n` + `> ` copy, code →
-  raw `\n`, table → cell navigation (last row appends a row). Enter at the
+  raw `\n`, table → cell navigation (last row appends a row). Setext headings
+  are special-cased: mid-title Enter splits into two setext headings, Enter
+  at the title end / on the underline ends into a paragraph (never dangles
+  the `===` line). Rule/fence/table toolbar inserts are no-ops inside code
+  blocks and tables and nest with the caret's container prefix (`> `, list
+  indent) inside quotes/lists; a rule inserted after a text line gets a
+  blank line first so it is not parsed as a setext underline. Backspace at a
+  rule line start removes the rule; inside a footnote-def's `[^label]: `
+  prefix it removes the whole prefix. Enter at the
   end of a pipe line that is not a table yet auto-inserts the `|---|`
   delimiter row, so tables can be built by typing. Backspace at a block's
   content start un-formats one level (un-heading / un-quote / un-list /
@@ -198,6 +206,11 @@ caret's own line, so raw Markdown is never visible.
 - A single `\n` is a soft break (renders as a continuation space); only a
   blank line makes a paragraph break. Hard breaks: two+ trailing spaces or a
   backslash before the newline (the backslash is concealed).
+- Drag & drop: the whole window is a drop target (toolbar included); dropped
+  image files insert `![name](path)` at the drop point, dropped image data
+  embeds as a PNG data URI, dropped text/URLs insert (URLs become links,
+  image URLs become image constructs), a single dropped `.md` opens as the
+  document. Dropping onto an active selection replaces it.
 
 ## 7. Testing strategy
 
