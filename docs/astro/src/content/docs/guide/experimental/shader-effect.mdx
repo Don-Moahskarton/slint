@@ -223,6 +223,9 @@ It takes either argument, or both, in any order:
   That area is the element, grown by its `extend` margins.
 - `pos` is the position in logical pixels, relative to the element's top-left corner.
 
+Slint blends the result over what's behind the element.
+To add light, such as a glow, return the color with an alpha of `0`; Slint adds it to what's behind.
+
 You can add functions, constants, and structs of your own next to `effect`.
 Don't use names that start with `slint_` or `Slint`, nor `sample_texture` and `sample_element`; Slint generates code with them.
 
