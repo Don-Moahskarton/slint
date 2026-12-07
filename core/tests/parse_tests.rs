@@ -627,3 +627,21 @@ fn email_autolinks_visual_only() {
     let doc2 = parse("plain text here\n");
     assert!(doc2.blocks[0].inlines.iter().all(|sp| sp.style.link.is_none()));
 }
+
+#[test]
+fn multi_paragraph_footnote_def_is_one_block() {
+    // a footnote definition with an indented continuation paragraph is ONE
+    // FootnoteDef block; the continuation's indent is concealed
+    let src = "[^1]: first para\n\n    second indented para\n\nafter\n";
+    let doc = parse(src);
+    let defs: Vec<&Block> = doc.blocks.iter().filter(|b| matches!(b.kind, BlockKind::FootnoteDef { .. })).collect();
+    assert_eq!(defs.len(), 1, "single def block: {:?}", defs.iter().map(|b| b.range.clone()).collect::<Vec<_>>());
+    let d = defs[0];
+    assert!(src[d.range.clone()].contains("second indented para"), "continuation absorbed: {:?}", &src[d.range.clone()]);
+    // the continuation indent is concealed
+    let conceal = all_conceal_ranges(d, src);
+    let indent_at = src.find("    second").unwrap();
+    assert!(conceal.iter().any(|c| c.start <= indent_at && c.end >= indent_at + 4), "indent concealed: {conceal:?}");
+    // "after" is still a plain paragraph
+    assert!(doc.blocks.iter().any(|b| matches!(b.kind, BlockKind::Paragraph) && src[b.range.clone()].contains("after")));
+}

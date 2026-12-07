@@ -147,6 +147,10 @@ struct ParserState<'a> {
     link_urls: std::collections::HashMap<usize, String>,
     /// Open item block index (to absorb leaf blocks inside items).
     open_item: Option<usize>,
+    /// Open footnote-definition block index (continuation paragraphs of a
+    /// multi-paragraph def absorb into the def's block instead of becoming
+    /// duplicate FootnoteDef blocks).
+    open_def: Option<usize>,
     containers: Vec<Container>,
 }
 
@@ -161,6 +165,7 @@ impl<'a> ParserState<'a> {
             html_tag_stack: Vec::new(),
             link_urls: std::collections::HashMap::new(),
             open_item: None,
+            open_def: None,
             containers: Vec::new(),
         }
     }
@@ -276,7 +281,21 @@ impl<'a> ParserState<'a> {
                             Some((_, label)) => BlockKind::FootnoteDef { label: label.clone() },
                             None => BlockKind::Paragraph,
                         };
+                        // continuation paragraph of a multi-paragraph footnote
+                        // definition: absorb into the def's block (no duplicate
+                        // FootnoteDef block with the same label)
+                        if fn_def.is_some() && self.open_def.is_some() {
+                            let bi = self.open_def.unwrap();
+                            if let Some(b) = self.blocks.get_mut(bi) {
+                                b.range.end = b.range.end.max(range.end);
+                            }
+                            self.inline_target = Some(bi);
+                            return;
+                        }
                         let bi = self.start_block(range.clone(), kind);
+                        if fn_def.is_some() {
+                            self.open_def = Some(bi);
+                        }
                         self.inline_target = Some(bi);
                         if let Some((dr, label)) = &fn_def {
                             let label_start = dr.start + 2; // after "[^"
@@ -602,6 +621,11 @@ impl<'a> ParserState<'a> {
                         self.pop_style(MarkerKind::Image);
                         self.stack.pop();
                     }
+                    TagEnd::FootnoteDefinition => {
+                        self.open_def = None;
+                        self.inline_target = None;
+                        self.stack.pop();
+                    }
                     _ => {
                         self.stack.pop();
                     }
@@ -922,6 +946,27 @@ impl<'a> ParserState<'a> {
             // heading level from prefix if needed
             if let BlockKind::Heading { level } = b.kind {
                 let _ = level;
+            }
+            // footnote def continuation paragraphs (absorbed into the def
+            // block): conceal their leading indent so it doesn't paint as
+            // visible spaces (only the first line carries the `[^label]:`)
+            if matches!(b.kind, BlockKind::FootnoteDef { .. }) {
+                for (li, l) in b.lines.iter().enumerate() {
+                    if li == 0 {
+                        continue;
+                    }
+                    let le = if l.end > l.start && src.as_bytes()[l.end - 1] == b'\n' { l.end - 1 } else { l.end };
+                    let prefix = scan_line_prefix(src, l.start, le);
+                    for t in &prefix.tokens {
+                        if let PrefixToken::Indent(r) = t {
+                            b.markers.push(MarkerRange {
+                                range: r.clone(),
+                                construct: b.range.clone(),
+                                kind: MarkerKind::Footnote,
+                            });
+                        }
+                    }
+                }
             }
             cursor = b.range.end.max(cursor);
             blocks.push(b);
