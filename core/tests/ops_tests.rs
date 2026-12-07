@@ -95,9 +95,13 @@ fn newline_in_heading_makes_paragraph() {
     let (s, sel) = run("# title", 7, |e| e.newline());
     assert_eq!(s, "# title\n\n");
     assert_eq!(sel, Selection::caret(9));
-    // and splitting mid-heading: second part becomes a paragraph, no marker
-    let (s2, _) = run("# title", 3, |e| e.newline());
-    assert_eq!(s2, "# t\n\nitle");
+    // and splitting mid-heading keeps BOTH parts as headings (Typora behavior)
+    let (s2, sel2) = run("# title", 3, |e| e.newline());
+    assert_eq!(s2, "# t\n# itle");
+    assert_eq!(sel2, Selection::caret(6), "caret after the copied marker");
+    // start of heading: empty heading above, rest stays a heading
+    let (s3, _) = run("# title", 2, |e| e.newline());
+    assert_eq!(s3, "# \n# title");
 }
 
 #[test]
@@ -1834,9 +1838,11 @@ fn table_add_column_on_ragged_table_does_not_panic() {
     // len-2 vec panicked
     let (s, _) = run("| a | b |\n|---|---|\n| 1 | 2 | 3 |\n", 30, |e| e.table_add_column());
     assert!(s.contains("| a | b |"), "{s:?}");
-    // the extra cell's column gets the new column appended at its own end
-    assert!(s.contains("3"), "{s:?}");
-    // align ops with the caret in the overhanging column must not panic either
+    // GFM: the ragged extra cell ("3") is dropped at parse; add_column then
+    // extends the real 2-column grid to 3 columns everywhere
+    assert!(!s.contains("3"), "ragged extra cell truncated: {s:?}");
+    assert!(s.contains("---|---|---|"), "delimiter extended: {s:?}");
+    // align ops with the caret past the grid must not panic either
     let (s, _) = run("| a | b |\n|---|---|\n| 1 | 2 | 3 |\n", 30, |e| e.table_set_align(slint_markdown_core::model::ColumnAlign::Right));
     assert!(s.contains("--:"), "{s:?}");
 }
@@ -1922,4 +1928,68 @@ fn inline_toggle_styles_table_cells_not_pipes() {
     // and the table still parses as a table
     let parsed = slint_markdown_core::parse::parse(&s);
     assert!(matches!(parsed.blocks[0].kind, slint_markdown_core::model::BlockKind::Table { .. }), "still a table: {s:?}");
+}
+
+#[test]
+fn toggle_strong_in_table_preserves_escaped_pipe() {
+    // regression: un-bolding a cell containing `\|` used to delete the
+    // backslash (the escape byte was mis-counted as a bold marker), turning
+    // `| X\|YAlice |` into `| X|YAlice |` and splitting the cell
+    let bs = char::from(92u8);
+    let src = format!("| X{bs}|YAlice | 30 |\n|---|---|\n| a | b |\n");
+    let mut ed = Editor::new(&src);
+    ed.sel = Selection::range(0, src.len());
+    ed.toggle_strong();
+    assert!(ed.source().contains(&format!("**X{bs}|YAlice**")), "bold applied: {:?}", ed.source());
+    ed.sel = Selection::range(0, ed.source().len());
+    ed.toggle_strong();
+    assert_eq!(ed.source(), src, "unbold restores the exact source (backslash intact)");
+}
+
+#[test]
+fn ctrl_k_over_partial_link_is_noop() {
+    // selecting across a link's `](` boundary must not corrupt the source
+    let src = "see [my link](https://x.example) now\n";
+    let s = src.find("nk](ht").unwrap();
+    let e = s + "nk](ht".len();
+    let (s2, _) = run(src, 0, |ed| {
+        ed.sel = Selection::range(s, e);
+        ed.toggle_link("https://new.example");
+    });
+    assert_eq!(s2, src, "partial link overlap refused: {s2:?}");
+    // selecting exactly the link text still unwraps it
+    let ts = src.find("my link").unwrap();
+    let (s3, _) = run(src, 0, |ed| {
+        ed.sel = Selection::range(ts, ts + 7);
+        ed.toggle_link("https://new.example");
+    });
+    assert_eq!(s3, "see my link now\n", "exact text unwrap: {s3:?}");
+}
+
+#[test]
+fn enter_on_empty_line_in_fence_exits_block() {
+    // Typora behavior: Enter on an empty line inside a fenced code block
+    // closes the fence and lands in a fresh paragraph
+    let src = "```rust\nfn x() {}\n\n```\n";
+    let empty_line = src.find("\n\n").unwrap() + 1; // the empty line offset
+    let (s, sel) = run(src, empty_line, |e| e.newline());
+    assert!(s.contains("```\n"), "fence closed: {s:?}");
+    assert!(s.ends_with("\n\n") || s.contains("\n\n"), "blank line after: {s:?}");
+    assert!(sel.head > src.len() - 5, "caret moved below: {sel:?} {s:?}");
+    // Enter on a NON-empty code line still just continues inside the block
+    let code_line = src.find("fn x").unwrap();
+    let (s2, _) = run(src, code_line + 2, |e| e.newline());
+    assert!(s2.starts_with("```rust\nfn"), "still inside fence: {s2:?}");
+    assert!(!s2.contains("```\n\n"), "no premature close: {s2:?}");
+}
+
+#[test]
+fn delete_on_fence_line_is_noop() {
+    let src = "```rust\nfn x() {}\n```\n";
+    let (s, _) = run(src, 0, |e| {
+        e.delete_forward();
+        e.delete_forward();
+        e.delete_forward();
+    });
+    assert_eq!(s, src, "fence and content intact: {s:?}");
 }

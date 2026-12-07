@@ -110,6 +110,14 @@ pub fn parse_table(src: &str, block: &Block) -> Option<TableGrid> {
         let cells = split_row_cells(src, r).into_iter().map(|cr| make_cell(src, cr)).collect();
         grid_rows.push(cells);
     }
+    // GFM: cells beyond the delimiter's column count are dropped (a ragged
+    // row must not render past the grid)
+    let ncols_delim = split_row_cells(src, &delimiter).len();
+    if ncols_delim > 0 {
+        for row in grid_rows.iter_mut() {
+            row.truncate(ncols_delim);
+        }
+    }
     // alignments from the delimiter line if pulldown gave none
     let alignments = if alignments.is_empty() {
         parse_delimiter_alignments(src, &delimiter)

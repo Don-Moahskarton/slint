@@ -714,7 +714,15 @@ impl Controller {
             String::new()
         } else if self.find_goto {
             let total = src.matches('\n').count() + 1;
-            format!("Ln {}/{total}", self.find_query)
+            // clamp the displayed request to the real line count (the caret
+            // itself clamps on Enter)
+            let shown = self
+                .find_query
+                .trim()
+                .parse::<usize>()
+                .map(|n| n.min(total))
+                .unwrap_or(0);
+            format!("Ln {shown}/{total}")
         } else if self.find_matches.is_empty() {
             "0/0".to_string()
         } else {
@@ -1322,7 +1330,8 @@ impl Controller {
                 }
                 acc = by + h + bottom;
             }
-            // below the last block: clamp into it
+            // below the last block: clamp into it at the click-x (VS Code /
+            // web-editor behavior for clicks in the empty area below content)
             parsed.blocks.last().map(|block| {
                 let i = parsed.blocks.len() - 1;
                 let h = layouts.get(i).map(|l| l.height).unwrap_or(0.0);

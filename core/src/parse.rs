@@ -195,6 +195,14 @@ impl<'a> ParserState<'a> {
             }
             s.math |= st.math;
         }
+        // GFM: a checked task item's text renders struck through
+        if let Some(bi) = self.inline_target {
+            if let Some(b) = self.blocks.get(bi) {
+                if let BlockKind::ListItem { kind: ListKind::Task { checked: true }, .. } = &b.kind {
+                    s.strike = true;
+                }
+            }
+        }
         s
     }
 
@@ -611,6 +619,12 @@ impl<'a> ParserState<'a> {
                     let esc = range.start - 1..range.start;
                     let c = self.src[range.start..range.end].chars().next();
                     if c.map(|c| c.is_ascii_punctuation()).unwrap_or(false) {
+                        // register the backslash as a child of any enclosing
+                        // construct, or markers_of() would treat it as part of
+                        // the enclosing construct's marker (and unwrapping that
+                        // construct would delete the backslash — e.g. un-bolding
+                        // `**X\|Y**` in a table cell dropped the `\`)
+                        self.add_child_range(esc.clone());
                         let construct = esc.clone();
                         self.push_marker(esc, construct, MarkerKind::Code);
                     }

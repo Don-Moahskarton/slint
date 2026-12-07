@@ -595,3 +595,15 @@ fn bare_urls_autolink_visual_only() {
     assert_eq!(al.len(), 1);
     assert_eq!(&src3[al[0].clone()], "https://x.example/a");
 }
+
+#[test]
+fn checked_task_item_text_is_struck() {
+    // GFM: a checked task item renders its text struck through
+    let src = "- [x] done task\n- [ ] open task\n";
+    let doc = parse(src);
+    let done = doc.blocks.iter().find(|b| matches!(&b.kind, BlockKind::ListItem { kind: ListKind::Task { checked: true }, .. })).unwrap();
+    assert!(done.inlines.iter().any(|sp| sp.style.strike && src[sp.range.clone()].contains("done task")),
+        "checked item struck: {:?}", done.inlines.iter().map(|sp| (sp.range.clone(), sp.style.strike)).collect::<Vec<_>>());
+    let open = doc.blocks.iter().find(|b| matches!(&b.kind, BlockKind::ListItem { kind: ListKind::Task { checked: false }, .. })).unwrap();
+    assert!(open.inlines.iter().all(|sp| !sp.style.strike), "unchecked item not struck");
+}

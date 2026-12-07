@@ -562,7 +562,38 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     let (close_ins, open_ins) = split_inline_markers(&ctx.src, &block, at);
 
     match &block_kind {
-        BlockKind::CodeBlock { .. } => {
+        BlockKind::CodeBlock { fenced, close_fence, .. } => {
+            // Enter on an EMPTY line inside a fenced code block exits the
+            // block (Typora behavior): close the fence above and land in a
+            // fresh paragraph below
+            let line_content = &ctx.src[line.start..le];
+            let on_fence = line.start == block.range.start
+                || close_fence.as_ref().map(|cf| line.start == cf.start).unwrap_or(false);
+            if *fenced && !on_fence && line_content.trim().is_empty() {
+                // Enter on an EMPTY line inside a fenced code block exits the
+                // block (Typora behavior)
+                let next_is_close = block
+                    .lines
+                    .get(li + 1)
+                    .map(|nl| close_fence.as_ref().map(|cf| nl.start == cf.start).unwrap_or(false))
+                    .unwrap_or(false);
+                if next_is_close {
+                    // already right above the closing fence: step past it
+                    // into a fresh paragraph
+                    let cf = close_fence.clone().unwrap();
+                    let after = cf.end;
+                    doc.insert(after, "\n");
+                    sel.collapse(after + 1);
+                } else {
+                    // close the fence right after the current (empty) line,
+                    // then a blank line so the next block is a paragraph
+                    doc.insert(le, "```\n");
+                    doc.insert(le + 4, "\n");
+                    sel.collapse(le + 5);
+                }
+                ctx.refresh(doc);
+                return;
+            }
             // auto-indent: carry the current line's leading whitespace onto
             // the new line (web-editor code behavior)
             let lead: String = ctx.src[line.start..at]
@@ -635,13 +666,20 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             ctx.refresh(doc);
             renumber_list(doc, sel, ctx, bi);
         }
-        BlockKind::Heading { .. } => {
-            // a heading is single-line: Enter ends it, and the new line must
-            // be a PARAGRAPH — in Markdown a paragraph break needs a blank
-            // line, so insert two newlines (the renderer collapses runs of
-            // blank lines, so this never stacks visually)
-            doc.insert(at, &format!("{close_ins}\n\n{open_ins}"));
-            sel.collapse(at + close_ins.len() + 2 + open_ins.len());
+        BlockKind::Heading { level } => {
+            if caret >= le {
+                // Enter at the END of a heading ends it: the new line is a
+                // PARAGRAPH — a paragraph break needs a blank line, so insert
+                // two newlines (the renderer collapses runs of blank lines)
+                doc.insert(at, &format!("{close_ins}\n\n{open_ins}"));
+                sel.collapse(at + close_ins.len() + 2 + open_ins.len());
+            } else {
+                // Enter in the MIDDLE (or at the start) of a heading splits it
+                // into TWO headings of the same level (Typora behavior)
+                let marker = format!("{} ", "#".repeat((*level).clamp(1, 6) as usize));
+                doc.insert(at, &format!("{close_ins}\n{marker}{open_ins}"));
+                sel.collapse(at + close_ins.len() + 1 + marker.len() + open_ins.len());
+            }
         }
         BlockKind::Html | BlockKind::FootnoteDef { .. } => {
             // raw HTML blocks and footnote definitions are multi-line blocks:
@@ -1018,6 +1056,14 @@ pub fn delete_forward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         return;
     }
     let (_, block) = ctx.block_at(caret);
+    // Delete on a code fence line is a no-op (Backspace at a block's start
+    // already is) — otherwise it eats the concealed fence and then the code
+    // content after it
+    if let BlockKind::CodeBlock { open_fence, .. } = &block.kind {
+        if caret >= open_fence.start && caret <= open_fence.end {
+            return;
+        }
+    }
     let li = block.line_index_at(caret);
     let line = block.lines.get(li).cloned().unwrap_or(block.range.clone());
     let le = line_end_no_nl(&ctx.src, &line);
@@ -1394,6 +1440,15 @@ pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCt
                     text_start == s && text_end == e
                 }
         });
+        // a selection that intersects a link/image construct without being
+        // exactly its text must not be wrapped — inserting `[` / `](url)`
+        // inside or across the construct corrupts the source (e.g. selecting
+        // `nk](ht` inside `[my link](https://x.example)`). Refuse instead.
+        let hits_construct = block.markers.iter().any(|m| {
+            (m.kind == MarkerKind::Link || m.kind == MarkerKind::Image)
+                && m.construct.start < e
+                && m.construct.end > s
+        });
         if is_link_text {
             let m = find_construct(&block.markers, MarkerKind::Link, s).unwrap();
             let ms: Vec<ByteRange> = block
@@ -1409,6 +1464,10 @@ pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCt
             }
             let before: usize = ms.iter().filter(|r| r.end <= s).map(|r| r.end - r.start).sum();
             *sel = Selection::range(s - before, e - before);
+        } else if hits_construct {
+            // no-op: leave the source untouched
+            ctx.refresh(doc);
+            return;
         } else {
             let tail = format!("]({})", url);
             doc.insert(e, &tail);
@@ -1455,6 +1514,17 @@ pub fn toggle_image(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 ctx.refresh(doc);
                 return;
             }
+        }
+        // selection partially overlapping any link/image construct: refuse
+        // (wrapping would corrupt the existing construct's source)
+        let hits_construct = block.markers.iter().any(|m| {
+            (m.kind == MarkerKind::Link || m.kind == MarkerKind::Image)
+                && m.construct.start < e
+                && m.construct.end > s
+        });
+        if hits_construct {
+            ctx.refresh(doc);
+            return;
         }
         let text = ctx.src[s..e].to_string();
         doc.delete(s..e);
