@@ -337,8 +337,12 @@ export component MarkdownEditor inherits Rectangle {
             border-color: root.theme.toolbar-border;
             bottom-border := Rectangle { y: parent.height - 1px; height: 1px; background: root.theme.toolbar-border; }
 
-            HorizontalLayout {
-                x: 6px; y: 4px; height: 26px; spacing: 2px;
+            // horizontal scroll when the window is narrower than the buttons
+            Flickable {
+                x: 0; y: 4px; width: parent.width; height: 26px;
+                content-width: 1200px;
+                HorizontalLayout {
+                x: 6px; height: 26px; spacing: 2px;
                 ToolbarButton { th: root.theme; label: "B"; tip: "Bold (Ctrl+B)"; clicked => { root.action("bold"); } }
                 ToolbarButton { th: root.theme; label: "I"; tip: "Italic (Ctrl+I)"; clicked => { root.action("italic"); } }
                 ToolbarButton { th: root.theme; label: "S"; tip: "Strikethrough (Ctrl+Shift+X)"; clicked => { root.action("strike"); } }
@@ -376,6 +380,7 @@ export component MarkdownEditor inherits Rectangle {
                 ToolbarButton { th: root.theme; label: "W"; tip: "Page width: full window width"; clicked => { root.action("page-full"); } }
                 Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
                 ToolbarButton { th: root.theme; label: root.dark ? "light" : "dark"; tip: "Toggle light/dark theme"; clicked => { root.dark = !root.dark; root.theme = root.dark ? MdThemes.dark : MdThemes.light; } }
+                }
             }
 
             status-lbl := Text {
@@ -395,8 +400,11 @@ export component MarkdownEditor inherits Rectangle {
         background: root.theme.toolbar-bg;
         find-bottom-border := Rectangle { y: parent.height - 1px; height: 1px; background: root.theme.toolbar-border; }
 
-        HorizontalLayout {
-            x: 8px; y: 5px; height: 24px; spacing: 6px;
+        Flickable {
+            x: 0; y: 5px; width: parent.width; height: 24px;
+            content-width: 1050px;
+            HorizontalLayout {
+            x: 8px; height: 24px; spacing: 6px;
             Text {
                 text: "Find:";
                 font-size: 12px;
@@ -470,6 +478,7 @@ export component MarkdownEditor inherits Rectangle {
             ToolbarButton { th: root.theme; label: "repl"; tip: "Replace current match (Enter)"; clicked => { root.find-replace(repl-input.text); } }
             ToolbarButton { th: root.theme; label: "all"; tip: "Replace all matches"; clicked => { root.find-replace-all(repl-input.text); } }
             ToolbarButton { th: root.theme; label: "x"; tip: "Close find bar (Esc)"; clicked => { root.find-close(); } }
+            }
         }
     }
 

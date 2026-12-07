@@ -2738,13 +2738,24 @@ fn paint_block(
         } else {
             if matches!(block.kind, BlockKind::Heading { .. }) { pal.heading.clone() } else { pal.text.clone() }
         };
+        // footnote refs/labels are laid out by parley as a raised superscript
+        // (0.62x size) — paint them the same way, or the full-size glyphs
+        // overflow the run width and overlap the following text
+        let (fs, fy) = if st.footnote.is_some() {
+            (bl.font.size * 0.62, block_y + r.y - r.h * 0.22)
+        } else if st.code || st.math {
+            // parley lays code spans out at 0.92x — paint them the same
+            (bl.font.size * 0.92, block_y + r.y)
+        } else {
+            (bl.font.size, block_y + r.y)
+        };
         runs.push(MdRun {
             text: SharedString::from(r.text.as_str()),
             x: len(block_x + r.x),
-            y: len(block_y + r.y),
+            y: len(fy),
             width: len(r.w + 8.0), // pad so trailing glyphs are not clipped by the Text bounds
             height: len(r.h.max(1.0)),
-            font_size: len(bl.font.size),
+            font_size: len(fs),
             font_weight: if st.bold { 700 } else { 400 },
             font_italic: st.italic,
             color,
@@ -3035,13 +3046,20 @@ fn paint_block(
                                 ),
                                 None => (cell.content.start as i32, cell.content.end as i32),
                             };
+                            let (fs, fy) = if st.footnote.is_some() {
+                                (font.size * 0.62, block_y + ly + r.y - r.h * 0.22)
+                            } else if st.code || st.math {
+                                (font.size * 0.92, block_y + ly + r.y)
+                            } else {
+                                (font.size, block_y + ly + r.y)
+                            };
                             runs.push(MdRun {
                                 text: SharedString::from(r.text.as_str()),
                                 x: len(ox + r.x),
-                                y: len(block_y + ly + r.y),
+                                y: len(fy),
                                 width: len(r.w + 8.0),
                                 height: len(r.h.max(1.0)),
-                                font_size: len(font.size),
+                                font_size: len(fs),
                                 font_weight: if st.bold || is_header { 700 } else { 400 },
                                 font_italic: st.italic,
                                 color,
@@ -3052,6 +3070,29 @@ fn paint_block(
                                 src_end: se,
                                 clip_w: len(col_w[ci]),
                             });
+                        }
+                        // code/math span bg inside this cell, measured in the
+                        // cell's OWN layout so it lands on the right glyphs
+                        if let Some(cd) = cd {
+                            for sp in &cd.synth.inlines {
+                                if sp.style.code || sp.style.math {
+                                    let (x, y, _, h) = cd.layout.caret_rect(sp.range.start, cd.content.start);
+                                    let (x2, _, _, _) = cd.layout.caret_rect(sp.range.end, cd.content.start);
+                                    decos.push(MdDeco {
+                                        kind: SharedString::from("bg"),
+                                        x: len(ox + x - 2.0),
+                                        y: len(block_y + ly + y),
+                                        width: len((x2 - x) + 4.0),
+                                        height: len(h),
+                                        text: SharedString::new(),
+                                        color: col(0, 0, 0),
+                                        bg: pal.code_bg.clone(),
+                                        font_size: len(font.size),
+                                        font_weight: 400,
+                                        mono: false,
+                                    });
+                                }
+                            }
                         }
                     }
                 }
@@ -3171,7 +3212,10 @@ fn paint_block(
             // detect code style via color? better: recompute — use src range check
         }
     }
-    // code span bg from inline spans
+    // code span bg from inline spans (tables paint these per-cell instead —
+    // the block-level layout conceals the pipes, so its coords don't match
+    // the grid cells)
+    if !matches!(block.kind, BlockKind::Table { .. }) {
     for sp in &block.inlines {
         if sp.style.code || sp.style.math {
             let (x, y, _, h) = bl.caret_rect(sp.range.start, bstart);
@@ -3190,6 +3234,7 @@ fn paint_block(
                 mono: false,
             });
         }
+    }
     }
 
     BlockPaint {

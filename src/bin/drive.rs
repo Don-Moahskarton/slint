@@ -844,6 +844,18 @@ fn main() {
                 println!("clipset: {:?}", t);
                 slint_markdown_bench::headless::CLIPBOARD.with(|c| *c.borrow_mut() = Some(t));
             }
+            "clipfile" => {
+                // clipfile <path>: load the headless clipboard from a file
+                // (lets paste tests use multi-line text with real newlines)
+                let path = parts[1..].join(" ");
+                match std::fs::read_to_string(&path) {
+                    Ok(t) => {
+                        println!("clipfile {path:?}: {} bytes", t.len());
+                        slint_markdown_bench::headless::CLIPBOARD.with(|c| *c.borrow_mut() = Some(t));
+                    }
+                    Err(e) => println!("clipfile {path:?}: ERROR {e}"),
+                }
+            }
             "source" => {
                 let c = controller.borrow();
                 println!("--- source (sel {:?}) ---\n{}\n--------------", c.ed.sel, c.ed.source());

@@ -503,16 +503,19 @@ fn table_enter_on_last_row_appends_row() {
 
 #[test]
 fn enter_on_pipe_line_auto_inserts_delimiter_row() {
-    // typing a table header row + Enter must auto-complete the delimiter
-    // (web-editor parity), with a column count matching the header's pipes
+    // typing a table header row + Enter must auto-complete the delimiter AND
+    // append a fresh empty body row, with the caret in its first cell
+    // (web-editor parity) — leaving the caret on the delimiter line would
+    // make the next typed `|` land there and get pipe-escaped
     let (s, sel) = run("| a | b | c |\n", 13, |e| e.newline());
-    assert_eq!(s, "| a | b | c |\n|---|---|---|\n", "delimiter auto-inserted: {s:?}");
-    assert_eq!(sel.head, 13 + 1 + "|---|---|---|".len(), "caret at end of delimiter");
-    // a second Enter (now a real table) appends a body row and keeps the
-    // header's original spacing
+    assert_eq!(s, "| a | b | c |\n|---|---|---|\n|    |    |    |\n", "delimiter + body row auto-inserted: {s:?}");
+    let body = s.find("|    |").unwrap();
+    assert!(sel.head >= body && sel.head < s.len(), "caret in the new body row (first cell): {sel:?} vs {s:?}");
+    // another Enter in the last (only) body row appends another row and
+    // keeps the header's original spacing
     let (s2, sel2) = run(&s, sel.head, |e| e.newline());
     assert!(s2.starts_with("| a | b | c |\n"), "header spacing preserved: {s2:?}");
-    assert_eq!(s2.lines().count(), 3, "body row appended: {s2:?}");
+    assert_eq!(s2.lines().count(), 4, "second body row appended: {s2:?}");
     assert!(sel2.head > s2.find("---").unwrap());
     // a plain paragraph line is unaffected
     let (s3, _) = run("hello", 5, |e| e.newline());

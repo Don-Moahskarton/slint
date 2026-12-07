@@ -685,6 +685,23 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                         }
                         doc.insert(at, "\n");
                         doc.insert(at + 1, &delim);
+                        ctx.refresh(doc);
+                        // web-editor behavior: the delimiter row is created
+                        // AND a fresh empty body row is appended, with the
+                        // caret in its first cell — leaving the caret at the
+                        // end of the delimiter line would make the next typed
+                        // `|` land there and get pipe-escaped (the block is a
+                        // table now), corrupting the delimiter row
+                        let (bi2, _) = ctx.block_at(at + 1);
+                        if matches!(ctx.parsed.blocks[bi2].kind, BlockKind::Table { .. }) {
+                            if let Some(mut grid) = table::parse_table(&ctx.src, &ctx.parsed.blocks[bi2]) {
+                                table::add_row(&mut grid, 0);
+                                replace_table(doc, ctx, bi2, &grid);
+                                caret_to_cell(doc, sel, ctx, bi2, 1, 0);
+                                ctx.refresh(doc);
+                                return;
+                            }
+                        }
                         sel.collapse(at + 1 + delim.len());
                         ctx.refresh(doc);
                         return;
@@ -2377,7 +2394,10 @@ pub fn link_at(ctx: &OpCtx, off: usize) -> Option<(MarkerKind, ByteRange, ByteRa
     // resolved URL (pulldown resolves reference-style links); fall back to
     // parsing the inline `[t](u)` form
     let resolved = ctx.parsed.link_urls.get(&m.construct.start).cloned();
-    let text = crate::model::construct_text_range(&ctx.src, &m.construct)?;
+    // a bare-URL autolink's construct is the URL text itself (not `[t](u)`),
+    // so its "text" range is the whole construct
+    let text = crate::model::construct_text_range(&ctx.src, &m.construct)
+        .unwrap_or_else(|| m.construct.clone());
     let url = match resolved {
         Some(u) => u,
         None => crate::model::construct_parts(&ctx.src, &m.construct)?.1,
@@ -2603,9 +2623,13 @@ pub fn maybe_autolink(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     if !is_url || word.contains('[') || word.contains(']') || word.contains('(') {
         return;
     }
-    // already inside a link or code span?
-    if find_construct(&block.markers, MarkerKind::Link, start).is_some() {
-        return;
+    // already inside a link or code span? (a bare-URL autolink marker has the
+    // URL text as its construct, which is not `[t](u)` form — those don't
+    // count, typing a URL + space still wraps it into a real link)
+    if let Some(m) = find_construct(&block.markers, MarkerKind::Link, start) {
+        if crate::model::construct_parts(&ctx.src, &m.construct).is_some() {
+            return;
+        }
     }
     if find_construct(&block.markers, MarkerKind::Code, start).is_some() {
         return;

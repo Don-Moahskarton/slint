@@ -35,7 +35,9 @@ them:
   ordered renumbering) and exits them on an empty item; paste keeps raw
   source semantics (single newline = soft break). Markup symbols are
   **concealed** at all times — raw Markdown is never shown, even on the
-  caret's own line. The block under
+  caret's own line (an unclosed inline delimiter like `**` shows its two
+  marker characters while typing, exactly like Typora, until it is closed).
+  The block under
   the caret gets an
   active-band highlight; a transparent `TextInput` overlay on that block
   inherits the platform input stack (keys, IME, clipboard) while the widget
@@ -46,10 +48,10 @@ them:
   (ab)** toggles in the bar (also host-settable via `find-case`/`find-word`).
   Default is case-insensitive. **Ctrl+G** turns the bar into a go-to-line
   input (Enter jumps, clamps to the last line; the count shows `Ln n/total`).
-- **File**: open a Markdown file with `markdown-editor-v84.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog); **Ctrl+N** starts a fresh empty document (title/save-path/dirty reset). Closing the window with unsaved changes asks Save / Discard / Cancel (native dialog). Long unbroken text (e.g. URLs) wraps at the page edge instead of overflowing.
+- **File**: open a Markdown file with `markdown-editor-v85.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog); **Ctrl+N** starts a fresh empty document (title/save-path/dirty reset). Closing the window with unsaved changes asks Save / Discard / Cancel (native dialog). Long unbroken text (e.g. URLs) wraps at the page edge instead of overflowing.
 - **Triple-click** selects the line's visible content; **quadruple-click** selects the whole block.
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition and clicking a definition's label jumps back to the ref; definitions render in a footnotes section at the end of the document.
-- **Inline HTML**: whitelisted formatting tags (`<b>/<strong>`, `<i>/<em>`, `<del>/<s>`, `<code>`) style their content like web editors; every tag is concealed, and non-whitelisted tags (e.g. `<u>`, `<br>`, comments) are concealed without effect. Block-level HTML stays hidden.
+- **Inline HTML**: whitelisted formatting tags (`<b>/<strong>`, `<i>/<em>`, `<del>/<s>`, `<code>`) style their content like web editors; every tag is concealed, and non-whitelisted tags (e.g. `<u>`, `<br>`, comments) are concealed without effect. Block-level HTML markup stays hidden (a small `html` chip marks the block's position, like web editors' source placeholder).
 - **Ctrl+Click** a link to open it in the system browser.
 - **Hover affordance**: the pointer turns into a hand over interactive
   elements (links, footnote refs, task checkboxes, images) and a tooltip
@@ -84,7 +86,9 @@ them:
   delimiters, so it parses as siblings, not nested emphasis); the caret
   inside a link opens a URL editor popup; `![alt](file)` renders as a real
   inline image (local files / data: URIs); Shift+Enter inserts a hard break;
-  brackets/quotes auto-pair while typing; bare URLs autolink on space.
+  brackets/quotes auto-pair while typing; bare URLs autolink on space (typed
+  into a real `[url](url)`) and on load (GFM-style: styled/clickable as a
+  link without changing the source).
   In tables: Tab/Shift-Tab move between cells, Tab in the last cell appends a
   row, Enter moves to the next row, Alt+arrows add/remove rows/columns;
   column alignments (`:--`/`--:`) render left/center/right. In code blocks Tab inserts two spaces at the caret, Shift+Tab outdents, and Enter auto-indents (carries the line's leading whitespace); fence lines can't be converted, moved, or deleted. Ctrl+1..6 set H1..H6. Enter at the end
@@ -201,7 +205,7 @@ state — `dark`, `page-mode`, `font-size` (zoom) — across launches.
 
 ## Testable build
 
-`markdown-editor-v84.exe` at the repo root is a release build of the bench
+`markdown-editor-v85.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).

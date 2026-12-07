@@ -984,11 +984,109 @@ impl<'a> ParserState<'a> {
             main.extend(defs);
             blocks = main;
         }
+        // GFM-style bare-URL autolinks: http(s)://... and www.... spans in
+        // text blocks are styled as links and clickable, but the source is
+        // unchanged (the construct IS the URL text — nothing concealed, and
+        // link edit/remove ops no-op on it because it isn't `[t](u)` form)
+        for b in blocks.iter_mut() {
+            if !matches!(
+                b.kind,
+                BlockKind::Paragraph | BlockKind::Heading { .. } | BlockKind::ListItem { .. } | BlockKind::FootnoteDef { .. }
+            ) {
+                continue;
+            }
+            let occupied: Vec<std::ops::Range<usize>> = b
+                .inlines
+                .iter()
+                .filter(|sp| {
+                    sp.style.link.is_some()
+                        || sp.style.image.is_some()
+                        || sp.style.code
+                        || sp.style.footnote.is_some()
+                        || sp.style.math
+                })
+                .map(|sp| sp.range.clone())
+                .chain(b.markers.iter().map(|m| m.construct.clone()))
+                .collect();
+            for url_range in autolink_urls(src, b.range.clone()) {
+                // skip anything inside an existing link/image/code/html construct
+                if occupied.iter().any(|o| o.start < url_range.end && url_range.start < o.end) {
+                    continue;
+                }
+                let raw = src[url_range.clone()].to_string();
+                let url = if raw.starts_with("www.") { format!("https://{raw}") } else { raw };
+                b.inlines.push(InlineSpan {
+                    range: url_range.clone(),
+                    style: Style { link: Some(url_range.clone()), ..Default::default() },
+                });
+                b.markers.push(MarkerRange {
+                    range: url_range.start..url_range.start,
+                    construct: url_range.clone(),
+                    kind: MarkerKind::Link,
+                });
+                self.link_urls.insert(url_range.start, url);
+            }
+        }
         ParsedDoc {
             blocks,
             link_urls: std::mem::take(&mut self.link_urls),
         }
     }
+}
+
+/// Find bare-URL ranges (GFM autolink extension style) within `range`:
+/// `http://`, `https://`, `www.` followed by a non-space run; trailing
+/// punctuation and unbalanced `)` are trimmed.
+fn autolink_urls(src: &str, range: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let mut i = range.start;
+    while i < range.end {
+        let tail = &src[i..range.end];
+        let hit = ["http://", "https://", "www."]
+            .iter()
+            .filter_map(|p| tail.find(p).map(|o| i + o))
+            .min();
+        let Some(s) = hit else { break };
+        // not preceded by a word char or a construct opener
+        if s > range.start {
+            let p = b[s - 1];
+            if p.is_ascii_alphanumeric() || matches!(p, b'[' | b'(' | b'{' | b'"' | b'\'' | b'<' | b'=' | b'/') {
+                i = s + 1;
+                continue;
+            }
+        }
+        let mut e = s;
+        while e < range.end {
+            let c = b[e];
+            if c.is_ascii_whitespace() || matches!(c, b'<' | b'>' | b'"' | b'\'') {
+                break;
+            }
+            e += 1;
+        }
+        while e > s && matches!(b[e - 1], b'.' | b',' | b';' | b':' | b'!' | b'?') {
+            e -= 1;
+        }
+        let mut bal = 0i32;
+        for &c in &b[s..e] {
+            if c == b'(' {
+                bal += 1;
+            } else if c == b')' {
+                bal -= 1;
+            }
+        }
+        while e > s && b[e - 1] == b')' && bal < 0 {
+            e -= 1;
+            bal += 1;
+        }
+        if e > s + 4 {
+            out.push(s..e);
+            i = e;
+        } else {
+            i = s + 1;
+        }
+    }
+    out
 }
 
 fn line_start_of(src: &str, off: usize) -> usize {

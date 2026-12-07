@@ -158,7 +158,16 @@ caret's own line, so raw Markdown is never visible.
    un-setext / indented-code outdent on Backspace, single-newline Enter
    continuation in HTML/footnote blocks, image file picker on the img
    button, image-URL drop, config-driven theming via `theme.conf` +
-   persisted UI state via `bench.conf`.
+   persisted UI state via `bench.conf`. Also: table column widths measured
+   from real glyph runs (no mid-word wraps in auto columns), footnote
+   refs/labels painted as true raised superscripts (parley 0.62x SUPER),
+   code spans painted at their laid-out 0.92x size and per-cell code-bg
+   chips in the right cell, EOL list markers (`-`/`1.` alone) concealed,
+   table auto-delimiter on Enter also appends a fresh body row with the
+   caret in it (Typora-style; typed pipes in cells escape correctly),
+   GFM-style bare-URL autolinks on load (visual-only spans; typing a URL +
+   space still wraps it into a real `[url](url)`), and the toolbar/find
+   bars scroll horizontally on narrow windows instead of clipping.
 
 ### Editing semantics worth knowing (all in `core/src/ops.rs`, unit-tested)
 

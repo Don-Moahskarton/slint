@@ -548,3 +548,50 @@ fn eol_list_markers_are_concealed_and_typed() {
         assert!(doc.blocks.iter().all(|b| !matches!(b.kind, BlockKind::ListItem { .. })), "{src:?} must not be a list");
     }
 }
+
+#[test]
+fn bare_urls_autolink_visual_only() {
+    // GFM-style autolinks: bare URLs become link-styled spans but the source
+    // is untouched (no markers concealed, construct == the URL text)
+    let src = "see https://example.com/a?b=1 and www.example.org/x, plus [real](https://r.example) end\n";
+    let doc = parse(src);
+    let b = &doc.blocks[0];
+    let autolinks: Vec<_> = b
+        .inlines
+        .iter()
+        .filter(|sp| {
+            sp.style.link.is_some() && {
+                let t = &src[sp.range.clone()];
+                t.starts_with("http://") || t.starts_with("https://") || t.starts_with("www.")
+            }
+        })
+        .map(|sp| sp.range.clone())
+        .collect();
+    assert_eq!(autolinks.len(), 2, "two bare URLs autolinked: {:?}", autolinks);
+    assert_eq!(&src[autolinks[0].clone()], "https://example.com/a?b=1");
+    assert_eq!(&src[autolinks[1].clone()], "www.example.org/x", "trailing comma trimmed");
+    // the real markdown link is untouched and its URL is not re-autolinked
+    assert!(b.inlines.iter().any(|sp| sp.style.link.is_some() && !{
+        let t = &src[sp.range.clone()];
+        t.starts_with("http://") || t.starts_with("https://") || t.starts_with("www.")
+    }));
+    // link_urls resolves both; www. gets an https:// prefix
+    assert_eq!(doc.link_urls.get(&autolinks[0].start).map(|s| s.as_str()), Some("https://example.com/a?b=1"));
+    assert_eq!(doc.link_urls.get(&autolinks[1].start).map(|s| s.as_str()), Some("https://www.example.org/x"));
+    // no concealment added for the autolink (nothing hidden)
+    let conceal = all_conceal_ranges(b, src);
+    for a in &autolinks {
+        assert!(!conceal.iter().any(|c| c.start < a.end && a.start < c.end), "autolink bytes stay visible: {a:?} {conceal:?}");
+    }
+    // a URL inside inline code is NOT autolinked
+    let src2 = "`https://code.example` plain\n";
+    let doc2 = parse(src2);
+    assert!(doc2.blocks[0].inlines.iter().all(|sp| sp.style.link.is_none() || src2[sp.range.clone()].contains('[')),
+        "code span not autolinked");
+    // trailing unbalanced paren trimmed: (see https://x.example/a)
+    let src3 = "(see https://x.example/a) done\n";
+    let doc3 = parse(src3);
+    let al: Vec<_> = doc3.blocks[0].inlines.iter().filter(|sp| sp.style.link.is_some()).map(|sp| sp.range.clone()).collect();
+    assert_eq!(al.len(), 1);
+    assert_eq!(&src3[al[0].clone()], "https://x.example/a");
+}
