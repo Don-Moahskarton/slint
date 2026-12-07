@@ -377,6 +377,17 @@ impl Controller {
         let pal = Palette::from_ui(ui);
         self.pal = pal.clone();
         let src = self.ed.source();
+        // defensive: a host-set selection offset could land mid-char (CJK) —
+        // clamp to char boundaries so no slice below can panic
+        let fix = |mut o: usize| {
+            o = o.min(src.len());
+            while o > 0 && !src.is_char_boundary(o) {
+                o -= 1;
+            }
+            o
+        };
+        self.ed.sel.anchor = fix(self.ed.sel.anchor);
+        self.ed.sel.head = fix(self.ed.sel.head);
         let parsed = self.ed.ctx.parsed.clone();
         let caret = self.ed.sel.head;
         let sel = self.ed.sel;
