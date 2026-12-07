@@ -18,6 +18,7 @@ import { Springboard } from "@springboard";
 import { FloatingSurface } from "components/floating-surface.slint";
 import { StartupWizard } from "startup-wizard.slint";
 import { AppState, EditorWindow, SidebarToggleButton, VerticalResizeDivider } from "components/index.slint";
+import { CanvasContextMenu } from "components/canvas-context-menu.slint";
 import { CanvasPanArea } from "components/canvas-pan-area.slint";
 import { CanvasView, ZoomLevel } from "components/canvas-view.slint";
 import { DragPreview } from "components/drag-preview.slint";
@@ -550,9 +551,13 @@ export component EditorUi inherits Window {
                         canvas-viewport := Rectangle {
                             clip: true;
 
-                            if Api.editor-surface-mode == EditorSurfaceMode.component: EditorCanvas {
-                                shift-pressed: editor.shift-pressed;
-                                real-element-selected => { editor.focus(); }
+                            if Api.editor-surface-mode == EditorSurfaceMode.component: CanvasContextMenu {
+                                has-editable-selection: root.has-editable-selection;
+
+                                EditorCanvas {
+                                    shift-pressed: editor.shift-pressed;
+                                    real-element-selected => { editor.focus(); }
+                                }
                             }
 
                             if Api.editor-surface-mode == EditorSurfaceMode.image: ImageAssetEditor {
