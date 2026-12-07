@@ -198,7 +198,7 @@ pub fn move_left(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) 
         if q < from {
             let ranges = conceal_at(ctx, q);
             if let Some(r) = ranges.iter().find(|r| r.start <= q && q < r.end) {
-                if r.end < from {
+                if r.end <= from {
                     h = r.end;
                 }
             }
@@ -225,7 +225,7 @@ pub fn move_right(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool)
         if q > from && q < h {
             let ranges = conceal_at(ctx, q);
             if let Some(r) = ranges.iter().find(|r| r.start <= q && q < r.end) {
-                if r.start > from {
+                if r.start >= from {
                     h = r.start;
                 }
             }

@@ -2068,3 +2068,26 @@ fn multiline_paste_never_autolinks_or_rewrites() {
     ed.insert_text(clip);
     assert_eq!(ed.source(), format!("{host}{clip}"));
 }
+
+#[test]
+fn shift_left_at_content_start_does_not_cover_concealed_marker() {
+    // caret at the heading content start; Shift+Left must stop at the
+    // marker's visible side, never selecting the concealed `# ` bytes
+    let mut ed = Editor::new("# Head\n\npara\n");
+    ed.sel = Selection::caret(2);
+    ed.move_left(true);
+    assert!(ed.sel.head >= 2, "head {} must not enter the concealed marker", ed.sel.head);
+    // same at an h2 mid-document
+    let mut ed = Editor::new("para\n\n## Head2\n");
+    ed.sel = Selection::caret(9);
+    ed.move_left(true);
+    assert!(ed.sel.head >= 9, "head {} must not enter `## `", ed.sel.head);
+}
+
+#[test]
+fn shift_right_at_marker_start_does_not_cover_concealed_marker() {
+    let mut ed = Editor::new("# Head\n");
+    ed.sel = Selection::caret(0);
+    ed.move_right(true);
+    assert!(ed.sel.head <= 0 + 0 || ed.sel.head == 0, "head {} must not enter the marker", ed.sel.head);
+}
