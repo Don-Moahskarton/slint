@@ -168,6 +168,13 @@ caret's own line, so raw Markdown is never visible.
    GFM-style bare-URL autolinks on load (visual-only spans; typing a URL +
    space still wraps it into a real `[url](url)`), and the toolbar/find
    bars scroll horizontally on narrow windows instead of clipping.
+   Round 2: escape bytes inside inline constructs no longer corrupt unwrap
+   ops; Ctrl+K/image-toggle refuse selections partially overlapping a
+   link construct; mid-heading Enter splits into two same-level headings;
+   Enter on an empty line in a fence closes it; Delete on a fence line is a
+   no-op; checked task items strike their text; ragged table rows truncate
+   to the delimiter width; goto-line label clamps; GFM email autolinks
+   (mailto:) on load and on space; brackets auto-pair before word chars.
 
 ### Editing semantics worth knowing (all in `core/src/ops.rs`, unit-tested)
 

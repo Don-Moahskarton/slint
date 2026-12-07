@@ -86,9 +86,10 @@ them:
   delimiters, so it parses as siblings, not nested emphasis); the caret
   inside a link opens a URL editor popup; `![alt](file)` renders as a real
   inline image (local files / data: URIs); Shift+Enter inserts a hard break;
-  brackets/quotes auto-pair while typing; bare URLs autolink on space (typed
-  into a real `[url](url)`) and on load (GFM-style: styled/clickable as a
-  link without changing the source).
+  brackets/quotes auto-pair while typing (brackets also before a word char);
+  bare URLs and emails autolink on space (typed into a real `[u](u)` /
+  `[e](mailto:e)`) and on load (GFM-style: styled/clickable as a link
+  without changing the source).
   In tables: Tab/Shift-Tab move between cells, Tab in the last cell appends a
   row, Enter moves to the next row, Alt+arrows add/remove rows/columns;
   column alignments (`:--`/`--:`) render left/center/right. In code blocks Tab inserts two spaces at the caret, Shift+Tab outdents, and Enter auto-indents (carries the line's leading whitespace); fence lines can't be converted, moved, or deleted. Ctrl+1..6 set H1..H6. Enter at the end
