@@ -146,10 +146,19 @@ caret's own line, so raw Markdown is never visible.
 3. **Inline WYSIWYG inside the active block** — done: transparent
    `TextInput` overlay on the active block (§3), per-run parley layout (§4),
    own painted caret + selection.
-4. **Full-document inline WYSIWYG** (Typora-grade) — effectively done: every
-   block renders its inline runs styled at all times, and exactly one
-   overlay exists (on the caret's block), so the whole document is rich
-   text with a single hidden input surface.
+4. **Full-document inline WYSIWYG** (Typora-grade) — done: every block
+   renders its inline runs styled at all times (including inside table
+   cells, which get per-cell parley layouts so paint/caret/hit agree), and
+   exactly one overlay exists (on the caret's block), so the whole document
+   is rich text with a single hidden input surface. Web-editor parity items
+   landed: paste-URL-over-selection → link, Ctrl+N new document, find
+   match-case/whole-word toggles, H4–H6 toolbar buttons, quadruple-click
+   block select, marker-width Tab nesting for ordered lists, exit-with-blank-line
+   on empty list/quote items, Shift+Tab un-list/un-quote at zero indent,
+   un-setext / indented-code outdent on Backspace, single-newline Enter
+   continuation in HTML/footnote blocks, image file picker on the img
+   button, image-URL drop, config-driven theming via `theme.conf` +
+   persisted UI state via `bench.conf`.
 
 ### Editing semantics worth knowing (all in `core/src/ops.rs`, unit-tested)
 
