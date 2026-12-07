@@ -777,21 +777,6 @@ export component MarkdownEditor inherits Rectangle {
                     }
                 }
 
-                // drag & drop target (topmost so drag hit-testing finds it;
-                // it does not intercept plain pointer events): dropping image
-                // files inserts `![name](path)` at the drop point, text drops
-                // insert text (URLs become links)
-                drop-area := DropArea {
-                    can-drop(e) => { return DragAction.copy; }
-                    dropped(e) => { return root.content-dropped(e.position.x, e.position.y, e.data); }
-                }
-                Rectangle {
-                    visible: drop-area.has-drag;
-                    border-width: 2px;
-                    border-color: root.theme.link;
-                    border-radius: 4px;
-                }
-
                 // NOTE: there is deliberately NO plain-text/source mode in
                 // this widget: the formatted rendering is the only surface
                 // (the `source` property is a programmatic load/save API).
@@ -901,5 +886,27 @@ export component MarkdownEditor inherits Rectangle {
                 root.content-dragged(root.drag-x, root.drag-y);
             }
         }
+    }
+
+    // drag & drop target covering the WHOLE window (toolbar included, so a
+    // drop anywhere is accepted); it does not intercept plain pointer events.
+    // Dropping image files inserts `![name](path)` at the drop point, text
+    // drops insert text (URLs become links). Coordinates are translated from
+    // window space to content-absolute space (the space blocks/runs use).
+    win-drop := DropArea {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        can-drop(e) => { return DragAction.copy; }
+        dropped(e) => {
+            return root.content-dropped(e.position.x - viewport.x,
+                                        e.position.y - viewport.y + root.viewport-y,
+                                        e.data);
+        }
+    }
+    Rectangle {
+        visible: win-drop.has-drag;
+        border-width: 2px;
+        border-color: root.theme.link;
+        border-radius: 4px;
+        x: viewport.x; y: viewport.y; width: viewport.width; height: viewport.height;
     }
 }
