@@ -963,7 +963,21 @@ impl Controller {
                             } else {
                                 trimmed.to_string()
                             };
-                            self.ed.toggle_link(&url);
+                            // pasting a URL over exactly a link's text retargets
+                            // that link (keeps the text) instead of unwrapping it
+                            let s = self.ed.sel.start();
+                            let e = self.ed.sel.end();
+                            let retarget = self.ed.link_at_offset(s).and_then(|(_, construct, text, _)| {
+                                if text.start == s && text.end == e {
+                                    Some(construct)
+                                } else {
+                                    None
+                                }
+                            });
+                            match retarget {
+                                Some(construct) => self.ed.set_link_url(&construct, &url),
+                                None => self.ed.toggle_link(&url),
+                            }
                             self.reproject(ui);
                             ui.invoke_editor_focus();
                             return EventResult::Accept;

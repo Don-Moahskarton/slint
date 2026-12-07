@@ -152,7 +152,7 @@ pub fn parse_delimiter_alignments(src: &str, delimiter: &ByteRange) -> Vec<Colum
 /// a trailing newline after the last row (so it can replace a block range
 /// that includes one); callers replacing a range without a trailing newline
 /// pop it (see `ops::replace_table`). Columns are realigned with padding.
-pub fn serialize_table(grid: &TableGrid) -> String {
+pub fn serialize_table(grid: &TableGrid, src: &str) -> String {
     let ncols = grid.rows.iter().map(|r| r.len()).max().unwrap_or(0);
     let mut aligns = grid.alignments.clone();
     while aligns.len() < ncols {
@@ -194,19 +194,35 @@ pub fn serialize_table(grid: &TableGrid) -> String {
         }
         out.push('\n');
     }
-    // delimiter: fixed standard cells per alignment (markdown does not
-    // require the delimiter to match column widths)
-    out.push('|');
-    for ci in 0..ncols {
-        let cell = match aligns.get(ci) {
-            Some(ColumnAlign::Left) => ":--",
-            Some(ColumnAlign::Right) => "--:",
-            Some(ColumnAlign::Center) => ":-:",
-            _ => "---",
-        };
-        out.push_str(&format!("{}|", cell));
+    // delimiter: preserve the original raw line (spacing included) when the
+    // column count and alignments are unchanged — structural edits must not
+    // compact `| --- | --- |` into `|---|---|`; rebuild only when an align op
+    // or a column add/remove actually changed the delimiter's shape
+    let raw_delim_cols = split_row_cells(src, &grid.delimiter).len();
+    let raw_aligns = parse_delimiter_alignments(src, &grid.delimiter);
+    if !grid.delimiter.is_empty()
+        && raw_delim_cols == ncols
+        && raw_aligns == *aligns
+        && grid.delimiter.end <= src.len()
+    {
+        let raw = src[grid.delimiter.clone()].trim_end_matches(['\n', '\r']);
+        out.push_str(raw);
+        out.push('\n');
+    } else {
+        // fixed standard cells per alignment (markdown does not require the
+        // delimiter to match column widths)
+        out.push('|');
+        for ci in 0..ncols {
+            let cell = match aligns.get(ci) {
+                Some(ColumnAlign::Left) => ":--",
+                Some(ColumnAlign::Right) => "--:",
+                Some(ColumnAlign::Center) => ":-:",
+                _ => "---",
+            };
+            out.push_str(&format!("{}|", cell));
+        }
+        out.push('\n');
     }
-    out.push('\n');
     // body rows
     for row in grid.rows.iter().skip(1) {
         out.push('|');
@@ -377,7 +393,7 @@ mod tests {
         assert_eq!(g.nrows(), 2);
         assert_eq!(g.ncols(), 2);
         assert_eq!(g.alignments, vec![ColumnAlign::None, ColumnAlign::Center]);
-        let out = serialize_table(&g);
+        let out = serialize_table(&g, src);
         let g2 = grid_of(&format!("{}\n", out));
         let texts = |gg: &TableGrid| gg.rows.iter().map(|r| r.iter().map(|c| c.text.clone()).collect::<Vec<_>>()).collect::<Vec<_>>();
         assert_eq!(texts(&g2), texts(&g), "round-trip must preserve cells: got {:?}", out);
@@ -389,7 +405,7 @@ mod tests {
         let src = "| a\\|b | c |\n|---|---|\n| x | y |\n";
         let g = grid_of(src);
         assert_eq!(g.rows[0][0].text, "a\\|b");
-        let out = serialize_table(&g);
+        let out = serialize_table(&g, src);
         let g2 = grid_of(&format!("{}\n", out));
         assert_eq!(g2.rows[0][0].text, "a\\|b");
         assert_eq!(g2.ncols(), 2);
@@ -407,7 +423,7 @@ mod tests {
         assert_eq!(g.ncols(), 2);
         remove_row(&mut g, 2);
         assert_eq!(g.nrows(), 2);
-        let out = serialize_table(&g);
+        let out = serialize_table(&g, src);
         let g2 = grid_of(&format!("{}\n", out));
         assert_eq!(g2.rows.len(), 2);
     }

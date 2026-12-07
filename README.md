@@ -48,7 +48,7 @@ them:
   (ab)** toggles in the bar (also host-settable via `find-case`/`find-word`).
   Default is case-insensitive. **Ctrl+G** turns the bar into a go-to-line
   input (Enter jumps, clamps to the last line; the count shows `Ln n/total`).
-- **File**: open a Markdown file with `markdown-editor-v91.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog); **Ctrl+N** starts a fresh empty document (title/save-path/dirty reset). Closing the window with unsaved changes asks Save / Discard / Cancel (native dialog). Long unbroken text (e.g. URLs) wraps at the page edge instead of overflowing.
+- **File**: open a Markdown file with `markdown-editor-v92.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog); **Ctrl+N** starts a fresh empty document (title/save-path/dirty reset). Closing the window with unsaved changes asks Save / Discard / Cancel (native dialog). Long unbroken text (e.g. URLs) wraps at the page edge instead of overflowing.
 - **Triple-click** selects the line's visible content; **quadruple-click** selects the whole block.
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition and clicking a definition's label jumps back to the ref; definitions render in a footnotes section at the end of the document.
 - **Inline HTML**: whitelisted formatting tags (`<b>/<strong>`, `<i>/<em>`, `<del>/<s>`, `<code>`) style their content like web editors; every tag is concealed, and non-whitelisted tags (e.g. `<u>`, `<br>`, comments) are concealed without effect. Block-level HTML markup stays hidden (a small `html` chip marks the block's position, like web editors' source placeholder).
@@ -206,7 +206,7 @@ state — `dark`, `page-mode`, `font-size` (zoom) — across launches.
 
 ## Testable build
 
-`markdown-editor-v91.exe` at the repo root is a release build of the bench
+`markdown-editor-v92.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).

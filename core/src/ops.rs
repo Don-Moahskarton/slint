@@ -2250,7 +2250,7 @@ pub fn insert_code_fence(doc: &mut Doc, sel: &mut Selection, lang: &str, ctx: &m
 
 fn replace_table(doc: &mut Doc, ctx: &mut OpCtx, bi: usize, grid: &TableGrid) {
     let block = ctx.parsed.blocks[bi].clone();
-    let mut out = table::serialize_table(grid);
+    let mut out = table::serialize_table(grid, &ctx.src);
     // block.range may include a trailing newline; serialize ends with one
     if !block.range.is_empty() && ctx.src.as_bytes().get(block.range.end.wrapping_sub(1)) != Some(&b'\n') {
         out.pop(); // remove trailing newline
@@ -2422,7 +2422,7 @@ pub fn insert_table(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, rows: u
             .collect(),
         delimiter: 0..0,
     };
-    let text = table::serialize_table(&grid);
+    let text = table::serialize_table(&grid, &ctx.src);
     let (_, block) = ctx.block_at(sel.head);
     let mut at = block.range.end;
     if at > 0 && ctx.src.as_bytes().get(at - 1) != Some(&b'\n') {

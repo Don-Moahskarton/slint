@@ -531,14 +531,16 @@ fn enter_on_pipe_line_auto_inserts_delimiter_row() {
 
 #[test]
 fn table_structural_edits_preserve_cell_spacing() {
-    // add a row: existing cells keep their raw spacing, only the delimiter
-    // is regenerated compactly
+    // add a row: existing cells AND the delimiter line keep their raw spacing
     let src = "| a  | b |\n| --- | --- |\n| 1  | 2 |\n";
     let cell_1 = src.find("1").unwrap();
     let (s, _) = run(src, cell_1, |e| e.table_enter());
     assert!(s.contains("| a  | b |"), "header raw spacing kept: {s:?}");
     assert!(s.contains("| 1  | 2 |"), "body raw spacing kept: {s:?}");
-    assert!(s.contains("|---|---|"), "delimiter regenerated compactly: {s:?}");
+    assert!(s.contains("| --- | --- |"), "delimiter raw spacing kept: {s:?}");
+    // but an align op (which changes the delimiter's shape) rebuilds it
+    let (s2, _) = run(src, cell_1, |e| e.table_set_align(slint_markdown_core::model::ColumnAlign::Right));
+    assert!(s2.contains("--:"), "align marker written: {s2:?}");
 }
 
 #[test]
