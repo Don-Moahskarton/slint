@@ -386,7 +386,7 @@ impl Controller {
 
         // Per-block layout width depends on indent, so lay out per block.
         let mut paints: Vec<BlockPaint> = Vec::with_capacity(parsed.blocks.len());
-        let mut cell_layouts: Vec<Option<Vec<Vec<CellLayout>>>> = Vec::with_capacity(parsed.blocks.len());
+        let mut table_metrics: Vec<Option<TableMetrics>> = Vec::with_capacity(parsed.blocks.len());
         let mut y = PAD_TOP;
         let page_x = self.page_x();
         ui.set_editor_page_mode(self.page_mode as i32);
@@ -397,22 +397,19 @@ impl Controller {
             let layout_w = block_layout_w(width, block);
             let (top, bottom) = block_spacing(&block.kind, &font);
             let block_y = y + top;
-            // tables: pre-layout each cell (inline-styled, markers concealed)
-            // so the grid paint, caret and hit-test all agree
-            let cells = if matches!(block.kind, BlockKind::Table { .. }) {
-                slint_markdown_core::table::parse_table(&src, block).map(|g| {
-                    let (col_w, _, _) = grid_columns(&g, &font, layout_w);
-                    let pad = font.size * 0.55 * 2.0;
-                    layout_table_cells(&mut self.eng, &src, block, &g, &col_w, pad, &font)
-                })
+            // tables: measure the grid + pre-layout each cell (inline-styled,
+            // markers concealed) so the grid paint, caret and hit-test all agree
+            let tmet = if matches!(block.kind, BlockKind::Table { .. }) {
+                slint_markdown_core::table::parse_table(&src, block)
+                    .map(|g| measure_table(&mut self.eng, &src, block, &g, &font, layout_w))
             } else {
                 None
             };
-            cell_layouts.push(cells);
+            table_metrics.push(tmet);
             let mut h = 0.0f32;
             let paint = self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
                 h = bl.height;
-                paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel, cell_layouts[i].as_ref())
+                paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel, table_metrics[i].as_ref())
             });
             let mut paint = paint;
             paint.h = h;
@@ -453,10 +450,11 @@ impl Controller {
                 // tables are painted as a grid: place the caret in grid coordinates
                 if let BlockKind::Table { .. } = &block.kind {
                     if let Some(grid) = slint_markdown_core::table::parse_table(&src, block) {
-                        let (col_w, col_x, _) = grid_columns(&grid, &font, layout_w);
                         let pad = font.size * 0.55 * 2.0;
-                        if let Some((tx, ty, th)) = table_x_at(block, bl, &grid, &col_w, &col_x, pad, cell_layouts.get(ab).and_then(|c| c.as_ref()), caret, block.range.start) {
-                            return (p.x + tx, p.y + ty, 1.5, th);
+                        if let Some(tm) = table_metrics.get(ab).and_then(|t| t.as_ref()) {
+                            if let Some((tx, ty, th)) = table_x_at(block, bl, &grid, &tm.col_w, &tm.col_x, pad, Some(&tm.cells), caret, block.range.start) {
+                                return (p.x + tx, p.y + ty, 1.5, th);
+                            }
                         }
                     }
                 }
@@ -477,7 +475,10 @@ impl Controller {
                     // tables: selection rects in grid coordinates
                     if let BlockKind::Table { .. } = &b.kind {
                         if let Some(grid) = slint_markdown_core::table::parse_table(&src, b) {
-                            let (col_w, col_x, total_w) = grid_columns(&grid, &font, layout_w);
+                            if let Some(tm) = table_metrics.get(i).and_then(|t| t.as_ref()) {
+                            let col_w = &tm.col_w;
+                            let col_x = &tm.col_x;
+                            let total_w = tm.total_w;
                             let pad = font.size * 0.55 * 2.0;
                             self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
                                 let mut ri = 0usize;
@@ -491,14 +492,14 @@ impl Controller {
                                         let x0 = if sel.start() <= l.start {
                                             0.0
                                         } else {
-                                            table_x_at(b, bl, &grid, &col_w, &col_x, pad, cell_layouts.get(i).and_then(|c| c.as_ref()), sel.start(), b.range.start)
+                                            table_x_at(b, bl, &grid, col_w, col_x, pad, Some(&tm.cells), sel.start(), b.range.start)
                                                 .map(|t| t.0)
                                                 .unwrap_or(0.0)
                                         };
                                         let x1 = if sel.end() >= l.end {
                                             total_w
                                         } else {
-                                            table_x_at(b, bl, &grid, &col_w, &col_x, pad, cell_layouts.get(i).and_then(|c| c.as_ref()), sel.end(), b.range.start)
+                                            table_x_at(b, bl, &grid, col_w, col_x, pad, Some(&tm.cells), sel.end(), b.range.start)
                                                 .map(|t| t.0)
                                                 .unwrap_or(total_w)
                                         };
@@ -514,6 +515,7 @@ impl Controller {
                                 let _ = ri;
                             });
                             continue;
+                            }
                         }
                     }
                     self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
@@ -1331,24 +1333,22 @@ impl Controller {
         let font = self.font.clone();
         let block = parsed.blocks[bi].clone();
         let layout_w = block_layout_w(self.content_width, &block);
-        // for tables, pre-layout the cells (owned) so the closure can hit-test
-        // within the right cell layout without borrowing the engine again
-        let cells = if matches!(block.kind, BlockKind::Table { .. }) {
-            slint_markdown_core::table::parse_table(&src, &block).map(|g| {
-                let (col_w, _, _) = grid_columns(&g, &font, layout_w);
-                let pad = font.size * 0.55 * 2.0;
-                layout_table_cells(&mut self.eng, &src, &block, &g, &col_w, pad, &font)
-            })
+        // for tables, pre-measure the grid + cell layouts (owned) so the
+        // closure can hit-test without borrowing the engine again
+        let tmet = if matches!(block.kind, BlockKind::Table { .. }) {
+            slint_markdown_core::table::parse_table(&src, &block)
+                .map(|g| measure_table(&mut self.eng, &src, &block, &g, &font, layout_w))
         } else {
             None
         };
         Some(self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
             if matches!(block.kind, BlockKind::Table { .. }) {
                 if let Some(grid) = slint_markdown_core::table::parse_table(&src, &block) {
-                    let (col_w, col_x, _) = grid_columns(&grid, &font, layout_w);
                     let pad = font.size * 0.55 * 2.0;
-                    if let Some(h) = table_hit(&block, bl, &grid, &col_w, &col_x, pad, cells.as_ref(), x, y, block.range.start) {
-                        return h;
+                    if let Some(tm) = tmet.as_ref() {
+                        if let Some(h) = table_hit(&block, bl, &grid, &tm.col_w, &tm.col_x, pad, Some(&tm.cells), x, y, block.range.start) {
+                            return h;
+                        }
                     }
                 }
             }
@@ -1382,14 +1382,15 @@ impl Controller {
         let caret = self.ed.sel.head;
         let wf = |b: &Block| block_layout_w(width, b);
         let block_x = self.page_x() + block_x_for(&block);
+        let tmet = slint_markdown_core::table::parse_table(&src, &block)
+            .map(|g| measure_table(&mut self.eng, &src, &block, &g, &font, block_layout_w(width, &block)));
         self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
             let h = layouts.get(bi).map(|l| l.height).unwrap_or(0.0);
             if y < -2.0 || y > h + 2.0 {
                 return None;
             }
             let grid = slint_markdown_core::table::parse_table(&src, &block)?;
-            let (col_w, col_x, _total) = grid_columns(&grid, &font, block_layout_w(width, &block));
-            let _ = col_w;
+            let col_x = &tmet.as_ref()?.col_x;
             let ncols = grid.ncols();
             let mut best: Option<(usize, f32)> = None;
             for ci in 1..ncols {
@@ -1798,7 +1799,8 @@ impl Controller {
             return None;
         }
         let font = self.font.clone();
-        let (_col_w, col_x, _total) = grid_columns(&grid, &font, block_layout_w(self.content_width, &block));
+        let tm = measure_table(&mut self.eng, &src, &block, &grid, &font, block_layout_w(self.content_width, &block));
+        let col_x = &tm.col_x;
         let block_x = self.page_x() + block_x_for(&block);
         // y: middle of the caret's line
         self.ed.sel = Selection::caret(off);
@@ -1954,10 +1956,14 @@ impl Controller {
             let wf = |b: &Block| block_layout_w(width, b);
             let block = parsed.blocks[bi].clone();
             let block_x = self.page_x() + block_x_for(&block);
+            let grid = slint_markdown_core::table::parse_table(&src, &block);
+            let tm = grid.as_ref().map(|g| measure_table(&mut self.eng, &src, &block, g, &font, block_layout_w(width, &block)));
             let chars = self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
                 let _ = layouts;
-                let grid = slint_markdown_core::table::parse_table(&src, &block)?;
-                let (_col_w, col_x, _) = grid_columns(&grid, &font, block_layout_w(width, &block));
+                if slint_markdown_core::table::parse_table(&src, &block).is_none() {
+                    return None;
+                }
+                let col_x = &tm.as_ref()?.col_x;
                 let pad = font.size * 0.55 * 2.0;
                 let char_w = font.size * 0.55;
                 let w = (new_bx - (block_x + col_x[ci - 1]) - pad).max(char_w * 3.0 + pad);
@@ -2491,8 +2497,14 @@ fn grid_columns(grid: &slint_markdown_core::table::TableGrid, font: &FontSpec, m
             col_w[ci] = col_w[ci].max(cell.display_text().chars().count() as f32 * char_w + pad);
         }
     }
-    // clamp to the available width: scale columns down proportionally (min
-    // one narrow column), so a wide table never overflows the page column
+    clamp_columns(col_w, char_w, pad, max_w)
+}
+
+/// Clamp natural column widths to the available width: scale columns down
+/// proportionally (min one narrow column), so a wide table never overflows
+/// the page column.
+fn clamp_columns(mut col_w: Vec<f32>, char_w: f32, pad: f32, max_w: f32) -> (Vec<f32>, Vec<f32>, f32) {
+    let ncols = col_w.len();
     let total: f32 = col_w.iter().sum();
     if total > max_w && total > 0.0 {
         let min_w = 3.0 * char_w + pad;
@@ -2517,6 +2529,42 @@ fn grid_columns(grid: &slint_markdown_core::table::TableGrid, font: &FontSpec, m
         acc += col_w[ci];
     }
     (col_w, col_x, acc)
+}
+
+/// Measured table geometry + per-cell layouts for one table block. Column
+/// widths come from actually laying out each cell unbounded and measuring
+/// the painted runs, so bold/mono/wide glyphs are accounted for exactly
+/// (no mid-word wraps in narrow auto columns).
+struct TableMetrics {
+    col_w: Vec<f32>,
+    col_x: Vec<f32>,
+    total_w: f32,
+    cells: Vec<Vec<CellLayout>>,
+}
+
+fn measure_table(
+    eng: &mut LayoutEngine,
+    src: &str,
+    block: &Block,
+    grid: &slint_markdown_core::table::TableGrid,
+    font: &FontSpec,
+    max_w: f32,
+) -> TableMetrics {
+    let char_w = font.size * 0.55;
+    let pad = char_w * 2.0;
+    let ncols = grid.ncols();
+    let mut col_w = vec![0f32; ncols];
+    for row in &grid.rows {
+        for (ci, cell) in row.iter().enumerate() {
+            let w = eng.with_cell(src, block, &cell.content, 100000.0, font, |cbl, cb| {
+                paint_runs_styled(cbl, cb).iter().map(|r| r.x + r.w).fold(0.0, f32::max)
+            });
+            col_w[ci] = col_w[ci].max(w + pad);
+        }
+    }
+    let (col_w, col_x, total_w) = clamp_columns(col_w, char_w, pad, max_w);
+    let cells = layout_table_cells(eng, src, block, grid, &col_w, pad, font);
+    TableMetrics { col_w, col_x, total_w, cells }
 }
 
 /// The block line that grid row `ri` renders on (row 0 = header = lines[0];
@@ -2653,7 +2701,7 @@ fn paint_block(
     font: &FontSpec,
     pal: &Palette,
     sel: &slint_markdown_core::doc::Selection,
-    cells: Option<&Vec<Vec<CellLayout>>>,
+    tmet: Option<&TableMetrics>,
 ) -> BlockPaint {
     let bstart = block.range.start;
     let mut runs: Vec<MdRun> = Vec::new();
@@ -2893,7 +2941,13 @@ fn paint_block(
             // a cell (single-surface WYSIWYG — no raw pipes ever). When the
             // block is active, row/column controls are overlaid on the grid.
             if let Some(grid) = slint_markdown_core::table::parse_table(src, block) {
-                let (col_w, col_x, total_w) = grid_columns(&grid, font, layout_w);
+                let (col_w, col_x, total_w, cells): (Vec<f32>, Vec<f32>, f32, Option<&Vec<Vec<CellLayout>>>) = match tmet {
+                    Some(tm) => (tm.col_w.clone(), tm.col_x.clone(), tm.total_w, Some(&tm.cells)),
+                    None => {
+                        let (a, b, c) = grid_columns(&grid, font, layout_w);
+                        (a, b, c, None)
+                    }
+                };
                 let char_w = font.size * 0.55;
                 let pad = char_w * 2.0;
                 let ncols = grid.ncols();
