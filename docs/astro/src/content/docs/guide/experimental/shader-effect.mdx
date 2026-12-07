@@ -1,12 +1,12 @@
 ---
 title: Shader Effects
-description: Experimental ShaderEffect element that runs a WGSL fragment shader, which samples Slint elements as textures.
+description: Experimental ShaderEffect element that runs a WGSL fragment shader, which samples Slint elements and images as textures.
 ---
 
 import SlintProperty from '@slint/common-files/src/components/SlintProperty.astro';
 
 To run your own WGSL fragment shader over a part of your UI, use the `ShaderEffect` element.
-The shader samples Slint elements as textures, and renders the result in place of the element.
+The shader samples Slint elements and images as textures, and renders the result in place of the element.
 It reads properties of the element, so bindings and animations drive it like any other property.
 
 :::note
@@ -47,16 +47,19 @@ Slint calls `effect` for each pixel of the element.
 
 ## Textures
 
-A texture holds an element and its children, with premultiplied alpha.
-It's transparent where they don't draw.
+A texture holds an element and its children, with premultiplied alpha, or an [image](#images).
+It's transparent where the element doesn't draw.
 It covers the element's bounds, so children or a shadow that reach outside them are cut off.
-Read a texture with one of two functions:
+Read a texture with one of these functions:
 
 - `sample_texture(texture, uv)` reads the texture at `uv`, from `(0, 0)` at its top-left to `(1, 1)` at its bottom-right.
 - `sample_element(texture, pos)` reads the texture at `pos`, in logical pixels relative to the `ShaderEffect`.
   Use it for a texture whose element is somewhere else than the `ShaderEffect`.
+- `sample_texture_at_level(texture, uv, level)` reads the [mip level](#mip-levels) `level` at `uv`.
+- `load(texture, texel)` reads one texel, without filtering.
+  `texel` is a `vec2<i32>`, from `(0, 0)` at the top-left.
 
-Both return transparent outside the texture.
+They return transparent outside the texture.
 To repeat the edge instead, clamp the coordinates first, such as `clamp(pos, vec2(0.0), vec2(width, height))`.
 
 The texture `content` holds the children of the `ShaderEffect`.
@@ -78,6 +81,75 @@ To hide it, wrap it in a [`ShaderEffectSource`](#shadereffectsource).
 :::note
 If the element bound to a texture contains the `ShaderEffect`, such as one of its parents, the effect is transparent in that texture.
 :::
+
+## Images
+
+To read an image in the shader, such as a noise pattern or a lookup table, declare an `image` property on the `ShaderEffect`.
+Pass the property to `sample_texture`, `sample_texture_at_level`, or `load` by its name, with `-` written as `_`:
+
+```slint no-test
+export component Example inherits Window {
+    ShaderEffect {
+        in property <image> noise: @image-url("noise.png");
+        fragment-shader: @wgsl-url("grain.wgsl");
+
+        Image {
+            source: @image-url("photo.png");
+        }
+    }
+}
+```
+
+The following shader repeats a 64×64 noise image over the photo, one texel per pixel:
+
+```wgsl
+fn effect(uv: vec2<f32>, pos: vec2<f32>) -> vec4<f32> {
+    let color = sample_texture(content, uv);
+    let grain = load(noise, vec2<i32>(pos) % vec2(64));
+    return vec4(color.rgb * mix(0.9, 1.1, grain.r), color.a);
+}
+```
+
+An image differs from the texture of an element:
+
+- Its colors aren't premultiplied.
+  To return a color from an image, premultiply it first, such as `vec4(c.rgb * c.a, c.a)`.
+- `uv` spans the whole image, at the image's own resolution.
+- It has no position, so `sample_element` can't read it.
+
+Slint uploads the image to the GPU once, and again when the property changes.
+
+### Mip Levels
+
+A mip level is a smaller copy of a texture: level 1 has half the width and height of level 0, and so on.
+`sample_texture_at_level` reads a level, and blends between two levels for a fraction such as `2.5`.
+A level beyond the last one reads the last one.
+Use it for a blur that changes smoothly, such as frosted glass.
+
+Textures of elements and images from `@image-url` have only level 0.
+To provide more levels, create a wgpu texture in Rust, with the `unstable-wgpu-31` feature of Slint, and set it to the `image` property.
+Create it on the device of the window's [rendering notifier](https://docs.rs/slint/latest/slint/struct.Window.html#method.set_rendering_notifier), which passes `GraphicsAPI::WGPU31`:
+
+```rust
+let texture = device.create_texture(&wgpu::TextureDescriptor {
+    label: None,
+    size,
+    mip_level_count: levels,
+    sample_count: 1,
+    dimension: wgpu::TextureDimension::D2,
+    format: wgpu::TextureFormat::Rgba8Unorm,
+    usage: wgpu::TextureUsages::TEXTURE_BINDING
+        | wgpu::TextureUsages::RENDER_ATTACHMENT
+        | wgpu::TextureUsages::COPY_DST,
+    view_formats: &[],
+    texture_binding_view_dimension: None,
+});
+// Write each level with `queue.write_texture`, then:
+ui.set_frost_pattern(slint::Image::try_from(texture)?);
+```
+
+Slint binds the texture with all its levels, without a copy.
+It must have the format `Rgba8Unorm` and allow `TEXTURE_BINDING` and `RENDER_ATTACHMENT`.
 
 ## ShaderEffectSource
 
@@ -227,7 +299,7 @@ Slint blends the result over what's behind the element.
 To add light, such as a glow, return the color with an alpha of `0`; Slint adds it to what's behind.
 
 You can add functions, constants, and structs of your own next to `effect`.
-Don't use names that start with `slint_` or `Slint`, nor `sample_texture` and `sample_element`; Slint generates code with them.
+Don't use names that start with `slint_` or `Slint`, nor `sample_texture`, `sample_element`, `sample_texture_at_level`, and `load`; Slint generates code with them.
 
 ## Read Properties
 
@@ -261,11 +333,11 @@ Slint then generates no code: declare the bindings in group 0 yourself.
 | Binding | Declaration | Content |
 | --- | --- | --- |
 | `0` | `var<uniform> uniforms: Uniforms` | The uniforms. |
-| Any other | `var name: texture_2d<f32>` | The element bound to `name`. |
-| Any other | `var name: sampler` | A linear sampler that clamps to the edge. |
+| Any other | `var name: texture_2d<f32>` | The element bound to `name`, or the image of the `image` property `name`. |
+| Any other | `var name: sampler` | A sampler that filters linearly, also between mip levels, and clamps to the edge. |
 
 You can choose the variable names, except for the textures.
-Their names must match the `@texture` bindings on the `ShaderEffect`, and `content` isn't available.
+Their names must match the `@texture` bindings or the `image` properties of the `ShaderEffect`, and `content` isn't available.
 If your shader needs no uniforms, leave out binding `0`.
 
 Each member of the uniform struct reads the property of the same name, with the types of [Read Properties](#read-properties).
