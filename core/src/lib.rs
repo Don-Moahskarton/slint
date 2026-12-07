@@ -409,6 +409,44 @@ impl Editor {
 
     /// If `off` is inside a footnote reference `[^label]`, return the caret
     /// offset of the matching footnote definition's label (click-to-jump).
+    /// Visible text of the definition for the footnote reference at `off`
+    /// (for hover previews), whitespace-collapsed and truncated.
+    pub fn footnote_def_text(&self, off: usize) -> Option<String> {
+        let src = self.ctx.src.clone();
+        let parsed = &self.ctx.parsed;
+        let (_, block) = self.ctx.block_at(off);
+        for sp in &block.inlines {
+            if sp.style.footnote.is_some() && off >= sp.range.start && off <= sp.range.end {
+                let r = sp.range.clone();
+                if r.end < r.start + 4 {
+                    continue;
+                }
+                let label = &src[r.start + 2..r.end - 1];
+                for b in &parsed.blocks {
+                    if let crate::model::BlockKind::FootnoteDef { label: l } = &b.kind {
+                        if l == label {
+                            // content start = end of the concealed `[^` .. `]: ` markers
+                            let mut content_start = b.range.start;
+                            for m in &b.markers {
+                                if m.kind == crate::model::MarkerKind::Footnote && m.range.start >= b.range.start {
+                                    content_start = content_start.max(m.range.end);
+                                }
+                            }
+                            let raw = src.get(content_start..b.range.end)?;
+                            let text: String = raw
+                                .split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" ");
+                            let truncated: String = text.chars().take(140).collect();
+                            return Some(truncated);
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
     pub fn footnote_def_target(&self, off: usize) -> Option<usize> {
         let src = self.ctx.src.clone();
         let parsed = &self.ctx.parsed;

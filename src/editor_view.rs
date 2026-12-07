@@ -1603,7 +1603,10 @@ impl Controller {
             return "Edit link".to_string();
         }
         if self.ed.footnote_def_target(off).is_some() {
-            return "Jump to footnote".to_string();
+            return match self.ed.footnote_def_text(off) {
+                Some(t) if !t.is_empty() => format!("Jump to footnote — {t}"),
+                _ => "Jump to footnote".to_string(),
+            };
         }
         String::new()
     }

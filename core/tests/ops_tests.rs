@@ -2111,3 +2111,15 @@ fn set_image_size_rewrites_construct() {
     ed.set_image_size(c, 50, 40);
     assert_eq!(ed.source(), "a <img src=\"C:/x/y.png\" alt=\"\" width=\"50\" height=\"40\"> b\n");
 }
+
+#[test]
+fn footnote_def_text_for_hover() {
+    let ed = Editor::new("see the note[^1] here\n\n[^1]: the definition text with more words\n");
+    let off = ed.source().find("[^1]").unwrap();
+    assert_eq!(
+        ed.footnote_def_text(off).as_deref(),
+        Some("the definition text with more words")
+    );
+    // not over a footnote ref -> None
+    assert!(ed.footnote_def_text(0).is_none());
+}
