@@ -227,6 +227,46 @@ impl LayoutEngine {
         &self.cache.get(&block.range.start).unwrap().layout
     }
 
+    /// Lay out ONE table cell's content as a mini paragraph block (inline
+    /// styles applied, markers concealed), so grid painting and caret/hit
+    /// mapping agree even when the cell contains styled inline markdown.
+    /// Not cached: tables are small and this runs per reproject.
+    pub fn with_cell<R>(
+        &mut self,
+        src: &str,
+        block: &Block,
+        cell: &std::ops::Range<usize>,
+        width: f32,
+        font: &FontSpec,
+        f: impl FnOnce(&BlockLayout, &Block) -> R,
+    ) -> R {
+        let cb = synth_cell_block(block, cell);
+        let bl = self.build_cell(src, &cb, cell, width, font);
+        f(&bl, &cb)
+    }
+
+    /// Build (uncached) the layout of a synthesized per-cell block.
+    pub fn build_cell(
+        &mut self,
+        src: &str,
+        cb: &Block,
+        cell: &std::ops::Range<usize>,
+        width: f32,
+        font: &FontSpec,
+    ) -> BlockLayout {
+        build_block_layout(
+            &mut self.lcx,
+            &mut self.fcx,
+            src,
+            cb,
+            0,
+            width.max(20.0),
+            font,
+            Some(cell.start),
+            &std::collections::HashMap::new(),
+        )
+    }
+
     /// Access a block's layout via a closure (avoids holding borrows).
     pub fn with_block<R>(
         &mut self,
@@ -294,6 +334,30 @@ pub struct RunGeom {
     pub disp_range: Range<usize>,
     pub style: Style,
     pub mono: bool,
+}
+
+/// Synthesize a mini paragraph block for one table cell: the cell's content
+/// range becomes the block range, and only the inline spans/markers inside
+/// the cell are kept (so `**bold**` in a cell conceals its markers and styles
+/// the text, exactly like a paragraph).
+pub fn synth_cell_block(block: &Block, cell: &std::ops::Range<usize>) -> Block {
+    let mut cb = block.clone();
+    cb.kind = BlockKind::Paragraph;
+    cb.range = cell.clone();
+    cb.lines = vec![cell.clone()];
+    cb.inlines = block
+        .inlines
+        .iter()
+        .filter(|sp| sp.range.start >= cell.start && sp.range.end <= cell.end)
+        .cloned()
+        .collect();
+    cb.markers = block
+        .markers
+        .iter()
+        .filter(|m| m.range.start >= cell.start && m.range.end <= cell.end)
+        .cloned()
+        .collect();
+    cb
 }
 
 /// Extract paint geometry: one entry per parley run per line.

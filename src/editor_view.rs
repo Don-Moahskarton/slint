@@ -386,6 +386,7 @@ impl Controller {
 
         // Per-block layout width depends on indent, so lay out per block.
         let mut paints: Vec<BlockPaint> = Vec::with_capacity(parsed.blocks.len());
+        let mut cell_layouts: Vec<Option<Vec<Vec<CellLayout>>>> = Vec::with_capacity(parsed.blocks.len());
         let mut y = PAD_TOP;
         let page_x = self.page_x();
         ui.set_editor_page_mode(self.page_mode as i32);
@@ -396,10 +397,22 @@ impl Controller {
             let layout_w = block_layout_w(width, block);
             let (top, bottom) = block_spacing(&block.kind, &font);
             let block_y = y + top;
+            // tables: pre-layout each cell (inline-styled, markers concealed)
+            // so the grid paint, caret and hit-test all agree
+            let cells = if matches!(block.kind, BlockKind::Table { .. }) {
+                slint_markdown_core::table::parse_table(&src, block).map(|g| {
+                    let (col_w, _, _) = grid_columns(&g, &font, layout_w);
+                    let pad = font.size * 0.55 * 2.0;
+                    layout_table_cells(&mut self.eng, &src, block, &g, &col_w, pad, &font)
+                })
+            } else {
+                None
+            };
+            cell_layouts.push(cells);
             let mut h = 0.0f32;
             let paint = self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
                 h = bl.height;
-                paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel)
+                paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel, cell_layouts[i].as_ref())
             });
             let mut paint = paint;
             paint.h = h;
@@ -442,7 +455,7 @@ impl Controller {
                     if let Some(grid) = slint_markdown_core::table::parse_table(&src, block) {
                         let (col_w, col_x, _) = grid_columns(&grid, &font, layout_w);
                         let pad = font.size * 0.55 * 2.0;
-                        if let Some((tx, ty, th)) = table_x_at(block, bl, &grid, &col_w, &col_x, pad, &font, caret, block.range.start) {
+                        if let Some((tx, ty, th)) = table_x_at(block, bl, &grid, &col_w, &col_x, pad, cell_layouts.get(ab).and_then(|c| c.as_ref()), caret, block.range.start) {
                             return (p.x + tx, p.y + ty, 1.5, th);
                         }
                     }
@@ -478,14 +491,14 @@ impl Controller {
                                         let x0 = if sel.start() <= l.start {
                                             0.0
                                         } else {
-                                            table_x_at(b, bl, &grid, &col_w, &col_x, pad, &font, sel.start(), b.range.start)
+                                            table_x_at(b, bl, &grid, &col_w, &col_x, pad, cell_layouts.get(i).and_then(|c| c.as_ref()), sel.start(), b.range.start)
                                                 .map(|t| t.0)
                                                 .unwrap_or(0.0)
                                         };
                                         let x1 = if sel.end() >= l.end {
                                             total_w
                                         } else {
-                                            table_x_at(b, bl, &grid, &col_w, &col_x, pad, &font, sel.end(), b.range.start)
+                                            table_x_at(b, bl, &grid, &col_w, &col_x, pad, cell_layouts.get(i).and_then(|c| c.as_ref()), sel.end(), b.range.start)
                                                 .map(|t| t.0)
                                                 .unwrap_or(total_w)
                                         };
@@ -1318,12 +1331,23 @@ impl Controller {
         let font = self.font.clone();
         let block = parsed.blocks[bi].clone();
         let layout_w = block_layout_w(self.content_width, &block);
+        // for tables, pre-layout the cells (owned) so the closure can hit-test
+        // within the right cell layout without borrowing the engine again
+        let cells = if matches!(block.kind, BlockKind::Table { .. }) {
+            slint_markdown_core::table::parse_table(&src, &block).map(|g| {
+                let (col_w, _, _) = grid_columns(&g, &font, layout_w);
+                let pad = font.size * 0.55 * 2.0;
+                layout_table_cells(&mut self.eng, &src, &block, &g, &col_w, pad, &font)
+            })
+        } else {
+            None
+        };
         Some(self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
             if matches!(block.kind, BlockKind::Table { .. }) {
                 if let Some(grid) = slint_markdown_core::table::parse_table(&src, &block) {
                     let (col_w, col_x, _) = grid_columns(&grid, &font, layout_w);
                     let pad = font.size * 0.55 * 2.0;
-                    if let Some(h) = table_hit(&block, bl, &grid, &col_w, &col_x, pad, &font, x, y, block.range.start) {
+                    if let Some(h) = table_hit(&block, bl, &grid, &col_w, &col_x, pad, cells.as_ref(), x, y, block.range.start) {
                         return h;
                     }
                 }
@@ -2502,11 +2526,46 @@ fn table_row_line(block: &Block, ri: usize) -> Option<ByteRange> {
     block.lines.get(idx).cloned()
 }
 
-fn table_align_off(grid: &slint_markdown_core::table::TableGrid, ci: usize, cell_text: &str, cw: f32, char_w: f32) -> f32 {
-    let tw = cell_text.chars().count() as f32 * char_w;
+/// One table cell's own layout: inline styles applied, markers concealed.
+/// Grid painting, caret and hit-testing all use these so they agree.
+struct CellLayout {
+    content: std::ops::Range<usize>,
+    synth: Block,
+    layout: slint_markdown_core::layout::BlockLayout,
+    /// display width of the cell's content (for alignment offset)
+    disp_w: f32,
+}
+
+fn layout_table_cells(
+    eng: &mut slint_markdown_core::layout::LayoutEngine,
+    src: &str,
+    block: &Block,
+    grid: &slint_markdown_core::table::TableGrid,
+    col_w: &[f32],
+    pad: f32,
+    font: &FontSpec,
+) -> Vec<Vec<CellLayout>> {
+    grid.rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .enumerate()
+                .map(|(ci, cell)| {
+                    let cw = col_w.get(ci).copied().unwrap_or(80.0) - pad;
+                    let synth = slint_markdown_core::layout::synth_cell_block(block, &cell.content);
+                    let layout = eng.build_cell(src, &synth, &cell.content, cw, font);
+                    let disp_w = paint_runs_styled(&layout, &synth).iter().map(|r| r.x + r.w).fold(0.0, f32::max);
+                    CellLayout { content: cell.content.clone(), synth, layout, disp_w }
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn cell_align_off(grid: &slint_markdown_core::table::TableGrid, ci: usize, disp_w: f32, cw: f32) -> f32 {
     match grid.alignments.get(ci) {
-        Some(ColumnAlign::Right) => (cw - tw).max(0.0),
-        Some(ColumnAlign::Center) => ((cw - tw) / 2.0).max(0.0),
+        Some(ColumnAlign::Right) => (cw - disp_w).max(0.0),
+        Some(ColumnAlign::Center) => ((cw - disp_w) / 2.0).max(0.0),
         _ => 0.0,
     }
 }
@@ -2520,7 +2579,7 @@ fn table_x_at(
     col_w: &[f32],
     col_x: &[f32],
     pad: f32,
-    font: &FontSpec,
+    cells: Option<&Vec<Vec<CellLayout>>>,
     off: usize,
     bstart: usize,
 ) -> Option<(f32, f32, f32)> {
@@ -2529,12 +2588,12 @@ fn table_x_at(
     let cw = *col_w.get(ci)?;
     let line = table_row_line(block, ri)?;
     let (_, ly, _, lh) = bl.caret_rect(line.start, bstart);
-    let cell = grid.rows.get(ri)?.get(ci)?;
-    let (bx, _, _, _) = bl.caret_rect(cell.content.start, bstart);
-    let (ox, _, _, _) = bl.caret_rect(off, bstart);
-    let char_w = font.size * 0.55;
-    let align_off = table_align_off(grid, ci, &cell.display_text(), cw - pad, char_w);
-    Some((cx + pad / 2.0 + align_off + (ox - bx), ly, lh))
+    let cd = cells?.get(ri)?.get(ci)?;
+    let align_off = cell_align_off(grid, ci, cd.disp_w, cw - pad);
+    // caret x within the cell comes from the cell's OWN layout (markers
+    // concealed), so it matches the painted glyphs exactly
+    let (ox, _, _, _) = cd.layout.caret_rect(off, cd.content.start);
+    Some((cx + pad / 2.0 + align_off + ox, ly, lh))
 }
 
 /// Map a block-local grid-coordinate point (x, y) to a source offset.
@@ -2545,7 +2604,7 @@ fn table_hit(
     col_w: &[f32],
     col_x: &[f32],
     pad: f32,
-    font: &FontSpec,
+    cells: Option<&Vec<Vec<CellLayout>>>,
     x: f32,
     y: f32,
     bstart: usize,
@@ -2574,13 +2633,13 @@ fn table_hit(
             break;
         }
     }
-    let cell = grid.rows.get(ri)?.get(ci)?;
-    let char_w = font.size * 0.55;
-    let align_off = table_align_off(grid, ci, &cell.display_text(), col_w[ci] - pad, char_w);
+    let cd = cells?.get(ri)?.get(ci)?;
+    let align_off = cell_align_off(grid, ci, cd.disp_w, col_w[ci] - pad);
     let cell_disp_x = col_x[ci] + pad / 2.0 + align_off;
-    let (bx, _, _, _) = bl.caret_rect(cell.content.start, bstart);
-    let target = bx + (x - cell_disp_x);
-    Some(bl.hit(target.max(0.0), y, bstart))
+    let target = x - cell_disp_x;
+    // hit-test within the cell's own layout (y relative to the cell's line)
+    let (_, cy, _, ch) = cd.layout.caret_rect(cd.content.start, cd.content.start);
+    Some(cd.layout.hit(target.max(0.0), cy + ch / 2.0, cd.content.start))
 }
 
 fn paint_block(
@@ -2594,6 +2653,7 @@ fn paint_block(
     font: &FontSpec,
     pal: &Palette,
     sel: &slint_markdown_core::doc::Selection,
+    cells: Option<&Vec<Vec<CellLayout>>>,
 ) -> BlockPaint {
     let bstart = block.range.start;
     let mut runs: Vec<MdRun> = Vec::new();
@@ -2846,38 +2906,84 @@ fn paint_block(
                     }
                     let Some(row) = grid.rows.get(ri) else { break };
                     let is_header = ri == 0;
+                    let row_cells = cells.and_then(|c| c.get(ri));
                     ri += 1;
                     let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
                     for (ci, cell) in row.iter().enumerate() {
-                        let text = cell.display_text();
-                        if text.is_empty() {
-                            continue;
-                        }
-                        let tw = text.chars().count() as f32 * char_w;
                         let cw = col_w[ci] - pad;
+                        let cd = row_cells.and_then(|rc| rc.get(ci));
+                        let (cruns, cell_disp_w): (Vec<slint_markdown_core::layout::RunGeom>, f32) = match cd {
+                            Some(cd) => {
+                                let rs = paint_runs_styled(&cd.layout, &cd.synth);
+                                (rs, cd.disp_w)
+                            }
+                            None => (Vec::new(), 0.0),
+                        };
                         let off = match grid.alignments.get(ci) {
-                            Some(ColumnAlign::Right) => (cw - tw).max(0.0),
-                            Some(ColumnAlign::Center) => ((cw - tw) / 2.0).max(0.0),
+                            Some(ColumnAlign::Right) => (cw - cell_disp_w).max(0.0),
+                            Some(ColumnAlign::Center) => ((cw - cell_disp_w) / 2.0).max(0.0),
                             _ => 0.0,
                         };
-                        runs.push(MdRun {
-                            text: SharedString::from(text),
-                            x: len(block_x + col_x[ci] + pad / 2.0 + off),
-                            y: len(block_y + ly),
-                            width: len(tw + 8.0),
-                            height: len(lh),
-                            font_size: len(font.size),
-                            font_weight: if is_header { 700 } else { 400 }, // row 0 is the header
-                            font_italic: false,
-                            color: if matches!(block.kind, BlockKind::Heading { .. }) { pal.heading.clone() } else { pal.text.clone() },
-                            mono: false,
-                            strike: false,
-                            underline: false,
-                            src_start: cell.content.start as i32,
-                            src_end: cell.content.end as i32,
-                            // clip at the (possibly clamped) column boundary
-                            clip_w: len(col_w[ci]),
-                        });
+                        let ox = block_x + col_x[ci] + pad / 2.0 + off;
+                        if cruns.is_empty() {
+                            // empty cell: keep the caret placeable (zero-width run)
+                            if cell.content.start >= cell.content.end {
+                                runs.push(MdRun {
+                                    text: SharedString::new(),
+                                    x: len(ox),
+                                    y: len(block_y + ly),
+                                    width: len(1.0),
+                                    height: len(lh),
+                                    font_size: len(font.size),
+                                    font_weight: if is_header { 700 } else { 400 },
+                                    font_italic: false,
+                                    color: pal.text.clone(),
+                                    mono: false,
+                                    strike: false,
+                                    underline: false,
+                                    src_start: cell.content.start as i32,
+                                    src_end: cell.content.end as i32,
+                                    clip_w: len(col_w[ci]),
+                                });
+                            }
+                            continue;
+                        }
+                        for r in &cruns {
+                            let st = &r.style;
+                            let color = if st.link.is_some() || st.footnote.is_some() {
+                                pal.link.clone()
+                            } else if st.image.is_some() {
+                                pal.image.clone()
+                            } else if st.code || st.math {
+                                pal.code.clone()
+                            } else {
+                                pal.text.clone()
+                            };
+                            let (ss, se) = match cd {
+                                Some(cd) => (
+                                    cd.layout.to_src(r.disp_range.start, cd.content.start) as i32,
+                                    cd.layout.to_src(r.disp_range.end, cd.content.start) as i32,
+                                ),
+                                None => (cell.content.start as i32, cell.content.end as i32),
+                            };
+                            runs.push(MdRun {
+                                text: SharedString::from(r.text.as_str()),
+                                x: len(ox + r.x),
+                                y: len(block_y + ly + r.y),
+                                width: len(r.w + 8.0),
+                                height: len(r.h.max(1.0)),
+                                font_size: len(font.size),
+                                font_weight: if st.bold || is_header { 700 } else { 400 },
+                                font_italic: st.italic,
+                                color,
+                                mono: r.mono,
+                                strike: st.strike,
+                                underline: st.link.is_some(),
+                                src_start: ss,
+                                src_end: se,
+                                clip_w: len(col_w[ci]),
+                            });
+                        }
                     }
                 }
                 // vertical grid lines at column boundaries

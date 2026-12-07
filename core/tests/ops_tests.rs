@@ -1901,3 +1901,22 @@ fn enter_continues_html_and_footnote_blocks_with_single_newline() {
     let (s, _) = run("[^1]: note text\n", 6, |e| e.newline());
     assert_eq!(s, "[^1]: \nnote text\n");
 }
+
+#[test]
+fn inline_toggle_styles_table_cells_not_pipes() {
+    // select-all + bold over a doc containing a table: cells get **...**,
+    // the table structure (pipes/delimiter) is untouched, and code blocks
+    // are skipped entirely
+    let src = "| h |\n|---|\n| a |\n\n```\ncode\n```\n";
+    let (s, _) = run(src, 0, |e| {
+        e.sel = Selection::range(0, e.source().len());
+        e.toggle_strong();
+    });
+    assert!(s.contains("| **h** |"), "{s:?}");
+    assert!(s.contains("| **a** |"), "{s:?}");
+    assert!(s.contains("|---|"), "delimiter intact: {s:?}");
+    assert!(s.contains("```\ncode\n```"), "code block not styled: {s:?}");
+    // and the table still parses as a table
+    let parsed = slint_markdown_core::parse::parse(&s);
+    assert!(matches!(parsed.blocks[0].kind, slint_markdown_core::model::BlockKind::Table { .. }), "still a table: {s:?}");
+}

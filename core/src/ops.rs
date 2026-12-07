@@ -1242,11 +1242,38 @@ pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: Mar
                 bis.push(i);
             }
         }
-        if bis.len() > 1 {
+        let any_table = bis.iter().any(|&bi| matches!(ctx.parsed.blocks[bi].kind, BlockKind::Table { .. }));
+        if bis.len() > 1 || any_table {
             // per-block application, last-to-first so original offsets stay valid
             let mut all_edits: Vec<(usize, usize, usize)> = Vec::new();
             for &bi in bis.iter().rev() {
                 let b = &ctx.parsed.blocks[bi];
+                // never style inside code blocks or raw HTML — both are literal
+                if matches!(b.kind, BlockKind::CodeBlock { .. } | BlockKind::Html) {
+                    continue;
+                }
+                // a table is styled CELL by CELL: wrapping the raw range would
+                // put markers around the pipes/delimiter and destroy the table
+                if matches!(b.kind, BlockKind::Table { .. }) {
+                    if let Some(grid) = table::parse_table(&ctx.src, b) {
+                        let mut cells: Vec<(usize, usize)> = Vec::new();
+                        for row in &grid.rows {
+                            for cell in row {
+                                let cs = cell.content.start.max(s);
+                                let ce = cell.content.end.min(e);
+                                if cs < ce {
+                                    cells.push((cs, ce));
+                                }
+                            }
+                        }
+                        for (cs, ce) in cells.iter().rev() {
+                            let (_, _, edits) = toggle_marker_range(doc, *cs, *ce, marker, kind, ctx);
+                            all_edits.extend(edits);
+                            ctx.refresh(doc);
+                        }
+                        continue;
+                    }
+                }
                 let first_line = b.lines.first().cloned().unwrap_or(b.range.clone());
                 let last_line = b.lines.last().cloned().unwrap_or(b.range.clone());
                 let first_le = line_end_no_nl(&ctx.src, &first_line);
