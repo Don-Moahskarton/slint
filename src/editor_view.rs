@@ -1723,7 +1723,13 @@ impl Controller {
     /// constructs, dragged image data becomes a data: URI image, and plain
     /// text (e.g. a URL dragged from a browser) is inserted — URLs as links.
     pub fn drop_at(&mut self, cx: f32, cy: f32, data: &slint::DataTransfer, ui: &AppWindow) {
-        let mut off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
+        let hit = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
+        // dropping onto an active selection REPLACES it (web-editor behavior)
+        let mut off = hit;
+        if self.ed.sel.start() != self.ed.sel.end() && hit >= self.ed.sel.start() && hit <= self.ed.sel.end() {
+            off = self.ed.sel.start();
+            self.ed.backspace(); // deletes the selection, collapses the caret
+        }
         // never drop into the middle of a concealed construct (image/link
         // markup): dropping onto one appends after it, like web editors
         if let Some((_, cr, _, _)) = self.ed.link_at_offset(off) {

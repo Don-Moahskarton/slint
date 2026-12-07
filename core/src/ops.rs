@@ -188,7 +188,22 @@ pub fn move_left(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) 
         sel.collapse(sel.start());
         return;
     }
-    let h = prev_visible(doc, ctx, sel.head);
+    let from = sel.head;
+    let mut h = prev_visible(doc, ctx, from);
+    if select {
+        // extending a selection leftwards must not swallow a concealed run
+        // into the range: stop at the run's END (its visible side) when the
+        // previous grapheme lands inside it
+        let q = doc.text.prev_grapheme_boundary(from);
+        if q < from {
+            let ranges = conceal_at(ctx, q);
+            if let Some(r) = ranges.iter().find(|r| r.start <= q && q < r.end) {
+                if r.end < from {
+                    h = r.end;
+                }
+            }
+        }
+    }
     sel.head = h;
     if !select {
         sel.anchor = h;
@@ -200,7 +215,22 @@ pub fn move_right(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool)
         sel.collapse(sel.end());
         return;
     }
-    let h = next_visible(doc, ctx, sel.head);
+    let from = sel.head;
+    let mut h = next_visible(doc, ctx, from);
+    if select {
+        // extending a selection rightwards must not swallow a concealed run
+        // into the range: stop at the run's START (its visible side) when the
+        // next grapheme lands inside it
+        let q = doc.text.next_grapheme_boundary(from);
+        if q > from && q < h {
+            let ranges = conceal_at(ctx, q);
+            if let Some(r) = ranges.iter().find(|r| r.start <= q && q < r.end) {
+                if r.start > from {
+                    h = r.start;
+                }
+            }
+        }
+    }
     sel.head = h;
     if !select {
         sel.anchor = h;
@@ -1281,17 +1311,27 @@ fn toggle_marker_range(
     // unwrap if the selection is immediately surrounded by the marker, OR
     // if the selection itself is the whole construct including its markers
     // (boundary guards: with multibyte text, s-mlen can land mid-char)
+    // a marker char adjacent to another marker char is part of a LONGER run
+    // (`**`), not a single-marker delimiter — don't unwrap across it (that
+    // would turn `**bold**` + italic into `*bold*`, losing the bold)
+    let mc = marker.as_bytes()[0];
+    let not_run_before = |at: usize| at == 0 || src.as_bytes()[at - 1] != mc;
+    let not_run_after = |at: usize| at >= src.len() || src.as_bytes()[at] != mc;
     let outer = s >= mlen
         && e + mlen <= src.len()
         && src.is_char_boundary(s - mlen)
         && src.is_char_boundary(e + mlen)
         && &src[s - mlen..s] == marker
-        && &src[e..e + mlen] == marker;
+        && &src[e..e + mlen] == marker
+        && not_run_before(s - mlen)
+        && not_run_after(e + mlen);
     let inner = e - s >= 2 * mlen
         && src.is_char_boundary(s + mlen)
         && src.is_char_boundary(e - mlen)
         && &src[s..s + mlen] == marker
-        && &src[e - mlen..e] == marker;
+        && &src[e - mlen..e] == marker
+        && not_run_after(s + mlen)
+        && not_run_before(e - mlen);
     if outer {
         doc.delete(e..e + mlen);
         doc.delete(s - mlen..s);
@@ -1378,7 +1418,30 @@ pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: Mar
             ctx.refresh(doc);
             return;
         }
-        let (ns, ne, _edits) = toggle_marker_range(doc, s, e, marker, kind, ctx);
+        // single block: clamp the range to the block's visible content so a
+        // selection covering the whole line never wraps the concealed prefix
+        // (heading `# `, list marker, quote `> `) — same rule as the
+        // multi-block path above
+        let (_, b) = ctx.block_at(s);
+        let first_line = b.lines.first().cloned().unwrap_or(b.range.clone());
+        let last_line = b.lines.last().cloned().unwrap_or(b.range.clone());
+        let first_le = line_end_no_nl(&ctx.src, &first_line);
+        let last_le = line_end_no_nl(&ctx.src, &last_line);
+        let prefix = scan_line_prefix(&ctx.src, first_line.start, first_le);
+        let mut bs = s.max(b.range.start);
+        let mut be = e.min(b.range.end);
+        if bs <= prefix.range.start {
+            bs = prefix.range.end;
+        }
+        if be >= b.range.end || be > last_le {
+            be = last_le;
+        }
+        if bs >= be {
+            *sel = Selection::range(s, e);
+            ctx.refresh(doc);
+            return;
+        }
+        let (ns, ne, _edits) = toggle_marker_range(doc, bs, be, marker, kind, ctx);
         *sel = Selection::range(ns, ne);
     } else {
         // empty selection: unwrap the construct containing the caret, else
@@ -1439,6 +1502,48 @@ pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCt
     let (s, e) = (sel.start(), sel.end());
     if s != e {
         let (_, block) = ctx.block_at(s);
+        // a table is linked CELL by CELL: wrapping a range that spans pipes
+        // would put raw `|` inside the link text and re-split the row
+        if matches!(block.kind, BlockKind::Table { .. }) {
+            if let Some(grid) = table::parse_table(&ctx.src, &block) {
+                let mut cells: Vec<(usize, usize)> = Vec::new();
+                for row in &grid.rows {
+                    for cell in row {
+                        let cs = cell.content.start.max(s);
+                        let ce = cell.content.end.min(e);
+                        if cs < ce {
+                            cells.push((cs, ce));
+                        }
+                    }
+                }
+                if !cells.is_empty() {
+                    let tail = format!("]({})", escape_unescaped_pipes(url));
+                    let mut edits: Vec<(usize, usize, usize)> = Vec::new();
+                    // last-to-first so earlier offsets stay valid
+                    for (cs, ce) in cells.iter().rev() {
+                        // refuse sub-ranges that partially overlap an existing
+                        // link/image construct in this cell
+                        let (_, cb) = ctx.block_at(*cs);
+                        let hits = cb.markers.iter().any(|m| {
+                            (m.kind == MarkerKind::Link || m.kind == MarkerKind::Image)
+                                && m.construct.start < *ce
+                                && m.construct.end > *cs
+                        });
+                        if hits {
+                            continue;
+                        }
+                        doc.insert(*ce, &tail);
+                        doc.insert(*cs, "[");
+                        edits.push((*ce, 0, tail.len()));
+                        edits.push((*cs, 0, 1));
+                    }
+                    sel.anchor = map_point(sel.anchor, &edits);
+                    sel.head = map_point(sel.head, &edits);
+                    ctx.refresh(doc);
+                    return;
+                }
+            }
+        }
         let is_link_text = block.markers.iter().any(|m| {
             m.kind == MarkerKind::Link
                 && m.construct.start <= s
