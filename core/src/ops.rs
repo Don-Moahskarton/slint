@@ -697,7 +697,30 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             renumber_list(doc, sel, ctx, bi);
         }
         BlockKind::Heading { level } => {
-            if caret >= le {
+            if lines.len() > 1 {
+                // SETEXT heading (title line + `===`/`---` underline). Enter
+                // must never split the underline into an ATX marker (that
+                // would leave a dangling underline): mid-title Enter splits
+                // into TWO setext headings (the first half gets a fresh
+                // underline of matching length; the original underline serves
+                // the second half); Enter at the title end or on the
+                // underline line ends the heading into a new paragraph.
+                if li == 0 && caret < le {
+                    let title_len = caret.saturating_sub(content_start);
+                    let underline = "=".repeat(title_len.max(1));
+                    doc.insert(at, &format!("{close_ins}\n{underline}\n\n{open_ins}"));
+                    sel.collapse(at + close_ins.len() + 1 + underline.len() + 2 + open_ins.len());
+                } else {
+                    let mut at2 = block.range.end;
+                    let src = &ctx.src;
+                    if at2 > 0 && src.as_bytes().get(at2 - 1) != Some(&b'\n') {
+                        doc.insert(at2, "\n");
+                        at2 += 1;
+                    }
+                    doc.insert(at2, &format!("{close_ins}\n{open_ins}"));
+                    sel.collapse(at2 + close_ins.len() + 1 + open_ins.len());
+                }
+            } else if caret >= le {
                 // Enter at the END of a heading ends it: the new line is a
                 // PARAGRAPH — a paragraph break needs a blank line, so insert
                 // two newlines (the renderer collapses runs of blank lines)
@@ -876,6 +899,19 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
 
     let has_marker = prefix.tokens.iter().any(|t| !matches!(t, PrefixToken::Indent(_)));
     if caret == line.start {
+        // Backspace at the start of a RULE line removes the whole rule
+        // (un-format), instead of merging into the previous line
+        if let BlockKind::Rule { marker } = &block.kind {
+            let start = marker.start.min(line.start);
+            let mut end = block.range.end;
+            if ctx.src.as_bytes().get(end) == Some(&b'\n') {
+                end += 1;
+            }
+            doc.delete(start..end);
+            ctx.refresh(doc);
+            sel.collapse(start.min(doc.text.len()));
+            return;
+        }
         // setext heading: Backspace at the title's start removes the
         // underline line (un-setext), turning the block back into a paragraph
         if matches!(block.kind, BlockKind::Heading { .. })
@@ -926,6 +962,29 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             return;
         }
         // previous char is not a newline (shouldn't happen at line start) — fall through to grapheme delete
+    }
+
+    // Backspace anywhere inside a footnote definition's concealed
+    // `[^label]: ` prefix (Home lands past it) removes the whole prefix,
+    // turning the def line into a plain paragraph
+    if matches!(block.kind, BlockKind::FootnoteDef { .. }) && li == 0 {
+        let mut del_end = line.start;
+        for m in &block.markers {
+            if m.kind == MarkerKind::Footnote && m.range.start >= line.start && m.range.end <= le + 1 {
+                del_end = del_end.max(m.range.end);
+            }
+        }
+        // swallow the whitespace after `]:` too
+        let b = ctx.src.as_bytes();
+        while del_end < le && matches!(b.get(del_end), Some(b' ') | Some(b'\t')) {
+            del_end += 1;
+        }
+        if del_end > line.start && caret <= del_end {
+            doc.delete(line.start..del_end);
+            ctx.refresh(doc);
+            sel.collapse(line.start);
+            return;
+        }
     }
 
     if caret == content_start && !prefix.tokens.is_empty() {

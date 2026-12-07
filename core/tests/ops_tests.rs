@@ -2036,3 +2036,23 @@ fn intraword_star_emphasis_toggle_roundtrip() {
     ed.toggle_strong();
     assert_eq!(ed.source(), "foobarbaz\n");
 }
+
+#[test]
+fn setext_enter_never_dangles_underline() {
+    // mid-title: two setext headings, both underlines intact
+    let (s, _) = run("Title line\n==========\n\nbody\n", 5, |e| e.newline());
+    assert_eq!(s, "Title\n=====\n\n line\n==========\n\nbody\n");
+    // title end: blank line after the whole heading block
+    let (s2, _) = run("Title line\n==========\n\nbody\n", 10, |e| e.newline());
+    assert_eq!(s2, "Title line\n==========\n\n\nbody\n");
+    // on the underline line: same
+    let (s3, _) = run("Title line\n==========\n\nbody\n", 11, |e| e.newline());
+    assert_eq!(s3, "Title line\n==========\n\n\nbody\n");
+}
+
+#[test]
+fn backspace_at_rule_start_removes_rule() {
+    let (s, sel) = run("para\n\n---\n\nafter\n", 6, |e| e.backspace());
+    assert_eq!(s, "para\n\nafter\n");
+    assert_eq!(sel, Selection::caret(6));
+}
