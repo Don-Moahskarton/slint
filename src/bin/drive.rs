@@ -758,6 +758,16 @@ fn main() {
                 }
                 println!("expecthover ok: interactive={got}");
             }
+            "expecttip" => {
+                // expecttip <substr...>: the hover tooltip must contain substr
+                let want = parts[1..].join(" ");
+                let got = app.get_editor_hover_tip().to_string();
+                if !got.contains(&want) {
+                    eprintln!("EXPECT FAILED: hover-tip = {got:?}, wanted to contain {want:?}");
+                    std::process::exit(1);
+                }
+                println!("expecttip ok: {got:?}");
+            }
             "dblclick2" => {
                 let block: i32 = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
                 let x: f32 = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(10.0);
