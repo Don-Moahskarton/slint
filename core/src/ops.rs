@@ -716,9 +716,24 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                         }
                         i += 1;
                     }
-                    if cols >= 2 {
+                    // cells = unescaped pipe count, minus one when the line
+                    // ends with a closing pipe (a line without a trailing
+                    // pipe still has a final cell after the last pipe)
+                    let mut end = le;
+                    while end > content_start && (b[end - 1] == b' ' || b[end - 1] == b'\t') {
+                        end -= 1;
+                    }
+                    let mut tbs = 0;
+                    let mut tj = end - 1;
+                    while tj > content_start && b[tj - 1] == 92u8 {
+                        tbs += 1;
+                        tj -= 1;
+                    }
+                    let trailing_pipe = end > content_start && b[end - 1] == b'|' && tbs % 2 == 0;
+                    let cells = if trailing_pipe { cols.saturating_sub(1) } else { cols };
+                    if cells >= 2 {
                         let mut delim = String::from("|");
-                        for _ in 1..cols {
+                        for _ in 0..cells {
                             delim.push_str("---|");
                         }
                         doc.insert(at, "\n");
