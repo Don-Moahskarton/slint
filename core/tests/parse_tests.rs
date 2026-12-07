@@ -607,3 +607,23 @@ fn checked_task_item_text_is_struck() {
     let open = doc.blocks.iter().find(|b| matches!(&b.kind, BlockKind::ListItem { kind: ListKind::Task { checked: false }, .. })).unwrap();
     assert!(open.inlines.iter().all(|sp| !sp.style.strike), "unchecked item not struck");
 }
+
+#[test]
+fn email_autolinks_visual_only() {
+    // GFM email autolink: a.b@example.com becomes a mailto: link, source intact
+    let src = "mail a.b@example.com or x@y.co.uk today\n";
+    let doc = parse(src);
+    let mails: Vec<_> = doc.blocks[0]
+        .inlines
+        .iter()
+        .filter(|sp| sp.style.link.is_some() && src[sp.range.clone()].contains('@'))
+        .map(|sp| sp.range.clone())
+        .collect();
+    assert_eq!(mails.len(), 2, "two emails: {:?}", mails);
+    assert_eq!(&src[mails[0].clone()], "a.b@example.com");
+    assert_eq!(&src[mails[1].clone()], "x@y.co.uk");
+    assert_eq!(doc.link_urls.get(&mails[0].start).map(|s| s.as_str()), Some("mailto:a.b@example.com"));
+    // not an email: no @ -> plain
+    let doc2 = parse("plain text here\n");
+    assert!(doc2.blocks[0].inlines.iter().all(|sp| sp.style.link.is_none()));
+}

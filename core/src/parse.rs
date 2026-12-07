@@ -1022,13 +1022,21 @@ impl<'a> ParserState<'a> {
                 .map(|sp| sp.range.clone())
                 .chain(b.markers.iter().map(|m| m.construct.clone()))
                 .collect();
-            for url_range in autolink_urls(src, b.range.clone()) {
+            let mut found = autolink_urls(src, b.range.clone());
+            found.extend(autolink_emails(src, b.range.clone()));
+            for url_range in found {
                 // skip anything inside an existing link/image/code/html construct
                 if occupied.iter().any(|o| o.start < url_range.end && url_range.start < o.end) {
                     continue;
                 }
                 let raw = src[url_range.clone()].to_string();
-                let url = if raw.starts_with("www.") { format!("https://{raw}") } else { raw };
+                let url = if raw.contains('@') {
+                    format!("mailto:{raw}")
+                } else if raw.starts_with("www.") {
+                    format!("https://{raw}")
+                } else {
+                    raw
+                };
                 b.inlines.push(InlineSpan {
                     range: url_range.clone(),
                     style: Style { link: Some(url_range.clone()), ..Default::default() },
@@ -1046,6 +1054,63 @@ impl<'a> ParserState<'a> {
             link_urls: std::mem::take(&mut self.link_urls),
         }
     }
+}
+
+/// Find bare email ranges (GFM autolink extension: `local@domain.tld`)
+/// within `range`. The local part and domain must not be preceded/followed
+/// by word characters, and the domain must have a dot with an alpha TLD.
+fn autolink_emails(src: &str, range: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>> {
+    let b = src.as_bytes();
+    let mut out = Vec::new();
+    let mut a = range.start;
+    while a < range.end {
+        if b[a] != b'@' {
+            a += 1;
+            continue;
+        }
+        // local part: scan back over [A-Za-z0-9._%+-]
+        let mut ls = a;
+        while ls > range.start {
+            let c = b[ls - 1];
+            if c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'%' | b'+' | b'-') {
+                ls -= 1;
+            } else {
+                break;
+            }
+        }
+        if ls == a || ls > range.start && b[ls - 1] == b'@' {
+            a += 1;
+            continue;
+        }
+        // domain: scan forward over [A-Za-z0-9.-]
+        let mut de = a + 1;
+        while de < range.end {
+            let c = b[de];
+            if c.is_ascii_alphanumeric() || c == b'.' || c == b'-' {
+                de += 1;
+            } else {
+                break;
+            }
+        }
+        let domain = &src[a + 1..de];
+        // trim trailing dots/hyphens; require a dot + alpha TLD of 2+
+        let dom = domain.trim_end_matches(['.', '-']);
+        let tld_ok = match dom.rfind('.') {
+            Some(i) => {
+                let tld = &dom[i + 1..];
+                tld.len() >= 2 && tld.bytes().all(|c| c.is_ascii_alphabetic())
+            }
+            None => false,
+        };
+        let new_end = a + 1 + dom.len();
+        if ls < a && tld_ok && new_end > a + 1 {
+            out.push(ls..new_end);
+            a = new_end;
+        } else {
+            a += 1;
+        }
+    }
+    out
 }
 
 /// Find bare-URL ranges (GFM autolink extension style) within `range`:

@@ -2627,7 +2627,13 @@ pub fn insert_char_paired(doc: &mut Doc, sel: &mut Selection, ch: char, ctx: &mu
         None => true,
         Some(nb) => {
             let nc = nb as char;
-            nc.is_whitespace() || PAIRS.iter().any(|(_, c)| *c as u8 == nb) || nc == ch && ch == '"' || nc == ch && ch == '\''
+            // brackets pair before a word char too (Typora: `a(` -> `a()`),
+            // quotes keep their conservative rule
+            if matches!(ch, '(' | '[' | '{') && nc.is_ascii_alphanumeric() {
+                true
+            } else {
+                nc.is_whitespace() || PAIRS.iter().any(|(_, c)| *c as u8 == nb) || nc == ch && ch == '"' || nc == ch && ch == '\''
+            }
         }
     };
     // quotes only pair after whitespace/start/an opener (avoid "don't")
@@ -2690,7 +2696,21 @@ pub fn maybe_autolink(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     let is_url = (word.starts_with("https://") || word.starts_with("http://"))
         && word.len() > 8
         || word.starts_with("www.") && word.len() > 4;
-    if !is_url || word.contains('[') || word.contains(']') || word.contains('(') {
+    // GFM email autolink: local@domain.tld
+    let is_email = {
+        let at = word.find('@');
+        match at {
+            Some(i) if i > 0 => {
+                let dom = &word[i + 1..];
+                match dom.rfind('.') {
+                    Some(d) => dom[d + 1..].len() >= 2 && dom[d + 1..].bytes().all(|c| c.is_ascii_alphabetic()),
+                    None => false,
+                }
+            }
+            _ => false,
+        }
+    };
+    if (!is_url && !is_email) || word.contains('[') || word.contains(']') || word.contains('(') {
         return;
     }
     // already inside a link or code span? (a bare-URL autolink marker has the
@@ -2704,7 +2724,9 @@ pub fn maybe_autolink(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     if find_construct(&block.markers, MarkerKind::Code, start).is_some() {
         return;
     }
-    let href = if word.starts_with("www.") {
+    let href = if word.contains('@') {
+        format!("mailto:{word}")
+    } else if word.starts_with("www.") {
         format!("https://{word}")
     } else {
         word.to_string()
