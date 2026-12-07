@@ -265,9 +265,13 @@ fn scan_list_marker(src: &str, mut pos: usize, end: usize) -> Option<(ByteRange,
     }
     let start = pos;
     let kind;
+    // CommonMark: a list marker is valid when followed by a space/tab OR
+    // directly by the end of the line ("-" / "1." alone are empty items)
     if (bytes[pos] == b'-' || bytes[pos] == b'+' || bytes[pos] == b'*')
-        && pos + 1 < end
-        && (bytes[pos + 1] == b' ' || bytes[pos + 1] == b'\t')
+        && (pos + 1 >= end
+            || is_nl(bytes[pos + 1])
+            || bytes[pos + 1] == b' '
+            || bytes[pos + 1] == b'\t')
     {
         pos += 1;
         kind = ListKind::Bullet;
@@ -284,7 +288,7 @@ fn scan_list_marker(src: &str, mut pos: usize, end: usize) -> Option<(ByteRange,
         if p >= end || (bytes[p] != b'.' && bytes[p] != b')') {
             return None;
         }
-        if p + 1 >= end || (bytes[p + 1] != b' ' && bytes[p + 1] != b'\t' && !is_nl(bytes[p + 1])) {
+        if p + 1 < end && bytes[p + 1] != b' ' && bytes[p + 1] != b'\t' && !is_nl(bytes[p + 1]) {
             return None;
         }
         let n: u32 = src[digit_start..p].parse().ok()?;

@@ -502,3 +502,49 @@ fn fence_inside_list_item_is_its_own_indented_block() {
     // paragraph after the list is intact
     assert!(doc.blocks.iter().any(|b| matches!(b.kind, BlockKind::Paragraph) && src[b.range.start..b.range.end].contains("after")));
 }
+
+#[test]
+fn eol_list_markers_are_concealed_and_typed() {
+    // A list marker directly at end-of-line is a valid (empty) item in
+    // CommonMark; pulldown emits the item, so our marker scan must too —
+    // otherwise the raw "-" / "1." paints (single-surface violation) and an
+    // ordered item mis-kinds as Bullet.
+    let src = "-\n1.\n2)\n+\n";
+    let doc = parse(src);
+    let items: Vec<&Block> = doc.blocks.iter().filter(|b| matches!(b.kind, BlockKind::ListItem { .. })).collect();
+    assert_eq!(items.len(), 4, "all four lines are list items: {:?}", kinds(src));
+    for b in &items {
+        let (kind, marker) = match &b.kind {
+            BlockKind::ListItem { kind, marker, .. } => (kind, marker.clone()),
+            _ => unreachable!(),
+        };
+        let line = b.lines[0].clone();
+        // the marker covers the marker bytes of the line (no trailing space)
+        assert!(marker.start == line.start && marker.end >= line.start + 1,
+            "marker covers bytes: {marker:?} line {line:?} src={:?}", &src[line.start..line.end.min(src.len())]);
+        let conceal = all_conceal_ranges(b, src);
+        assert!(conceal.iter().any(|r| r.start <= marker.start && r.end >= marker.end),
+            "marker concealed for line {:?}: {conceal:?}", &src[line.clone()]);
+        match kind {
+            ListKind::Bullet => assert!(matches!(&src[marker.clone()], "-" | "+" | "*"), "bullet kind for {:?}", &src[marker.clone()]),
+            ListKind::Ordered { start, delimiter } => {
+                assert_eq!(*start, src[marker.start..marker.end].trim_end_matches(['.', ')']).parse::<u32>().unwrap());
+                assert!(matches!(delimiter, '.' | ')'));
+            }
+            ListKind::Task { .. } => panic!("bare marker must not be a task item"),
+        }
+    }
+    // "1." must be Ordered, not Bullet
+    let doc2 = parse("1.\n");
+    match &doc2.blocks[0].kind {
+        BlockKind::ListItem { kind: ListKind::Ordered { start: 1, delimiter: '.' }, marker, .. } => {
+            assert_eq!(marker.clone(), 0..2);
+        }
+        other => panic!("1. must parse as ordered item, got {other:?}"),
+    }
+    // non-markers stay non-markers: "-x" and "1.5" are paragraphs
+    for src in ["-x\n", "1.5\n", "a - b\n"] {
+        let doc = parse(src);
+        assert!(doc.blocks.iter().all(|b| !matches!(b.kind, BlockKind::ListItem { .. })), "{src:?} must not be a list");
+    }
+}
