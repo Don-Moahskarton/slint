@@ -209,6 +209,15 @@ caret's own line, so raw Markdown is never visible.
 - Images: `![alt](url)` with a local/data URL renders as an inline box; raw
   `<img src=... width height>` HTML tags render as image boxes too (tag stays
   concealed, no html chip); remote URLs degrade to styled alt text (offline).
+- Images are first-class WYSIWYG objects: click selects the construct
+  (Delete removes it), and a drag handle on the selected image's
+  bottom-right corner resizes it live — the construct is rewritten to
+  `<img src alt width height>` (the only size carrier the offline renderer
+  honors; `![alt](url =WxH)` is not parsed by pulldown). One undo step.
+- Ctrl+V with a bitmap on the clipboard embeds it as a PNG data: URI
+  (arboard in the interactive app via the new `clipboard-read-image`
+  callback; unwired/empty in the headless harness). Ctrl+Shift+V stays
+  plain-text.
 - Pasting is a raw source splice: multi-line pastes never trigger autolink
   rewriting, and table row ranges from the parser are clamped to single lines
   so a ragged row never paints raw pipes. Multi-line setext titles render
@@ -239,8 +248,12 @@ caret's own line, so raw Markdown is never visible.
 
 ## 8. Non-goals / constraints
 
-Offline-only, no WebView/Electron, no remote fetches, minimal dependencies,
-Windows x64 with Git Bash, everything inside this folder. `target/` is build
+Offline-only, no WebView/Electron, no remote fetches, minimal dependencies
+(arboard added for clipboard-image paste — already in the project-local
+registry cache, build stays offline; recorded here per AGENTS.md),
+Windows x64 with Git Bash, everything inside this folder. Still non-goals:
+print/PDF, spellcheck, math rendering (degrades to labeled source), remote
+image fetch (degrades to styled alt text), soft-wrap toggle. `target/` is build
 output and safe to delete; `toolchain/` is the portable toolchain — do not
 delete if you want to keep building without re-downloading.
 

@@ -166,6 +166,12 @@ impl Editor {
         self.apply(Some(undo::keys::INSERT), |d, s, c| ops::insert_image(d, s, c, &alt, &url));
     }
 
+    pub fn set_image_size(&mut self, construct: std::ops::Range<usize>, w: u32, h: u32) {
+        self.apply(Some(undo::keys::INSERT), |d, s, c| {
+            ops::set_image_size(d, s, c, construct, w, h)
+        });
+    }
+
     pub fn newline(&mut self) {
         self.apply(Some(undo::keys::NONE), |d, s, c| ops::insert_newline(d, s, c));
     }

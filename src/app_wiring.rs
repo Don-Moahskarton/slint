@@ -62,6 +62,43 @@ pub fn wire(
             slint::SharedString::from(t.unwrap_or_default().as_str())
         });
     }
+    {
+        // Ctrl+V with a bitmap on the clipboard embeds it as a PNG data: URI
+        // (web-editor behavior). Slint's clipboard API is text-only, so read
+        // the image via arboard; empty string when there is no image (and in
+        // the headless harness, where this is not wired).
+        let app2 = app.clone_strong();
+        app.on_editor_clipboard_read_image(move || -> slint::SharedString {
+            let Ok(mut clip) = arboard::Clipboard::new() else {
+                return slint::SharedString::new();
+            };
+            let Ok(img) = clip.get_image() else {
+                return slint::SharedString::new();
+            };
+            let (w, h) = (img.width as u32, img.height as u32);
+            if w == 0 || h == 0 {
+                return slint::SharedString::new();
+            }
+            let mut out: Vec<u8> = Vec::new();
+            {
+                let mut enc = png::Encoder::new(&mut out, w, h);
+                enc.set_color(png::ColorType::Rgba);
+                enc.set_depth(png::BitDepth::Eight);
+                let Ok(mut wtr) = enc.write_header() else {
+                    return slint::SharedString::new();
+                };
+                if wtr.write_image_data(&img.bytes).is_err() {
+                    return slint::SharedString::new();
+                }
+            }
+            let uri = format!(
+                "data:image/png;base64,{}",
+                slint_markdown_core::image::base64_encode(&out)
+            );
+            let _ = app2;
+            slint::SharedString::from(uri)
+        });
+    }
 
     {
         let c = controller.clone();

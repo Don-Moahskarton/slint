@@ -42,5 +42,12 @@ png = "0.18"
 # Needed because Slint 1.19 ships no file-dialog API of its own.
 rfd = "0.15"
 
+# Clipboard IMAGE paste (Ctrl+V of a screenshot/bitmap embeds it as a PNG
+# data: URI). Slint 1.19's platform clipboard API is text-only, so the
+# interactive app reads images via arboard directly. Crate is already in the
+# project-local registry cache (transitive dep), so the build stays offline.
+# Recorded in docs/plan.md §9 per AGENTS.md.
+arboard = "3.7"
+
 [build-dependencies]
 slint-build = "1"

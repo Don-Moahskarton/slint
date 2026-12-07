@@ -2091,3 +2091,23 @@ fn shift_right_at_marker_start_does_not_cover_concealed_marker() {
     ed.move_right(true);
     assert!(ed.sel.head <= 0 + 0 || ed.sel.head == 0, "head {} must not enter the marker", ed.sel.head);
 }
+
+#[test]
+fn set_image_size_rewrites_construct() {
+    // inline image -> <img> with size
+    let mut ed = Editor::new("before ![alt text](C:/x/y.png) after\n");
+    let c = ed.source().find("![alt text]").unwrap()..ed.source().find(") after").unwrap() + 1;
+    ed.set_image_size(c.clone(), 120, 80);
+    assert_eq!(
+        ed.source(),
+        "before <img src=\"C:/x/y.png\" alt=\"alt text\" width=\"120\" height=\"80\"> after\n"
+    );
+    // undo restores the markdown form
+    ed.undo();
+    assert_eq!(ed.source(), "before ![alt text](C:/x/y.png) after\n");
+    // existing <img> tag gets new size
+    let mut ed = Editor::new("a <img src=\"C:/x/y.png\" width=\"10\"> b\n");
+    let c = ed.source().find("<img").unwrap()..ed.source().find("> b").unwrap() + 1;
+    ed.set_image_size(c, 50, 40);
+    assert_eq!(ed.source(), "a <img src=\"C:/x/y.png\" alt=\"\" width=\"50\" height=\"40\"> b\n");
+}

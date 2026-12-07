@@ -382,6 +382,68 @@ pub fn insert_image(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, alt: &s
     ctx.refresh(doc);
 }
 
+/// Resize an image construct to `w`x`h` pixels. An inline `![alt](url)`
+/// becomes `<img src alt width height>` (the only size carrier the renderer
+/// honors — pulldown does not parse a `=WxH` suffix); an existing `<img>`
+/// tag gets its width/height rewritten. Reference-style images (`![alt][r]`)
+/// are left unchanged. One undo step.
+pub fn set_image_size(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, construct: ByteRange, w: u32, h: u32) {
+    let src = ctx.src.clone();
+    if construct.start >= construct.end || construct.end > src.len() {
+        return;
+    }
+    let text = src[construct.clone()].to_string();
+    let esc = |v: &str| v.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
+    let new: String = if let Some((alt_range, url)) = crate::model::construct_parts(&src, &construct) {
+        let alt = esc(&src[alt_range]);
+        let url = esc(&url);
+        format!("<img src=\"{url}\" alt=\"{alt}\" width=\"{w}\" height=\"{h}\">")
+    } else if text.trim_start().starts_with('<') {
+        match crate::image::parse_img_tag(&text) {
+            Some((u, _, _)) => {
+                // keep the alt if present in the tag
+                let alt = if let Some(a) = extract_attr(&text, "alt") { esc(&a) } else { String::new() };
+                format!("<img src=\"{}\" alt=\"{alt}\" width=\"{w}\" height=\"{h}\">", esc(&u))
+            }
+            None => return,
+        }
+    } else {
+        return; // reference-style image or unknown: leave unchanged
+    };
+    doc.replace(construct.clone(), &new);
+    sel.collapse(construct.start + new.len());
+    ctx.refresh(doc);
+}
+
+/// Extract an attribute value from a raw HTML tag (double/single/unquoted).
+fn extract_attr(tag: &str, name: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let pat = format!("{name}=");
+    let i = lower.find(&pat)? + pat.len();
+    let b = tag.as_bytes();
+    let mut j = i;
+    while j < b.len() && (b[j] as char).is_whitespace() {
+        j += 1;
+    }
+    let q = b.get(j).copied();
+    if q == Some(b'"') || q == Some(b'\'') {
+        let qq = q.unwrap();
+        let vs = j + 1;
+        let mut ve = vs;
+        while ve < b.len() && b[ve] != qq {
+            ve += 1;
+        }
+        Some(tag[vs..ve].to_string())
+    } else {
+        let vs = j;
+        let mut ve = vs;
+        while ve < b.len() && !(b[ve] as char).is_whitespace() && b[ve] != b'>' {
+            ve += 1;
+        }
+        Some(tag[vs..ve].to_string())
+    }
+}
+
 /// Convert plain text to Markdown source that renders literally
 /// ("paste as plain text" / paste-without-formatting): every ASCII
 /// punctuation character that Markdown could interpret is backslash-escaped

@@ -147,6 +147,11 @@ pub struct Controller {
     /// press x, boundary content-x)) while the pointer is down on a column
     /// border; the new width is applied once on release (one undo step)
     col_resize: Option<(usize, usize, f32, f32)>,
+    /// image corner-resize drag: Some((construct start, box w, box h, press x,
+    /// press y)) while the pointer is down on an image's bottom-right handle
+    img_resize: Option<(usize, f32, f32, f32, f32)>,
+    /// live preview size while an image resize drag is in progress
+    img_resize_preview: Option<(usize, u32, u32)>,
     /// right-click context menu open
     ctx_visible: bool,
     /// current hover tooltip text ("" = none)
@@ -248,6 +253,33 @@ fn clipboard_get(ui: &AppWindow) -> Option<String> {
     }
 }
 
+/// End offset of the image construct starting at `start` (`![alt](url)` or
+/// `<img ...>`), for the resize op.
+fn construct_end_at(src: &str, start: usize) -> usize {
+    let b = src.as_bytes();
+    if b.get(start) == Some(&b'!') || b.get(start) == Some(&b'[') {
+        let mut i = start;
+        while i < src.len() {
+            if b[i] == b')' {
+                return i + 1;
+            }
+            i += 1;
+        }
+        src.len()
+    } else if b.get(start) == Some(&b'<') {
+        let mut i = start;
+        while i < src.len() {
+            if b[i] == b'>' {
+                return i + 1;
+            }
+            i += 1;
+        }
+        src.len()
+    } else {
+        start
+    }
+}
+
 /// Encode a dragged `slint::Image` as a PNG data: URI (offline-safe embedding).
 fn image_to_data_uri(img: &slint::Image) -> Option<String> {
     let rgb = img.to_rgb8()?;
@@ -331,6 +363,8 @@ impl Controller {
             drag_src: None,
             dragged: false,
             col_resize: None,
+            img_resize: None,
+            img_resize_preview: None,
             ctx_visible: false,
             hover_tip: String::new(),
             pal: Palette::light(),
@@ -420,7 +454,7 @@ impl Controller {
             let mut h = 0.0f32;
             let paint = self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
                 h = bl.height;
-                paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel, table_metrics[i].as_ref())
+                paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel, table_metrics[i].as_ref(), self.img_resize_preview)
             });
             let mut paint = paint;
             paint.h = h;
@@ -937,6 +971,17 @@ impl Controller {
                 return EventResult::Accept;
             }
             if is_ci(Key::V) {
+                // an image on the clipboard pastes as an embedded PNG data URI
+                // (Ctrl+Shift+V plain-text paste keeps the text path)
+                if !shift {
+                    let img_uri = ui.invoke_editor_clipboard_read_image();
+                    if !img_uri.is_empty() {
+                        self.ed.insert_image("image", &img_uri.to_string());
+                        self.reproject(ui);
+                        ui.invoke_editor_focus();
+                        return EventResult::Accept;
+                    }
+                }
                 if let Some(t) = clipboard_get(ui) {
                     if !t.is_empty() {
                         // Ctrl+Shift+V: paste as plain text — escape Markdown
@@ -1592,6 +1637,44 @@ impl Controller {
         })
     }
 
+    /// The bottom-right resize handle of the image box at (cx, cy):
+    /// Some((construct range, box w, box h)). Handles both `![..](..)`
+    /// constructs and `<img>` tags.
+    fn image_handle_at(&mut self, cx: f32, cy: f32) -> Option<(std::ops::Range<usize>, f32, f32)> {
+        let (bi, x, y) = self.block_at_point(cx, cy)?;
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let font = self.font.clone();
+        let block = parsed.blocks[bi].clone();
+        let layout_w = block_layout_w(self.content_width, &block);
+        self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+            for im in &bl.image_boxes {
+                let in_handle = x >= im.x + im.w - 11.0
+                    && x <= im.x + im.w + 5.0
+                    && y >= im.y + im.h - 11.0
+                    && y <= im.y + im.h + 5.0;
+                if !in_handle {
+                    continue;
+                }
+                let src_off = bl.disp_to_src.get(im.disp).copied().unwrap_or(block.range.start);
+                let cr = block
+                    .markers
+                    .iter()
+                    .find(|m| {
+                        let is_img = m.kind == slint_markdown_core::model::MarkerKind::Image
+                            || (m.kind == slint_markdown_core::model::MarkerKind::Html
+                                && slint_markdown_core::image::parse_img_tag(&src[m.range.clone()]).is_some());
+                        is_img && m.construct.start <= src_off && src_off <= m.construct.end
+                    })
+                    .map(|m| m.construct.clone());
+                if let Some(cr) = cr {
+                    return Some((cr, im.w, im.h));
+                }
+            }
+            None
+        })
+    }
+
     fn interactive_at(&mut self, cx: f32, cy: f32) -> bool {
         if self.task_checkbox_hit(cx, cy).is_some() {
             return true;
@@ -1644,6 +1727,17 @@ impl Controller {
             self.reproject(ui);
             ui.invoke_editor_focus();
             return;
+        }
+        // grabbing an image's bottom-right handle starts a resize drag
+        // (applied once on release, one undo step)
+        if !shift && !ctrl && click_count == 1 {
+            if let Some((cr, bw, bh)) = self.image_handle_at(cx, cy) {
+                self.ed.sel = Selection::range(cr.start, cr.end);
+                self.img_resize = Some((cr.start, bw, bh, cx, cy));
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return;
+            }
         }
         // clicking a rendered image selects the whole image construct
         // (web-editor behavior: Delete/Backspace then removes it)
@@ -1966,6 +2060,14 @@ impl Controller {
             y = new_vp + edge;
         }
         let doc_end = self.ed.source().len();
+        // image-resize drag: preview the new size (aspect kept), apply on release
+        if let Some((cstart, bw, bh, pcx, _pcy)) = self.img_resize {
+            let nw = (bw + (x - pcx)).max(24.0);
+            let nh = (nw * bh / bw.max(1.0)).max(18.0);
+            self.img_resize_preview = Some((cstart, nw.round() as u32, nh.round() as u32));
+            self.reproject(ui);
+            return;
+        }
         // column-resize drag: track the boundary position, apply on release
         if self.col_resize.is_some() {
             return;
@@ -1990,6 +2092,22 @@ impl Controller {
     /// step); if the pointer never moved, collapse the caret to the press
     /// point (plain click inside a selection).
     pub fn release_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
+        // image-resize drag finished: rewrite the construct with the new size
+        if let Some((cstart, _bw, _bh, pcx, _pcy)) = self.img_resize.take() {
+            let preview = self.img_resize_preview.take();
+            if let Some((_, w, h)) = preview {
+                if (cx - pcx).abs() > 2.0 {
+                    let src = self.ed.source();
+                    let end = construct_end_at(&src, cstart);
+                    if end > cstart {
+                        self.ed.set_image_size(cstart..end, w, h);
+                    }
+                }
+            }
+            self.reproject(ui);
+            ui.invoke_editor_focus();
+            return;
+        }
         // column-resize drag finished: apply the new width of the column left
         // of the grabbed boundary (as padding spaces in every cell of it)
         if let Some((bi, ci, press_cx, bx)) = self.col_resize.take() {
@@ -2757,6 +2875,7 @@ fn paint_block(
     pal: &Palette,
     sel: &slint_markdown_core::doc::Selection,
     tmet: Option<&TableMetrics>,
+    img_preview: Option<(usize, u32, u32)>,
 ) -> BlockPaint {
     let bstart = block.range.start;
     let mut runs: Vec<MdRun> = Vec::new();
@@ -2764,19 +2883,35 @@ fn paint_block(
     for im in &bl.image_boxes {
         if let Some(img) = slint_image_for(&im.url) {
             // the image's source construct: map the box's display offset back
-            // to source and find the Image marker covering it
+            // to source and find the Image marker (or <img> tag) covering it
             let src_off = bl.disp_to_src.get(im.disp).copied().unwrap_or(bstart);
-            let selected = block
+            let construct = block
                 .markers
                 .iter()
-                .find(|m| m.kind == slint_markdown_core::model::MarkerKind::Image && m.construct.start <= src_off && src_off <= m.construct.end)
-                .map(|m| sel.start() <= m.construct.start && sel.end() >= m.construct.end)
+                .find(|m| {
+                    let is_img = m.kind == slint_markdown_core::model::MarkerKind::Image
+                        || (m.kind == slint_markdown_core::model::MarkerKind::Html
+                            && slint_markdown_core::image::parse_img_tag(&src[m.range.clone()]).is_some());
+                    is_img && m.construct.start <= src_off && src_off <= m.construct.end
+                })
+                .map(|m| m.construct.clone());
+            let selected = construct
+                .as_ref()
+                .map(|c| sel.start() <= c.start && sel.end() >= c.end)
                 .unwrap_or(false);
+            // live preview size while a resize drag is in progress
+            let (mut w, mut h) = (im.w, im.h);
+            if let (Some((cs, pw, ph)), Some(c)) = (img_preview, construct.as_ref()) {
+                if cs == c.start {
+                    w = pw as f32;
+                    h = ph as f32;
+                }
+            }
             images.push(MdImage {
                 x: len(block_x + im.x),
                 y: len(block_y + im.y),
-                width: len(im.w),
-                height: len(im.h),
+                width: len(w),
+                height: len(h),
                 source: img,
                 selected,
             });
