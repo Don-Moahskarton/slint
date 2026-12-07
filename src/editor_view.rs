@@ -674,7 +674,9 @@ impl Controller {
         }
         if overlay_is_disp {
             let (disp, s2d, d2s) = self.eng.with_block(&src, &parsed, ab, layout_w0, &font, Some(caret), |bl| {
-                (bl.display_text.clone(), bl.src_to_disp.clone(), bl.disp_to_src.clone())
+                // disp_to_src is block-relative in the shared layout cache —
+                // rebase to global with this block's start
+                (bl.display_text.clone(), bl.src_to_disp.clone(), bl.disp_to_src.iter().map(|d| bstart + d).collect::<Vec<_>>())
             });
             atext = disp;
             self.overlay_src_to_disp = s2d;
@@ -1654,7 +1656,7 @@ impl Controller {
         self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
             for im in &bl.image_boxes {
                 if x >= im.x && x <= im.x + im.w && y >= im.y && y <= im.y + im.h {
-                    let src_off = bl.disp_to_src.get(im.disp).copied().unwrap_or(block.range.start);
+                    let src_off = block.range.start + bl.disp_to_src.get(im.disp).copied().unwrap_or(0);
                     return block
                         .markers
                         .iter()
@@ -1689,7 +1691,7 @@ impl Controller {
                 if !in_handle {
                     continue;
                 }
-                let src_off = bl.disp_to_src.get(im.disp).copied().unwrap_or(block.range.start);
+                let src_off = block.range.start + bl.disp_to_src.get(im.disp).copied().unwrap_or(0);
                 let cr = block
                     .markers
                     .iter()
@@ -2234,6 +2236,7 @@ impl Controller {
         let new = (cur + dy * max_scroll / denom).clamp(0.0, max_scroll);
         ui.set_viewport_y(len(new));
         self.reproject(ui);
+        ui.set_viewport_y(len(new)); // thumb drag is a pure scroll, not caret-clamped
     }
 
     /// Click on the scrollbar track: page up/down.
@@ -2248,6 +2251,7 @@ impl Controller {
         };
         ui.set_viewport_y(len(new));
         self.reproject(ui);
+        ui.set_viewport_y(len(new)); // track click is a pure scroll too
     }
 
     /// Zoom the editor font (Ctrl +/- , Ctrl+Shift+0 resets, toolbar A-/A+/A0).
@@ -2277,6 +2281,7 @@ impl Controller {
         let vp = (ui.get_viewport_y() as f32 - delta_y).clamp(0.0, max_scroll);
         ui.set_viewport_y(len(vp));
         self.reproject(ui); // re-cull the visible block window
+        ui.set_viewport_y(len(vp)); // a pure scroll must not be caret-clamped back
     }
 
     pub fn link_popup_applied(&mut self, url: &str, ui: &AppWindow) {
@@ -2922,7 +2927,7 @@ fn paint_block(
         if let Some(img) = slint_image_for(&im.url) {
             // the image's source construct: map the box's display offset back
             // to source and find the Image marker (or <img> tag) covering it
-            let src_off = bl.disp_to_src.get(im.disp).copied().unwrap_or(bstart);
+            let src_off = bstart + bl.disp_to_src.get(im.disp).copied().unwrap_or(0);
             let construct = block
                 .markers
                 .iter()
@@ -3021,7 +3026,7 @@ fn paint_block(
             }
             // lang label only when the open fence is concealed (otherwise the
             // revealed ```lang line already shows it)
-            let fence_concealed = matches!(&block.kind, BlockKind::CodeBlock { open_fence, .. } if bl.conceal.iter().any(|c| c.start <= open_fence.start && open_fence.end <= c.end));
+            let fence_concealed = matches!(&block.kind, BlockKind::CodeBlock { open_fence, .. } if bl.conceal.iter().any(|c| block.range.start + c.start <= open_fence.start && open_fence.end <= block.range.start + c.end));
             if !lang.is_empty() && fence_concealed {
                 decos.push(MdDeco {
                     kind: SharedString::from("text"),
@@ -3040,7 +3045,7 @@ fn paint_block(
         }
         BlockKind::Rule { marker } => {
             // draw the rule line only when the "---" marker is concealed
-            let concealed = bl.conceal.iter().any(|c| c.start <= marker.start && marker.end <= c.end);
+            let concealed = bl.conceal.iter().any(|c| bstart + c.start <= marker.start && marker.end <= bstart + c.end);
             if concealed {
                 let (_, y, _, h) = bl.caret_rect(marker.start, bstart);
                 decos.push(MdDeco {
@@ -3112,7 +3117,7 @@ fn paint_block(
                 };
                 let prefix = scan_line_prefix(src, l.start, le);
                 let Some((mrange, kind, task)) = prefix.list_marker() else { continue };
-                let concealed = bl.conceal.iter().any(|c| c.start <= mrange.start && mrange.end <= c.end);
+                let concealed = bl.conceal.iter().any(|c| bstart + c.start <= mrange.start && mrange.end <= bstart + c.end);
                 if !concealed {
                     continue;
                 }

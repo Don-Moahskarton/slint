@@ -49,14 +49,20 @@ fn parley_family(family: &str) -> FontFamily<'static> {
 /// A laid-out block ready for painting.
 pub struct BlockLayout {
     pub block_index: usize,
+    /// The block's source start this layout was built for. Layouts are cached
+    /// CONTENT-keyed (identical blocks share an entry), so the maps below are
+    /// stored BLOCK-RELATIVE and rebased via `block_start` — never assume a
+    /// shared entry carries your block's absolute offsets.
+    pub block_start: usize,
     /// Display text (source minus concealed ranges).
     pub display_text: String,
-    /// display byte offset -> global source byte offset (len = display_text.len()+1)
+    /// display byte offset -> source offset RELATIVE to block start
+    /// (len = display_text.len()+1)
     pub disp_to_src: Vec<usize>,
-    /// global source byte offset (within block) -> display byte offset
+    /// source offset relative to block start -> display byte offset
     /// (len = block content len + 1)
     pub src_to_disp: Vec<usize>,
-    /// Source ranges (global) concealed in this layout.
+    /// Concealed source ranges, RELATIVE to block start.
     pub conceal: Vec<ByteRange>,
     pub layout: Layout<Brush>,
     /// Base font used.
@@ -89,10 +95,9 @@ impl BlockLayout {
     }
 
     /// Map a display byte offset to a global source offset.
-    /// (`disp_to_src` already stores global source offsets.)
-    pub fn to_src(&self, disp: usize, _block_start: usize) -> usize {
+    pub fn to_src(&self, disp: usize, block_start: usize) -> usize {
         let d = disp.min(self.disp_to_src.len() - 1);
-        self.disp_to_src[d]
+        block_start + self.disp_to_src[d]
     }
 
     /// Caret rectangle (in block-local coordinates) for a global source offset.
@@ -839,14 +844,14 @@ fn build_block_layout(
                     // keep the line break in the display text
                     for k in 0..nl_len {
                         src_to_disp[i + k - bstart] = display_text.len();
-                        disp_to_src.push(i + k);
+                        disp_to_src.push(i + k - bstart);
                         display_text.push(bytes[i + k] as char);
                     }
                     last_visible_end = i + nl_len;
                 } else {
                     // soft break: renders as a space (continuation)
                     src_to_disp[i - bstart] = display_text.len();
-                    disp_to_src.push(i);
+                    disp_to_src.push(i - bstart);
                     display_text.push(' ');
                     last_visible_end = i + nl_len;
                     if nl_len > 1 {
@@ -869,7 +874,7 @@ fn build_block_layout(
                         }
                     }
                     for _ in 0..decoded.len() {
-                        disp_to_src.push(i);
+                        disp_to_src.push(i - bstart);
                     }
                     display_text.push_str(&decoded);
                     last_visible_end = i + elen;
@@ -884,7 +889,7 @@ fn build_block_layout(
                 if i + k - bstart <= content_len {
                     src_to_disp[i + k - bstart] = display_text.len();
                 }
-                disp_to_src.push(i);
+                disp_to_src.push(i - bstart);
             }
             display_text.push_str(ch);
             last_visible_end = i + ch_len;
@@ -895,7 +900,7 @@ fn build_block_layout(
         i += ch_len;
     }
     src_to_disp[content_len] = display_text.len();
-    disp_to_src.push(last_visible_end.max(bstart));
+    disp_to_src.push(last_visible_end.max(bstart) - bstart);
 
     // Base style by block kind.
     let (base_size, mono, bold) = match &block.kind {
@@ -996,8 +1001,10 @@ fn build_block_layout(
         image_boxes.push(ImageBox { disp: *disp, x, y, w: *w, h: *h, url: url.clone() });
     }
 
+    let conceal: Vec<ByteRange> = conceal.iter().map(|r| (r.start.saturating_sub(bstart))..(r.end.saturating_sub(bstart))).collect();
     BlockLayout {
         block_index,
+        block_start: bstart,
         display_text,
         disp_to_src,
         src_to_disp,

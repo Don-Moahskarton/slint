@@ -365,3 +365,38 @@ hello **world**
     assert!(ctx.src.starts_with("// "));
     assert_eq!(ctx.parsed.blocks.len(), blocks_before); // "// " joins the heading line? no: it becomes part of para... just check src
 }
+
+#[test]
+fn vertical_movement_advances_monotonically_across_blocks() {
+    let src = "alpha beta gamma delta epsilon zeta\n\nsecond paragraph here with more words\n\nthird paragraph line one\nthird line two\n\nfourth para\n";
+    let parsed = parse(src);
+    let font = FontSpec::sans(14.0);
+    let mut eng = LayoutEngine::new();
+    let mut sel = Selection::caret(20);
+    let mut trace = vec![sel.head];
+    for _ in 0..8 {
+        eng.with_all(src, &parsed, &font, Some(sel.head), &|_b: &slint_markdown_core::model::Block| 894.0, |layouts| {
+            move_vertical(&layouts, &parsed.blocks, src, &mut sel, false, false);
+        });
+        trace.push(sel.head);
+    }
+    
+    // must advance monotonically through blocks 36, 75, 116, 129(doc end)
+    for w in trace.windows(2) {
+        assert!(w[1] >= w[0], "down must not go back: {trace:?}");
+    }
+    assert_eq!(*trace.last().unwrap(), src.len());
+    // and back up
+    let mut trace2 = vec![sel.head];
+    for _ in 0..8 {
+        eng.with_all(src, &parsed, &font, Some(sel.head), &|_b: &slint_markdown_core::model::Block| 894.0, |layouts| {
+            move_vertical(&layouts, &parsed.blocks, src, &mut sel, true, false);
+        });
+        trace2.push(sel.head);
+    }
+    
+    for w in trace2.windows(2) {
+        assert!(w[1] <= w[0], "up must not advance: {trace2:?}");
+    }
+    assert_eq!(*trace2.last().unwrap(), 0);
+}

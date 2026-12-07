@@ -2123,3 +2123,81 @@ fn footnote_def_text_for_hover() {
     // not over a footnote ref -> None
     assert!(ed.footnote_def_text(0).is_none());
 }
+
+#[test]
+fn toggle_marker_multiblock_selection_survives_reparse_block_shrink() {
+    // A setext underline (`===`) directly after a text line merges the two
+    // lines into ONE heading block. Toggling an inline marker over a
+    // multi-block selection edits blocks last-to-first and reparses after
+    // each edit; if the block vec shrinks, stale block indices must not be
+    // used (regression: index-out-of-bounds panic found by fuzzing).
+    use slint_markdown_core::Editor;
+    let src = "aaa\n===\nbbb\nccc\nddd\neee\nfff\nggg\nhhh\niii\njjj\n";
+    let mut ed = Editor::new(src);
+    ed.select_all();
+    ed.toggle_inline_code(); // must not panic
+    let out = ed.source();
+    assert!(out.contains('`'), "code markers applied: {out:?}");
+    // undo restores byte-exact
+    while ed.undo() {}
+    assert_eq!(ed.source(), src);
+    // same for strong over a selection spanning a table + paragraphs
+    let src2 = "para one\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\npara two\npara three\n";
+    let mut ed2 = Editor::new(src2);
+    ed2.select_all();
+    ed2.toggle_strong();
+    let out2 = ed2.source();
+    assert!(out2.contains("**"), "strong applied: {out2:?}");
+    assert!(out2.contains('|'), "table pipes preserved: {out2:?}");
+    while ed2.undo() {}
+    assert_eq!(ed2.source(), src2);
+}
+
+#[test]
+fn enter_at_setext_col0_breaks_off_paragraph_no_stray_underline() {
+    use slint_markdown_core::Editor;
+    use slint_markdown_core::doc::Selection;
+    let src = "Setext title\n==========\n";
+    let mut ed = Editor::new(src);
+    ed.sel = Selection::caret(0);
+    ed.newline();
+    let out = ed.source();
+    assert!(!out.contains("\n=\n"), "no stray one-char underline: {out:?}");
+    assert!(out.starts_with("\n\nSetext title\n=========="), "blank paragraph above title: {out:?}");
+    while ed.undo() {}
+    assert_eq!(ed.source(), src);
+}
+
+#[test]
+fn enter_on_rule_line_lands_on_fresh_line_after_rule() {
+    use slint_markdown_core::Editor;
+    use slint_markdown_core::doc::Selection;
+    // blank line already after the rule: caret moves there, source unchanged
+    let src = "para\n\n---\n\nafter\n";
+    let mut ed = Editor::new(src);
+    let rule_at = src.find("---").unwrap();
+    ed.sel = Selection::caret(rule_at);
+    ed.newline();
+    assert_eq!(ed.source(), src, "blank line exists: source unchanged");
+    assert_eq!(ed.sel.head, rule_at + 4, "caret on the blank line after the rule");
+    while ed.undo() {}
+    assert_eq!(ed.source(), src);
+    // content directly after the rule: a blank separator is inserted
+    let src2 = "para\n\n---\nafter\n";
+    let mut ed2 = Editor::new(src2);
+    let rule_at2 = src2.find("---").unwrap();
+    ed2.sel = Selection::caret(rule_at2);
+    ed2.newline();
+    assert_eq!(ed2.source(), "para\n\n---\n\nafter\n");
+    assert_eq!(ed2.sel.head, rule_at2 + 4);
+    while ed2.undo() {}
+    assert_eq!(ed2.source(), src2);
+    // rule at EOF
+    let src3 = "para\n\n---";
+    let mut ed3 = Editor::new(src3);
+    ed3.sel = Selection::caret(src3.len());
+    ed3.newline();
+    assert_eq!(ed3.source(), "para\n\n---\n");
+    while ed3.undo() {}
+    assert_eq!(ed3.source(), src3);
+}

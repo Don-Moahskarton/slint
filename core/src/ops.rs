@@ -782,6 +782,15 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 // underline line ends the heading into a new paragraph.
                 if li == 0 && caret < le {
                     let title_len = caret.saturating_sub(content_start);
+                    if title_len == 0 {
+                        // Enter at the very start of a setext title: break off
+                        // an empty paragraph above the heading — never emit a
+                        // stray one-character underline
+                        doc.insert(at, &format!("{close_ins}\n\n{open_ins}"));
+                        sel.collapse(at + close_ins.len() + 2 + open_ins.len());
+                        ctx.refresh(doc);
+                        return;
+                    }
                     let underline = "=".repeat(title_len.max(1));
                     doc.insert(at, &format!("{close_ins}\n{underline}\n\n{open_ins}"));
                     sel.collapse(at + close_ins.len() + 1 + underline.len() + 2 + open_ins.len());
@@ -815,8 +824,23 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             doc.insert(at, &format!("{close_ins}\n{open_ins}"));
             sel.collapse(at + close_ins.len() + 1 + open_ins.len());
         }
+        BlockKind::Rule { .. } => {
+            // Enter on a rule line: land on a fresh line right after the rule
+            // (add a blank separator if content follows directly)
+            let has_nl = ctx.src.as_bytes().get(le) == Some(&b'\n');
+            let blank_after = has_nl && ctx.src.as_bytes().get(le + 1) == Some(&b'\n');
+            if blank_after {
+                sel.collapse(le + 1);
+            } else if has_nl {
+                doc.insert(le + 1, "\n"); // "---\ntext" -> "---\n\ntext"
+                sel.collapse(le + 1);
+            } else {
+                doc.insert(le, "\n"); // "---" at EOF -> "---\n"
+                sel.collapse(le + 1);
+            }
+        }
         _ => {
-            // Paragraph / Blank / Rule / Html / FootnoteDef
+            // Paragraph / Blank / Html / FootnoteDef
             let has_quote = prefix.quotes().next().is_some();
             let content_empty = caret <= content_start && ctx.src[content_start..le].trim().is_empty();
             // Table auto-complete (web-editor parity): the caret at the end
@@ -1487,18 +1511,28 @@ fn toggle_marker_range(
 pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: MarkerKind, ctx: &mut OpCtx) {
     let (s, e) = (sel.start(), sel.end());
     if s != e {
-        // blocks intersecting the selection
-        let mut bis: Vec<usize> = Vec::new();
-        for (i, b) in ctx.parsed.blocks.iter().enumerate() {
+        // blocks intersecting the selection, snapshotted by RANGE START (not
+        // index): each in-loop refresh reparses, and an edit can merge/split
+        // later blocks, shifting indices. Blocks before the current edit
+        // point keep their ranges (the parser is left-to-right), and we apply
+        // last-to-first, so a saved start still identifies the block.
+        let mut brs: Vec<std::ops::Range<usize>> = Vec::new();
+        let mut any_table = false;
+        for b in &ctx.parsed.blocks {
             if b.range.start < e && b.range.end > s {
-                bis.push(i);
+                if matches!(b.kind, BlockKind::Table { .. }) {
+                    any_table = true;
+                }
+                brs.push(b.range.clone());
             }
         }
-        let any_table = bis.iter().any(|&bi| matches!(ctx.parsed.blocks[bi].kind, BlockKind::Table { .. }));
-        if bis.len() > 1 || any_table {
+        if brs.len() > 1 || any_table {
             // per-block application, last-to-first so original offsets stay valid
             let mut all_edits: Vec<(usize, usize, usize)> = Vec::new();
-            for &bi in bis.iter().rev() {
+            for br in brs.iter().rev() {
+                let Some(bi) = ctx.parsed.blocks.iter().position(|b| b.range.start == br.start) else {
+                    continue;
+                };
                 let b = &ctx.parsed.blocks[bi];
                 // never style inside code blocks or raw HTML — both are literal
                 if matches!(b.kind, BlockKind::CodeBlock { .. } | BlockKind::Html) {
