@@ -383,9 +383,17 @@ fn indent_outdent() {
 
 #[test]
 fn insert_rule() {
+    // a rule after a text line needs a blank line first, otherwise `---`
+    // would parse as a setext underline of the paragraph
     let (s, sel) = run("para", 4, |e| e.insert_rule());
-    assert_eq!(s, "para\n---\n");
-    assert_eq!(sel, Selection::caret(9));
+    assert_eq!(s, "para\n\n---\n");
+    assert_eq!(sel, Selection::caret(10));
+    // on an already-blank line no extra blank is added
+    let (s2, _) = run("para\n\nnext", 5, |e| e.insert_rule());
+    assert_eq!(s2, "para\n\n---\nnext");
+    // inside a quote the rule is nested and the blank line keeps the quote
+    let (s3, _) = run("> quoted", 5, |e| e.insert_rule());
+    assert_eq!(s3, "> quoted\n> \n> ---\n");
 }
 
 #[test]
@@ -2009,4 +2017,22 @@ fn enter_on_pipe_line_without_trailing_pipe_counts_cells() {
     let src2 = format!("| a | b |{nl}");
     let (s2, _) = run(&src2, 9, |e| e.newline());
     assert!(s2.contains("|---|---|"), "2-col delimiter: {s2:?}");
+}
+
+#[test]
+fn intraword_star_emphasis_toggle_roundtrip() {
+    // select "bar" inside foo*bar*baz and un-italic: markers removed
+    let mut ed = Editor::new("foo*bar*baz\n");
+    ed.sel = Selection::range(4, 7);
+    ed.toggle_emphasis();
+    assert_eq!(ed.source(), "foobarbaz\n");
+    // re-apply mid-word: produces exactly foo*bar*baz
+    ed.sel = Selection::range(3, 6);
+    ed.toggle_emphasis();
+    assert_eq!(ed.source(), "foo*bar*baz\n");
+    // same for strong intraword
+    let mut ed = Editor::new("foo**bar**baz\n");
+    ed.sel = Selection::range(5, 8);
+    ed.toggle_strong();
+    assert_eq!(ed.source(), "foobarbaz\n");
 }

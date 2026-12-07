@@ -2319,8 +2319,39 @@ pub fn renumber_list(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: us
 }
 
 /// Insert a thematic break on its own line below the caret's block.
+/// Raw source prefix of the caret's line covering only CONTAINER tokens
+/// (`>` quotes, indentation, list markers as matching spaces), so block-level
+/// inserts nest inside the same containers instead of breaking out of them.
+fn container_prefix(ctx: &OpCtx, off: usize) -> String {
+    let (_, block) = ctx.block_at(off);
+    let pre = block.line_prefix_at(&ctx.src, off);
+    let mut out = String::new();
+    for t in &pre.tokens {
+        match t {
+            PrefixToken::Quote(r) | PrefixToken::Indent(r) => out.push_str(&ctx.src[r.clone()]),
+            PrefixToken::ListMarker { range, .. } => {
+                for _ in 0..range.len() {
+                    out.push(' ');
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Block-insert actions (rule / fence / table) are no-ops inside a code
+/// block or a table: raw inserted lines would corrupt the block's structure.
+fn block_insert_allowed(block: &Block) -> bool {
+    !matches!(block.kind, BlockKind::CodeBlock { .. } | BlockKind::Table { .. })
+}
+
 pub fn insert_rule(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     let (_, block) = ctx.block_at(sel.head);
+    if !block_insert_allowed(block) {
+        return;
+    }
+    let prefix = container_prefix(ctx, sel.head);
     let mut at = block.range.end;
     // ensure we are on a fresh line
     let src = &ctx.src;
@@ -2328,19 +2359,45 @@ pub fn insert_rule(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
         doc.insert(at, "\n");
         at += 1;
     }
-    doc.insert(at, "---\n");
-    sel.collapse(at + 4);
+    // a `---` directly after a text line is a SETEXT underline, not a rule:
+    // insert a blank (container-prefixed) line first unless the previous
+    // line is already blank
+    let last_line = block.lines.last().cloned().unwrap_or(block.range.clone());
+    let le = if last_line.end > last_line.start
+        && matches!(src.as_bytes().get(last_line.end - 1), Some(b'\n') | Some(b'\r'))
+    {
+        last_line.end - 1
+    } else {
+        last_line.end
+    };
+    let lpre = block.line_prefix_at(src, last_line.start);
+    let prev_blank = src.get(lpre.range.end..le).map(|c| c.trim().is_empty()).unwrap_or(true);
+    if !prev_blank {
+        doc.insert(at, &format!("{prefix}\n"));
+        at += prefix.len() + 1;
+    }
+    doc.insert(at, &format!("{prefix}---\n"));
+    sel.collapse(at + prefix.len() + 4);
     ctx.refresh(doc);
 }
 
 /// Wrap the caret's block in a fenced code block (or insert an empty one).
 pub fn insert_code_fence(doc: &mut Doc, sel: &mut Selection, lang: &str, ctx: &mut OpCtx) {
     let (_, block) = ctx.block_at(sel.head);
-    let fence = format!("```{}\n", lang);
+    if !block_insert_allowed(block) {
+        return;
+    }
+    // nest the fence lines inside the caret's containers (e.g. `> ``` `)
+    let prefix = container_prefix(ctx, sel.head);
+    let fence = format!("{prefix}```{}\n", lang);
     // closing fence goes on its own line after the block
     let ends_with_nl = block.range.end > block.range.start
         && ctx.src.as_bytes().get(block.range.end - 1) == Some(&b'\n');
-    let close = if ends_with_nl { "```\n".to_string() } else { "\n```\n".to_string() };
+    let close = if ends_with_nl {
+        format!("{prefix}```\n")
+    } else {
+        format!("\n{prefix}```\n")
+    };
     let bs = block.range.start;
     let be = block.range.end;
     doc.insert(be, &close);
@@ -2527,15 +2584,27 @@ pub fn insert_table(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, rows: u
             .collect(),
         delimiter: 0..0,
     };
-    let text = table::serialize_table(&grid, &ctx.src);
     let (_, block) = ctx.block_at(sel.head);
+    if !block_insert_allowed(block) {
+        return;
+    }
+    // nest every row inside the caret's containers (e.g. `> | a | b |`)
+    let prefix = container_prefix(ctx, sel.head);
+    let raw = table::serialize_table(&grid, &ctx.src);
+    let text: String = raw
+        .split('\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| format!("{prefix}{l}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
     let mut at = block.range.end;
     if at > 0 && ctx.src.as_bytes().get(at - 1) != Some(&b'\n') {
         doc.insert(at, "\n");
         at += 1;
     }
     doc.insert(at, &text);
-    sel.collapse(at + 1); // first header cell
+    sel.collapse(at + prefix.len() + 1); // first header cell
     ctx.refresh(doc);
 }
 

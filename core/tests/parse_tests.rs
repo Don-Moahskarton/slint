@@ -645,3 +645,26 @@ fn multi_paragraph_footnote_def_is_one_block() {
     // "after" is still a plain paragraph
     assert!(doc.blocks.iter().any(|b| matches!(b.kind, BlockKind::Paragraph) && src[b.range.clone()].contains("after")));
 }
+
+#[test]
+fn intraword_single_star_emphasis_parses() {
+    // CommonMark: `*` may open/close emphasis intraword (`foo*bar*baz`),
+    // `_` may not (`foo_bar_baz` stays literal)
+    let src = "foo*bar*baz\n";
+    let doc = parse(src);
+    let b = &doc.blocks[0];
+    let em: Vec<_> = b.markers.iter().filter(|m| m.kind == MarkerKind::Emphasis).collect();
+    assert_eq!(em.len(), 2);
+    assert_eq!(&src[em[0].range.clone()], "*");
+    assert_eq!(&src[em[1].range.clone()], "*");
+    let em_span = b.inlines.iter().find(|s| s.style.italic).unwrap();
+    assert_eq!(&src[em_span.range.clone()], "bar");
+    let conceal = all_conceal_ranges(b, src);
+    assert!(conceal.iter().any(|c| c.start == 3 && c.end == 4));
+    assert!(conceal.iter().any(|c| c.start == 7 && c.end == 8));
+
+    let src2 = "foo_bar_baz\n";
+    let doc2 = parse(src2);
+    assert!(doc2.blocks[0].inlines.iter().all(|s| !s.style.italic));
+    assert!(doc2.blocks[0].markers.iter().all(|m| m.kind != MarkerKind::Emphasis));
+}
