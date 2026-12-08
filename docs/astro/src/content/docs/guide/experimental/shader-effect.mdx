@@ -4,6 +4,8 @@ description: Experimental ShaderEffect element that runs a WGSL fragment shader,
 ---
 
 import SlintProperty from '@slint/common-files/src/components/SlintProperty.astro';
+import ShaderGeometry from '/src/assets/guide/shader-effect-geometry.svg';
+import ShaderSampleElement from '/src/assets/guide/shader-effect-sample-element.svg';
 
 To run your own WGSL fragment shader over a part of your UI, use the `ShaderEffect` element.
 The shader samples Slint elements and images as textures, and renders the result in place of the element.
@@ -42,8 +44,71 @@ fn effect(pos: vec2<f32>) -> vec4<f32> {
 }
 ```
 
-Slint calls `effect` for each pixel of the element.
-`content` holds the children of the `ShaderEffect`, and `amount` reads the property of the same name.
+## Write the Shader
+
+Slint calls the function `effect` for each pixel of the element.
+It returns the color of the pixel, with premultiplied alpha:
+
+```wgsl
+fn effect(uv: vec2<f32>, pos: vec2<f32>) -> vec4<f32>
+```
+
+It takes `uv`, `pos`, or both:
+
+- `uv` runs from `(0, 0)` at the top-left to `(1, 1)` at the bottom-right of the area the shader draws.
+  That area is the element, grown by its [`extend`](#extend) margins.
+- `pos` is the position in logical pixels, relative to the element's top-left corner.
+
+<ShaderGeometry role="img" aria-label="The area the shader draws: the element grown by its extend margins. uv runs from (0, 0) at the top-left of that area to (1, 1) at its bottom-right, and pos starts at the element's top-left." />
+
+Use `sample_texture` or `sample_element` to read the children, other elements, and images, and read a property by its name:
+
+```mermaid
+flowchart TB
+    element["Element bound with @texture"]
+    subgraph ShaderEffect
+        children["Children"]
+        image["image property"]
+        property["Other property"]
+        effect(["fn effect"])
+    end
+    children -- "sample_element(content, pos)" --> effect
+    element -- "sample_element(name, pos)" --> effect
+    image -- "sample_texture(name, uv)" --> effect
+    property -- "by name" --> effect
+    effect -- "premultiplied color" --> window["Window"]
+    behind["What's behind the element"] --> window
+```
+
+Slint blends the result over what's behind the element.
+To add light, such as a glow, return the color with an alpha of `0`; Slint adds it to what's behind.
+
+In the example, `content` holds the children of the `ShaderEffect`, and `amount` reads the property of the same name.
+
+You can add functions, constants, and structs of your own next to `effect`.
+Don't use names that start with `slint_` or `Slint`, nor `sample_texture`, `sample_element`, `sample_texture_at_level`, and `load`; Slint generates code with them.
+
+## Read Properties
+
+The shader reads a property of the `ShaderEffect` by its name, with `-` written as `_`.
+For example, `glow_color` reads the property `glow-color`.
+Declare the properties on the element, or in a component that inherits `ShaderEffect`.
+The shader can also read `width` and `height`.
+
+| Slint property type | WGSL type | Value |
+| --- | --- | --- |
+| `float`, `int` | `f32` | The number. |
+| `length` | `f32` | Logical pixels. |
+| `duration` | `f32` | Milliseconds. |
+| `angle` | `f32` | Degrees. |
+| `percent` | `f32` | A fraction: `50%` is `0.5`. |
+| `bool` | `bool` | The value. |
+| A struct with numeric `x` and `y` fields, such as `Point` | `vec2<f32>` | `x` and `y`. |
+| `color` | `vec4<f32>` | Red, green, blue, and alpha, from `0` to `1`, not premultiplied. |
+
+When a property that the shader reads changes, Slint repaints the element.
+If only those properties change, Slint keeps the textures and only runs the shader again.
+To animate the shader over time, bind a `duration` property to `animation-tick()`.
 
 ## Textures
 
@@ -69,6 +134,8 @@ The children only show through it, and only if the shader samples it.
 To sample another element, pass a name of your choice to `sample_texture` or `sample_element`.
 Then, add a binding with that name to the `ShaderEffect`, with `_` written as `-`, and pass the element's id to `@texture`.
 For example, `page: @texture(page-area);` lets the shader read the element `page-area` with `sample_element(page, pos)`.
+
+<ShaderSampleElement role="img" aria-label="A ShaderEffect over the element page-area. sample_element(page, pos) reads page-area at the point under pos." />
 
 - The element can be a child of the `ShaderEffect` or any other element of your component.
   Several textures can sample different elements, or the same one.
@@ -253,17 +320,6 @@ fn effect(pos: vec2<f32>) -> vec4<f32> {
 
 To bend the page near the edges, like the rim of a lens, move `pos` towards the middle before you sample it.
 
-## Renderer Support
-
-The shaders run in these renderers:
-
-- FemtoVG on wgpu
-- Skia on wgpu
-
-In the browser, FemtoVG runs them through WebGPU, or through WebGL 2 where WebGPU isn't available.
-Other renderers draw the children of the `ShaderEffect` unchanged.
-The wgpu renderers do the same when the shader fails to compile on the device.
-
 ## Properties
 
 ### fragment-shader
@@ -280,48 +336,6 @@ How far the shader draws beyond the element on each side.
 Use it for effects that cover more than the element, such as a glow or a drop shadow.
 To set one side only, use `extend-left`, `extend-top`, `extend-right`, or `extend-bottom`; they default to `extend`.
 </SlintProperty>
-
-## Write the Shader
-
-The shader defines a function `effect` that returns the color of a pixel, with premultiplied alpha:
-
-```wgsl
-fn effect(uv: vec2<f32>, pos: vec2<f32>) -> vec4<f32>
-```
-
-It takes either argument, or both, in any order:
-
-- `uv` runs from `(0, 0)` at the top-left to `(1, 1)` at the bottom-right of the area the shader draws.
-  That area is the element, grown by its `extend` margins.
-- `pos` is the position in logical pixels, relative to the element's top-left corner.
-
-Slint blends the result over what's behind the element.
-To add light, such as a glow, return the color with an alpha of `0`; Slint adds it to what's behind.
-
-You can add functions, constants, and structs of your own next to `effect`.
-Don't use names that start with `slint_` or `Slint`, nor `sample_texture`, `sample_element`, `sample_texture_at_level`, and `load`; Slint generates code with them.
-
-## Read Properties
-
-The shader reads a property of the `ShaderEffect` by its name, with `-` written as `_`.
-For example, `glow_color` reads the property `glow-color`.
-Declare the properties on the element, or in a component that inherits `ShaderEffect`.
-The shader can also read `width` and `height`.
-
-| Slint property type | WGSL type | Value |
-| --- | --- | --- |
-| `float`, `int` | `f32` | The number. |
-| `length` | `f32` | Logical pixels. |
-| `duration` | `f32` | Milliseconds. |
-| `angle` | `f32` | Degrees. |
-| `percent` | `f32` | A fraction: `50%` is `0.5`. |
-| `bool` | `bool` | The value. |
-| A struct with numeric `x` and `y` fields, such as `Point` | `vec2<f32>` | `x` and `y`. |
-| `color` | `vec4<f32>` | Red, green, blue, and alpha, from `0` to `1`, not premultiplied. |
-
-When a property that the shader reads changes, Slint repaints the element.
-If only those properties change, Slint keeps the textures and only runs the shader again.
-To animate the shader over time, bind a `duration` property to `animation-tick()`.
 
 ## Write a Fragment Shader
 
@@ -348,3 +362,14 @@ Slint fills `page_rect` with the position and size of the element bound to `page
 ## Input
 
 The children of a `ShaderEffect` receive pointer and keyboard events where they are, not where the shader draws them.
+
+## Renderer Support
+
+The shaders run in these renderers:
+
+- FemtoVG on wgpu
+- Skia on wgpu
+
+In the browser, FemtoVG runs them through WebGPU, or through WebGL 2 where WebGPU isn't available.
+Other renderers draw the children of the `ShaderEffect` unchanged.
+The wgpu renderers do the same when the shader fails to compile on the device.
