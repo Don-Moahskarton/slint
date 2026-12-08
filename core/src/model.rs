@@ -424,6 +424,78 @@ pub enum Container {
 /// One leaf block of the document. `range` always starts at a line boundary
 /// and includes the trailing newline when present, so blocks partition the
 /// source exactly.
+/// A GitHub-style callout: a blockquote whose first line starts with
+/// `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]`.
+/// The tag itself is concealed; the view paints a colored band + label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CalloutKind {
+    Note,
+    Tip,
+    Important,
+    Warning,
+    Caution,
+}
+
+impl CalloutKind {
+    pub fn from_tag(tag: &str) -> Option<CalloutKind> {
+        match tag.to_ascii_uppercase().as_str() {
+            "NOTE" => Some(CalloutKind::Note),
+            "TIP" => Some(CalloutKind::Tip),
+            "IMPORTANT" => Some(CalloutKind::Important),
+            "WARNING" => Some(CalloutKind::Warning),
+            "CAUTION" => Some(CalloutKind::Caution),
+            _ => None,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            CalloutKind::Note => "Note",
+            CalloutKind::Tip => "Tip",
+            CalloutKind::Important => "Important",
+            CalloutKind::Warning => "Warning",
+            CalloutKind::Caution => "Caution",
+        }
+    }
+}
+
+/// Detect a callout on a block: its first line, after any quote/list prefix,
+/// must start with `[!TAG]` (case-insensitive) where TAG is a known callout.
+/// Returns the kind and the tag's source range (for concealment).
+pub fn detect_callout(src: &str, block: &Block) -> Option<(CalloutKind, ByteRange)> {
+    if !block.containers.iter().any(|c| matches!(c, Container::Quote)) {
+        return None;
+    }
+    let first = block.lines.first()?;
+    let line_end = if first.end > first.start
+        && matches!(src.as_bytes().get(first.end - 1), Some(b'\n') | Some(b'\r'))
+    {
+        first.end - 1
+    } else {
+        first.end
+    };
+    let prefix = scan_line_prefix(src, first.start, line_end);
+    let cs = prefix.range.end;
+    let rest = &src[cs..line_end];
+    if !rest.starts_with("[!") {
+        return None;
+    }
+    let close = rest.find(']')?;
+    let tag = &rest[2..close];
+    // tag must be a bare word (no spaces/brackets)
+    if tag.is_empty() || tag.bytes().any(|b| b.is_ascii_whitespace() || b == b'[' || b == b']') {
+        return None;
+    }
+    let kind = CalloutKind::from_tag(tag)?;
+    // the tag must be followed by end-of-line or whitespace
+    let after = rest.as_bytes().get(close + 1);
+    if let Some(b) = after {
+        if !b.is_ascii_whitespace() {
+            return None;
+        }
+    }
+    Some((kind, cs..cs + close + 1))
+}
+
 #[derive(Clone, Debug)]
 pub struct Block {
     pub range: ByteRange,
@@ -696,6 +768,12 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
                 }
             }
         }
+    }
+
+    // A callout's `[!TAG]` marker is always concealed (the view paints a
+    // styled label instead) — even on the caret's own line.
+    if let Some((_, tag)) = detect_callout(src, block) {
+        out.push(tag);
     }
 
     // Special block kinds: fences, rule marker, table delimiter. The fence

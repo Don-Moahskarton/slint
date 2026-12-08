@@ -714,6 +714,7 @@ pub fn apply_theme_conf_file(app: &AppWindow, controller: &Rc<RefCell<Controller
                         "page-bg", "canvas-bg", "text", "heading", "muted", "link", "image",
                         "code-text", "code-bg", "quote-bar", "fence-bg", "fence-lang", "grid",
                         "rule", "bullet", "checkbox", "checkbox-check", "selection", "caret",
+                        "callout-note", "callout-tip", "callout-important", "callout-warning", "callout-caution",
                         "active-band", "match-bg", "match-current", "toolbar-bg",
                         "toolbar-border", "toolbar-hover", "toolbar-active", "toolbar-text",
                         "tooltip-bg", "tooltip-text",
@@ -769,6 +770,11 @@ pub fn apply_theme_conf_file(app: &AppWindow, controller: &Rc<RefCell<Controller
                 "toolbar-text" => th.toolbar_text = b,
                 "tooltip-bg" => th.tooltip_bg = b,
                 "tooltip-text" => th.tooltip_text = b,
+                "callout-note" => th.callout_note = b,
+                "callout-tip" => th.callout_tip = b,
+                "callout-important" => th.callout_important = b,
+                "callout-warning" => th.callout_warning = b,
+                "callout-caution" => th.callout_caution = b,
                 _ => {}
             }
         }

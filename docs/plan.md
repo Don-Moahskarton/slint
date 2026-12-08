@@ -168,6 +168,11 @@ caret's own line, so raw Markdown is never visible.
    GFM-style bare-URL autolinks on load (visual-only spans; typing a URL +
    space still wraps it into a real `[url](url)`), and the toolbar/find
    bars scroll horizontally on narrow windows instead of clipping.
+   GitHub-style callouts: a blockquote whose first line starts with
+   `[!NOTE]`/`[!TIP]`/`[!IMPORTANT]`/`[!WARNING]`/`[!CAUTION]` renders as a
+   colored band + accent quote bar + bold label (the tag is always
+   concealed); per-kind accent brushes are themeable (`callout-*` keys in
+   `MdTheme`/`theme.conf`). Enter inside a callout continues the quote.
    Round 2: escape bytes inside inline constructs no longer corrupt unwrap
    ops; Ctrl+K/image-toggle refuse selections partially overlapping a
    link construct; mid-heading Enter splits into two same-level headings;

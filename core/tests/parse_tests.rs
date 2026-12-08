@@ -697,3 +697,66 @@ fn table_row_ranges_are_single_lines() {
         }
     }
 }
+
+#[test]
+fn callout_tag_detected_and_concealed() {
+    use slint_markdown_core::model::{all_conceal_ranges, detect_callout, CalloutKind};
+    let src = "> [!NOTE]\n> body text here\n";
+    let p = slint_markdown_core::parse::parse(src);
+    // find the block containing the tag line
+    let bi = p.blocks.iter().position(|b| b.range.start == 0).unwrap();
+    let b = &p.blocks[bi];
+    let (ck, tag) = detect_callout(src, b).expect("callout detected");
+    assert_eq!(ck, CalloutKind::Note);
+    assert_eq!(&src[tag.clone()], "[!NOTE]");
+    // the tag range is concealed
+    let c = all_conceal_ranges(b, src);
+    assert!(c.iter().any(|r| r.start <= tag.start && tag.end <= r.end), "tag concealed: {c:?}");
+    // case-insensitive + all five kinds
+    for (t, want) in [("note", CalloutKind::Note), ("Tip", CalloutKind::Tip), ("IMPORTANT", CalloutKind::Important), ("warning", CalloutKind::Warning), ("CAUTION", CalloutKind::Caution)] {
+        let s2 = format!("> [!{t}]\n> x\n");
+        let p2 = slint_markdown_core::parse::parse(&s2);
+        let b2 = &p2.blocks[0];
+        assert_eq!(detect_callout(&s2, b2).map(|(k, _)| k), Some(want));
+    }
+    // not a callout: no quote, unknown tag, tag with trailing junk
+    let p3 = slint_markdown_core::parse::parse("[!NOTE]\n");
+    assert!(detect_callout("[!NOTE]\n", &p3.blocks[0]).is_none(), "needs a quote container");
+    let s4 = "> [!NOPE]\n> x\n";
+    let p4 = slint_markdown_core::parse::parse(s4);
+    assert!(detect_callout(s4, &p4.blocks[0]).is_none(), "unknown tag");
+    let s5 = "> [!NOTE]x\n> y\n";
+    let p5 = slint_markdown_core::parse::parse(s5);
+    assert!(detect_callout(s5, &p5.blocks[0]).is_none(), "tag must be followed by whitespace/eol");
+}
+
+#[test]
+fn callout_display_text_hides_tag() {
+    use slint_markdown_core::layout::*;
+    use slint_markdown_core::parse::parse;
+    let src = "> [!WARNING]\n> careful now\n";
+    let parsed = parse(src);
+    let mut eng = LayoutEngine::new();
+    let font = FontSpec::sans(14.0);
+    for (i, b) in parsed.blocks.iter().enumerate() {
+        eng.with_block(src, &parsed, i, 800.0, &font, None, |bl| {
+            assert!(!bl.display_text.contains("[!WARNING]"), "tag hidden in block {i}: {:?}", bl.display_text);
+        });
+    }
+}
+
+#[test]
+fn enter_inside_callout_continues_quote() {
+    use slint_markdown_core::Editor;
+    use slint_markdown_core::doc::Selection;
+    let src = "> [!NOTE]\n> body\n";
+    let mut ed = Editor::new(src);
+    // caret at end of the tag line
+    let tag_end = src.find("]").unwrap() + 1;
+    ed.sel = Selection::caret(tag_end);
+    ed.newline();
+    let out = ed.source();
+    assert!(out.contains("> [!NOTE]\n> \n> body"), "quote continuation after the tag line: {out:?}");
+    while ed.undo() {}
+    assert_eq!(ed.source(), src);
+}

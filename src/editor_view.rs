@@ -59,6 +59,21 @@ struct Palette {
     bullet: Brush,
     checkbox: Brush,
     checkbox_check: Brush,
+    callout: [Brush; 5],
+}
+
+impl Palette {
+    fn callout_accent(&self, k: slint_markdown_core::model::CalloutKind) -> Brush {
+        use slint_markdown_core::model::CalloutKind::*;
+        self.callout[match k {
+            Note => 0,
+            Tip => 1,
+            Important => 2,
+            Warning => 3,
+            Caution => 4,
+        }]
+        .clone()
+    }
 }
 
 impl Palette {
@@ -78,6 +93,7 @@ impl Palette {
             bullet: col(60, 60, 60),
             checkbox: col(60, 60, 60),
             checkbox_check: col(255, 255, 255),
+            callout: [col(9, 105, 218), col(26, 127, 55), col(130, 80, 223), col(154, 103, 0), col(207, 34, 46)],
         }
     }
     fn from_ui(ui: &AppWindow) -> Self {
@@ -97,6 +113,7 @@ impl Palette {
             bullet: t.bullet,
             checkbox: t.checkbox,
             checkbox_check: t.checkbox_check,
+            callout: [t.callout_note, t.callout_tip, t.callout_important, t.callout_warning, t.callout_caution],
         }
     }
 }
@@ -440,6 +457,7 @@ impl Controller {
 
         // Per-block layout width depends on indent, so lay out per block.
         let mut paints: Vec<BlockPaint> = Vec::with_capacity(parsed.blocks.len());
+        let mut cur_callout: Option<slint_markdown_core::model::CalloutKind> = None;
         let mut table_metrics: Vec<Option<TableMetrics>> = Vec::with_capacity(parsed.blocks.len());
         let mut y = PAD_TOP;
         let page_x = self.page_x();
@@ -447,6 +465,13 @@ impl Controller {
         ui.set_editor_page_x(len(page_x));
         ui.set_editor_page_width(len(self.content_width));
         for (i, block) in parsed.blocks.iter().enumerate() {
+            // a callout continues while following blocks stay inside a quote
+            if !block.containers.iter().any(|c| matches!(c, slint_markdown_core::model::Container::Quote)) {
+                cur_callout = None;
+            }
+            if let Some((ck, _)) = slint_markdown_core::model::detect_callout(&src, block) {
+                cur_callout = Some(ck);
+            }
             let block_x = page_x + block_x_for(block);
             let layout_w = block_layout_w(width, block);
             let (top, bottom) = block_spacing(&block.kind, &font);
@@ -465,8 +490,29 @@ impl Controller {
             };
             table_metrics.push(tmet);
             let paint = if visible {
+                // callout band extends over the following blocks while they
+                // remain inside the same quote container
+                let band_h = if tag_here(&src, block) {
+                    let mut h = h0;
+                    let (mut btop, mut bbot) = block_spacing(&block.kind, &font);
+                    h += btop + bbot;
+                    let mut j = i + 1;
+                    while j < parsed.blocks.len()
+                        && parsed.blocks[j].containers.iter().any(|c| matches!(c, slint_markdown_core::model::Container::Quote))
+                    {
+                        let jw = block_layout_w(width, &parsed.blocks[j]);
+                        let jh = self.eng.with_block(&src, &parsed, j, jw, &font, Some(caret), |bl| bl.height);
+                        let (jt, jb) = block_spacing(&parsed.blocks[j].kind, &font);
+                        h += jh + jt + jb;
+                        let _ = (&mut btop, &mut bbot);
+                        j += 1;
+                    }
+                    Some(h)
+                } else {
+                    None
+                };
                 self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
-                    paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel, table_metrics[i].as_ref(), self.img_resize_preview)
+                    paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel, table_metrics[i].as_ref(), self.img_resize_preview, band_h, cur_callout)
                 })
             } else {
                 // offscreen: geometry only, no runs/decos/images
@@ -2910,6 +2956,10 @@ fn table_hit(
     Some(cd.layout.hit(target.max(0.0), cy + ch / 2.0, cd.content.start))
 }
 
+fn tag_here(src: &str, block: &Block) -> bool {
+    slint_markdown_core::model::detect_callout(src, block).is_some()
+}
+
 fn paint_block(
     src: &str,
     block: &Block,
@@ -2923,6 +2973,8 @@ fn paint_block(
     sel: &slint_markdown_core::doc::Selection,
     tmet: Option<&TableMetrics>,
     img_preview: Option<(usize, u32, u32)>,
+    callout_band_h: Option<f32>,
+    callout_kind: Option<slint_markdown_core::model::CalloutKind>,
 ) -> BlockPaint {
     let bstart = block.range.start;
     let mut runs: Vec<MdRun> = Vec::new();
@@ -3429,10 +3481,66 @@ fn paint_block(
         _ => {}
     }
 
+    // GitHub-style callout: `> [!NOTE]` … — colored background band behind the
+    // whole block, the quote bar recolored to the accent, and a bold label on
+    // the (concealed) tag line
+    // this block is a callout tag line? then paint band + label; body blocks
+    // of the same callout only inherit the accent for their quote bar
+    let tag = slint_markdown_core::model::detect_callout(src, block);
+    let callout = tag.as_ref().map(|(k, _)| *k).or(callout_kind);
+    let margin_x = block_x - block_x_for(block);
+    if let (Some((ck, _tag)), Some(_)) = (&tag, callout) {
+        let accent = pal.callout_accent(*ck);
+        let band_x = margin_x + PAD_LEFT - 8.0;
+        let band_w = (block_x + layout_w) - band_x;
+        let band_h = callout_band_h.unwrap_or(bl.height) + 4.0;
+        decos.push(MdDeco {
+            kind: SharedString::from("bg"),
+            x: len(band_x),
+            y: len(block_y - 2.0),
+            width: len(band_w),
+            height: len(band_h),
+            text: SharedString::new(),
+            color: accent.clone(),
+            bg: Brush::from(accent.color().with_alpha(0.10)),
+            font_size: len(font.size),
+            font_weight: 400,
+            mono: false,
+        });
+        // label on the first (tag) line — only when the tag is alone on the
+        // line, otherwise it would overlap the trailing text run
+        let tag_alone = block.lines.first().map(|fl| {
+            let le = if fl.end > fl.start && matches!(src.as_bytes().get(fl.end - 1), Some(b'\n') | Some(b'\r')) {
+                fl.end - 1
+            } else {
+                fl.end
+            };
+            src[_tag.end..le].trim().is_empty()
+        }).unwrap_or(false);
+        if tag_alone {
+            decos.push(MdDeco {
+                kind: SharedString::from("text"),
+                x: len(block_x),
+                y: len(block_y),
+                width: len(layout_w),
+                height: len(bl.height),
+                text: SharedString::from(ck.label()),
+                color: accent.clone(),
+                bg: Brush::default(),
+                font_size: len(font.size * 1.05),
+                font_weight: 700,
+                mono: false,
+            });
+        }
+    }
+
     // quote bars (one per container level); the left margin of the page
     // column (page_x + PAD_LEFT) keeps them aligned when the page is centered
-    let margin_x = block_x - block_x_for(block);
     for qi in 0..block.containers.iter().filter(|c| **c == Container::Quote).count() {
+        let bar_color = match callout {
+            Some(ck) => pal.callout_accent(ck),
+            None => pal.quote_bar.clone(),
+        };
         decos.push(MdDeco {
             kind: SharedString::from("bar"),
             x: len(margin_x + PAD_LEFT + qi as f32 * INDENT_PX - 8.0),
@@ -3440,8 +3548,8 @@ fn paint_block(
             width: len(3.0),
             height: len(bl.height),
             text: SharedString::new(),
-            color: pal.quote_bar.clone(),
-            bg: pal.quote_bar.clone(),
+            color: bar_color.clone(),
+            bg: bar_color,
             font_size: len(font.size),
             font_weight: 400,
             mono: false,
