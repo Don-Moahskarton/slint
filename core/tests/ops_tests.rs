@@ -1418,8 +1418,9 @@ fn enter_in_paragraph_makes_real_paragraph_break() {
     ed.newline();
     // exactly ONE blank line (the existing newline counts as the line end)
     assert_eq!(ed.source(), "first para\n\nsecond line soft\n");
-    // caret lands on the new empty paragraph line (the blank line)
-    assert_eq!(ed.sel.head, 11);
+    // caret lands past the blank line, on the new (empty) paragraph's line,
+    // so typed text starts a new paragraph instead of soft-breaking into it
+    assert_eq!(ed.sel.head, 12);
 }
 
 #[test]
@@ -1436,13 +1437,13 @@ fn consecutive_blank_lines_stay_separate_blocks() {
     ed.sel = Selection::caret(5);
     ed.newline();
     assert_eq!(ed.source(), "hello\n\n"); // one blank line, not two
-    assert_eq!(ed.sel.head, 6);
+    assert_eq!(ed.sel.head, 7); // past the blank line = the new paragraph's line
     ed.newline();
     assert_eq!(ed.source(), "hello\n\n\n"); // second Enter adds a second line
-    assert_eq!(ed.sel.head, 7);
+    assert_eq!(ed.sel.head, 8);
     ed.newline();
     assert_eq!(ed.source(), "hello\n\n\n\n");
-    assert_eq!(ed.sel.head, 8);
+    assert_eq!(ed.sel.head, 9);
     // and the caret block index advances each time (visible new line)
     let p2 = slint_markdown_core::parse::parse(&ed.source());
     let bi = p2.block_index_for_offset(ed.sel.head);
@@ -1748,22 +1749,22 @@ fn delete_selection_partial_construct_removes_whole_markers() {
     let (s, _) = run_sel("**bold** tail", 3, 12, |e| {
         let d = e.ctx.clone();
         let _ = d;
-        e.apply_no_undo(|d, sel, ctx| slint_markdown_core::ops::delete_selection(d, sel, ctx));
+        e.apply_no_undo(|d, sel, ctx| { slint_markdown_core::ops::delete_selection(d, sel, ctx); });
     });
     assert_eq!(s, "bl", "orphan markers removed: {s:?}");
     // selecting only the bold TEXT: the now-empty `**…**` markers go away
     let (s, _) = run_sel("**bold** tail", 2, 7, |e| {
-        e.apply_no_undo(|d, sel, ctx| slint_markdown_core::ops::delete_selection(d, sel, ctx));
+        e.apply_no_undo(|d, sel, ctx| { slint_markdown_core::ops::delete_selection(d, sel, ctx); });
     });
     assert_eq!(s, " tail");
     // fully covering the construct deletes it whole (markers included)
     let (s, _) = run_sel("**bold** tail", 0, 8, |e| {
-        e.apply_no_undo(|d, sel, ctx| slint_markdown_core::ops::delete_selection(d, sel, ctx));
+        e.apply_no_undo(|d, sel, ctx| { slint_markdown_core::ops::delete_selection(d, sel, ctx); });
     });
     assert_eq!(s, " tail");
     // a selection not touching any construct is unchanged
     let (s, _) = run_sel("**bold** tail", 9, 13, |e| {
-        e.apply_no_undo(|d, sel, ctx| slint_markdown_core::ops::delete_selection(d, sel, ctx));
+        e.apply_no_undo(|d, sel, ctx| { slint_markdown_core::ops::delete_selection(d, sel, ctx); });
     });
     assert_eq!(s, "**bold** ", "tail-only deletion: {s:?}");
 }
@@ -1851,12 +1852,14 @@ fn toggle_strong_with_cjk_text_no_panic() {
     let off = s.find("world").unwrap();
     let (s2, _) = run_sel(&s, off, off + 5, |e| e.toggle_strong());
     assert_eq!(s2, "你好 world 日本語\n");
-    // selection reaching the construct's inner end unwraps it (no panic,
-    // no mid-char slice even though s-mlen lands inside 好)
+    // selection reaching the construct's inner END now splits (web-editor
+    // semantics): the closing marker is removed and re-placed after the
+    // preceding word — "你好" stays bold, "world" loses it. No panic, no
+    // mid-char slice even though offsets land inside 好.
     let src2 = "**你好 world**\n";
     let off = src2.find("world").unwrap();
     let (s3, _) = run_sel(src2, off, off + 5, |e| e.toggle_strong());
-    assert_eq!(s3, "你好 world\n");
+    assert_eq!(s3, "**你好** world\n");
     // strictly inside: splits the construct (whitespace-flanked delimiters
     // pair as siblings, so the bold becomes "你好" and "日本")
     let src3 = "**你好 world 日本**\n";
@@ -1983,8 +1986,9 @@ fn toggle_strong_in_table_preserves_escaped_pipe() {
 }
 
 #[test]
-fn ctrl_k_over_partial_link_is_noop() {
-    // selecting across a link's `](` boundary must not corrupt the source
+fn ctrl_k_over_partial_link_retargets_url() {
+    // selecting across a link's `](` boundary must not corrupt the source:
+    // the whole link's destination is retargeted (web-editor behavior)
     let src = "see [my link](https://x.example) now\n";
     let s = src.find("nk](ht").unwrap();
     let e = s + "nk](ht".len();
@@ -1992,7 +1996,7 @@ fn ctrl_k_over_partial_link_is_noop() {
         ed.sel = Selection::range(s, e);
         ed.toggle_link("https://new.example");
     });
-    assert_eq!(s2, src, "partial link overlap refused: {s2:?}");
+    assert_eq!(s2, "see [my link](https://new.example) now\n", "link retargeted, source intact: {s2:?}");
     // selecting exactly the link text still unwraps it
     let ts = src.find("my link").unwrap();
     let (s3, _) = run(src, 0, |ed| {
@@ -2356,4 +2360,109 @@ fn empty_caret_toggle_at_line_start_wraps_after_prefix() {
     assert_eq!(s, "# **Title**\n", "caret 0 + Ctrl+B wraps the word past the '# ': {s:?}");
     let (s2, _) = run("- item\n", 0, |e| e.toggle_strong());
     assert_eq!(s2, "- **item**\n");
+}
+
+#[test]
+fn caret_never_lands_inside_structural_zones() {
+    // K1: right at the end of the last code line skips the closing fence line
+    let mut ed = Editor::new("para\n\n```rust\nlet a = 1;\n```\n\nafter\n");
+    let e = ed.source().find("let a = 1;").unwrap() + 10;
+    ed.sel = Selection::caret(e);
+    ed.move_right(false);
+    let h1 = ed.sel.head;
+    ed.move_right(false);
+    let h2 = ed.sel.head;
+    ed.insert_text("X");
+    assert!(!ed.source().contains("```X"), "fence intact: {:?}", ed.source());
+    assert!(h1 > e && h2 > h1, "caret moved forward past the fence: {h1} {h2}");
+    // K2: Home/Left on a nested list item land at content start / prev line end
+    let mut ed = Editor::new("- item one\n  - nested item\n- item two\n");
+    let n = ed.source().find("nested").unwrap();
+    ed.sel = Selection::caret(n);
+    ed.move_line_start(false);
+    assert_eq!(ed.sel.head, 15, "Home -> content start of nested item");
+    ed.sel = Selection::caret(n);
+    ed.move_left(false);
+    assert_eq!(ed.sel.head, 10, "Left -> end of previous item, never inside `  - `");
+    ed.insert_text("X");
+    assert!(ed.source().contains("item oneX"), "typing appends at prev line end: {:?}", ed.source());
+    assert!(ed.source().contains("  - nested item"), "nested item intact: {:?}", ed.source());
+    // and via Home the insert lands at the nested content start
+    ed.sel = Selection::caret(n);
+    ed.move_line_start(false);
+    ed.insert_text("X");
+    assert!(ed.source().contains("- Xnested item"), "typing safe at content start: {:?}", ed.source());
+    // K3: Left from the first body cell lands in the header's last cell
+    let mut ed = Editor::new("| A | B |\n| --- | --- |\n| c1 | c2 |\n\nafter\n");
+    let c1 = ed.source().find("c1").unwrap();
+    ed.sel = Selection::caret(c1);
+    ed.move_line_start(false);
+    ed.move_left(false);
+    ed.insert_text("X");
+    assert!(ed.source().contains("BX"), "X landed inside header cell: {:?}", ed.source());
+    assert!(ed.source().contains("| --- |"), "table delimiter intact: {:?}", ed.source());
+    // K4: arrows skip the footnote-def label
+    let mut ed = Editor::new("ref [^fn1] here\n\n[^fn1]: the note\n");
+    let d = ed.source().find("the note").unwrap();
+    ed.sel = Selection::caret(d);
+    ed.move_line_start(false);
+    for _ in 0..6 { ed.move_left(false); }
+    ed.insert_text("X");
+    assert!(ed.source().contains("[^fn1]: the note"), "label intact: {:?}", ed.source());
+}
+
+#[test]
+fn toggle_splits_selection_touching_construct_edge() {
+    // selecting the LAST word of a bold construct and pressing bold splits it
+    // (only the selection loses the style), instead of unwrapping everything
+    let (s, _) = run_sel("Plain **bold middle** tail\n", 13, 19, |e| e.toggle_strong());
+    assert_eq!(s, "Plain **bold** middle tail\n", "edge split: {s:?}");
+    // italic with underscore delimiter reuses `_`, not `*`
+    let (s, _) = run_sel("Plain _ital end_ tail\n", 12, 15, |e| e.toggle_emphasis());
+    assert_eq!(s, "Plain _ital_ end tail\n", "underscore split: {s:?}");
+    // strikethrough
+    let (s, _) = run_sel("Plain ~~strike me~~ tail\n", 15, 17, |e| e.toggle_strikethrough());
+    assert_eq!(s, "Plain ~~strike~~ me tail\n", "strike split: {s:?}");
+    // selecting the FIRST word (touches the content start)
+    let (s, _) = run_sel("**aa bb** cc\n", 2, 4, |e| e.toggle_strong());
+    assert_eq!(s, "aa **bb** cc\n", "left-edge split: {s:?}");
+    // whole content still unwraps
+    let (s, _) = run_sel("Plain **bold middle** tail\n", 8, 19, |e| e.toggle_strong());
+    assert_eq!(s, "Plain bold middle tail\n", "whole content unwraps: {s:?}");
+}
+
+#[test]
+fn ctrl_k_inside_existing_link_edits_url_not_text() {
+    // caret inside a link: Ctrl+K retargets the destination instead of
+    // nesting `[](url)` into the link text
+    let src = "see [link](https://example.com) now\n";
+    let off = src.find("link").unwrap() + 2;
+    let (s, _) = run(src, off, |e| {
+        e.sel = Selection::caret(off);
+        e.toggle_link("https://new.org");
+    });
+    assert_eq!(s, "see [link](https://new.org) now\n", "caret-in-link: {s:?}");
+    // partial selection inside the link text retargets the URL too
+    let ts = src.find("link").unwrap();
+    let (s2, _) = run(src, 0, |e| {
+        e.sel = Selection::range(ts, ts + 2);
+        e.toggle_link("https://y.org");
+    });
+    assert_eq!(s2, "see [link](https://y.org) now\n", "partial-link: {s2:?}");
+}
+
+#[test]
+fn drop_replace_maps_offset_through_construct_expansion() {
+    // dropping onto a selection that covers a construct's CONTENT also deletes
+    // the construct's markers; the insert offset must be mapped through the
+    // actual deleted ranges, not the raw selection
+    let src = "# H\n\nPlain para with **bold middle** tail\n";
+    let mut ed = Editor::new(src);
+    let s = src.find("bold middle").unwrap();
+    let e = s + "bold middle".len();
+    let hit = s + 3; // drop inside the selection
+    ed.drop_replace(Some((s, e)), hit, "AAA");
+    assert_eq!(ed.source(), "# H\n\nPlain para with AAA tail\n", "drop replaced construct: {:?}", ed.source());
+    ed.undo();
+    assert_eq!(ed.source(), src, "one undo restores byte-exact");
 }

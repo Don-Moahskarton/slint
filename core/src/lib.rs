@@ -175,11 +175,21 @@ impl Editor {
         self.drop_seq += 1;
         let key = Some(undo::keys::DROP_BASE.wrapping_add(self.drop_seq));
         self.apply(key, |d, s, c| {
+            let mut at = at.min(d.text.len());
             if let Some((a, b)) = replaced {
                 *s = Selection::range(a, b);
-                ops::delete_selection(d, s, c);
+                // the deletion may expand past the selection (construct
+                // markers): map the drop offset through the ACTUAL deleted
+                // ranges, or the insert lands at a stale offset
+                let deleted = ops::delete_selection(d, s, c);
+                for r in &deleted {
+                    if at >= r.end {
+                        at -= r.end - r.start;
+                    } else if at > r.start {
+                        at = r.start;
+                    }
+                }
             }
-            let at = at.min(d.text.len());
             s.collapse(at);
             ops::insert_text(d, s, &text, c);
         });
@@ -192,11 +202,18 @@ impl Editor {
         self.drop_seq += 1;
         let key = Some(undo::keys::DROP_BASE.wrapping_add(self.drop_seq));
         self.apply(key, |d, s, c| {
+            let mut at = at.min(d.text.len());
             if let Some((a, b)) = replaced {
                 *s = Selection::range(a, b);
-                ops::delete_selection(d, s, c);
+                let deleted = ops::delete_selection(d, s, c);
+                for r in &deleted {
+                    if at >= r.end {
+                        at -= r.end - r.start;
+                    } else if at > r.start {
+                        at = r.start;
+                    }
+                }
             }
-            let at = at.min(d.text.len());
             s.collapse(at);
             ops::insert_image(d, s, c, &alt, &url);
         });

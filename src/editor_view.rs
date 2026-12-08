@@ -2290,7 +2290,7 @@ impl Controller {
     /// progress, move the source selection to the release point (one undo
     /// step); if the pointer never moved, collapse the caret to the press
     /// point (plain click inside a selection).
-    pub fn release_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
+    pub fn release_at(&mut self, cx: f32, _cy: f32, ui: &AppWindow) {
         // image-resize drag finished: rewrite the construct with the new size
         if let Some((cstart, _bw, _bh, pcx, _pcy)) = self.img_resize.take() {
             let preview = self.img_resize_preview.take();
@@ -2334,20 +2334,12 @@ impl Controller {
             });
             if let Some(chars) = chars {
                 // the op targets the caret's column: place the caret in the
-                // cell left of the boundary first
-                let off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
-                self.ed.sel = Selection::caret(off);
-                // hit may land in the right cell; nudge left into col ci-1
-                if let Some(bi2) = slint_markdown_core::ops::in_table(&self.ed.ctx, self.ed.sel.head) {
-                    let block = self.ed.ctx.parsed.blocks[bi2].clone();
-                    if let Some(grid) = slint_markdown_core::table::parse_table(&src, &block) {
-                        if let Some((r, c)) = slint_markdown_core::table::cell_at(&grid, self.ed.sel.head) {
-                            if c == ci && c > 0 {
-                                if let Some(cell) = grid.rows.get(r).and_then(|row| row.get(c - 1)) {
-                                    self.ed.sel = Selection::caret(cell.content.start);
-                                }
-                            }
-                        }
+                // column LEFT of the grabbed boundary (ci-1) directly — a
+                // re-hit-test at the release point can land in the wrong
+                // column when the drag overshoots the next boundary
+                if let Some(grid) = slint_markdown_core::table::parse_table(&src, &block) {
+                    if let Some(cell) = grid.rows.get(0).and_then(|row| row.get(ci.saturating_sub(1))) {
+                        self.ed.sel = Selection::caret(cell.content.start);
                     }
                 }
                 self.ed.table_set_col_width(chars);
@@ -2939,7 +2931,11 @@ fn measure_table(
             let w = eng.with_cell(src, block, &cell.content, 100000.0, font, |cbl, cb| {
                 paint_runs_styled(cbl, cb).iter().map(|r| r.x + r.w).fold(0.0, f32::max)
             });
-            col_w[ci] = col_w[ci].max(w + pad);
+            // padding spaces added by a column-resize count toward the
+            // column width: each raw space beyond the canonical one-space
+            // margin adds a char_w (trailing spaces are not laid out)
+            let extra = (cell.raw.chars().count() as f32 - cell.text.chars().count() as f32 - 2.0).max(0.0);
+            col_w[ci] = col_w[ci].max(w + pad + extra * char_w);
         }
     }
     let (col_w, col_x, total_w) = clamp_columns(col_w, char_w, pad, max_w);
@@ -3590,7 +3586,9 @@ fn paint_block(
                 if active {
                     let bsz = 16.0f32;
                     let row_btn_x = block_x + total_w + 4.0;
-                    for ri in 0..grid.rows.len() {
+                    // the header row (ri == 0) gets no × button — it cannot be
+                    // removed; the whole table is deleted via the ctx menu
+                    for ri in 1..grid.rows.len() {
                         let ly = table_row_y_of(bl, block, ri);
                         let lh = table_row_h_of(bl, ri);
                         btns.push(MdBtn {

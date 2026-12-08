@@ -61,9 +61,9 @@ fn line_end_no_nl(src: &str, line: &ByteRange) -> usize {
 // Low-level helpers
 // ---------------------------------------------------------------------------
 
-pub fn delete_selection(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx) {
+pub fn delete_selection(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx) -> Vec<ByteRange> {
     if sel.is_empty() {
-        return;
+        return Vec::new();
     }
     let r = sel.ordered_range();
     let (_, block) = ctx.block_at(r.start);
@@ -107,6 +107,7 @@ pub fn delete_selection(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx) {
         doc.delete(d.clone());
     }
     sel.collapse(map_point(r.start, &edits));
+    merged
 }
 
 /// Replace the selection with `text` (plain, no newline semantics).
@@ -137,82 +138,351 @@ fn conceal_at(ctx: &OpCtx, off: usize) -> Vec<ByteRange> {
     all_conceal_ranges(block, &ctx.src)
 }
 
-/// Previous offset whose byte is visible: one grapheme left, but if that
-/// grapheme is concealed, jump to the start of its concealed run. When the
-/// run starts at a line start (heading `## `, list marker, quote `> `, a
-/// whole concealed line like a table delimiter row or a fence), the visible
-/// position "before" it is the end of the previous line — keep walking left
-/// until a non-concealed offset is found. At the very start of the document
-/// the first visible byte (the end of a doc-start concealed run) is used.
+/// End of a line's "forbidden prefix zone" [line.start, zone_end): the caret
+/// must never rest inside it, because typing there would corrupt the block
+/// structure — a line prefix with real markers (heading `# `, list `- `,
+/// quote `> `, nested indent+marker) or a footnote-def label `[^x]: `.
+fn line_prefix_zone_end(ctx: &OpCtx, block: &Block, line: &ByteRange) -> Option<usize> {
+    if matches!(block.kind, BlockKind::CodeBlock { .. }) {
+        return None; // fence lines are handled by the fully-concealed check
+    }
+    let le = line_end_no_nl(&ctx.src, line);
+    let prefix = scan_line_prefix(&ctx.src, line.start, le);
+    let has_marker = prefix.tokens.iter().any(|t| !matches!(t, PrefixToken::Indent(_)));
+    let mut end = if has_marker { Some(prefix.range.end) } else { None };
+    if let Some(cs) = footnote_def_content_start(&ctx.src, block, line) {
+        end = Some(end.map_or(cs, |e| e.max(cs)));
+    }
+    end
+}
+
+/// Cell content ranges of a table row line (row 0 = header included).
+fn table_line_cells(ctx: &OpCtx, block: &Block, line: &ByteRange) -> Vec<ByteRange> {
+    if !matches!(block.kind, BlockKind::Table { .. }) {
+        return Vec::new();
+    }
+    let Some(grid) = table::parse_table(&ctx.src, block) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for row in &grid.rows {
+        for cell in row {
+            if cell.content.start >= line.start && cell.content.end <= line.end {
+                out.push(cell.content.clone());
+            }
+        }
+    }
+    out
+}
+
+/// True when every byte of the line's content is concealed (fence lines, the
+/// table delimiter row, a setext underline): the line has no caret position.
+fn line_fully_concealed(ctx: &OpCtx, block: &Block, line: &ByteRange) -> bool {
+    let le = line_end_no_nl(&ctx.src, line);
+    if le <= line.start {
+        return false;
+    }
+    let ranges = all_conceal_ranges(block, &ctx.src);
+    let mut covered = line.start;
+    for r in &ranges {
+        if r.end <= line.start || r.start >= le {
+            continue;
+        }
+        if r.start > covered {
+            return false;
+        }
+        covered = covered.max(r.end);
+        if covered >= le {
+            return true;
+        }
+    }
+    covered >= le
+}
+
+/// Structural conceal runs — the caret never rests on them, movement jumps
+/// across: everything in rule/footnote-def/code blocks, table delimiter rows
+/// and pipes, and a callout's `[!TAG]`. Inline runs (emphasis, links, images,
+/// code spans inside paragraph-like blocks) may be rested on at their edges.
+fn run_is_structural(ctx: &OpCtx, block: &Block, r: &ByteRange) -> bool {
+    match block.kind {
+        BlockKind::Rule { .. } | BlockKind::FootnoteDef { .. } | BlockKind::CodeBlock { .. } => true,
+        BlockKind::Table { ref delimiter, .. } => {
+            if r.start >= delimiter.start && r.end <= delimiter.end {
+                return true;
+            }
+            r.end - r.start == 1 && ctx.src.as_bytes().get(r.start) == Some(&b'|')
+        }
+        _ => match detect_callout(&ctx.src, block) {
+            Some((_, tag)) => tag.start <= r.start && r.end <= tag.end,
+            None => false,
+        },
+    }
+}
+
+/// The visible position at the end of the line before `block.lines[li]`
+/// (or before the block when li == 0).
+fn prev_line_end(ctx: &OpCtx, bi: usize, block: &Block, li: usize) -> usize {
+    let len = ctx.src.len();
+    if li > 0 {
+        line_end_no_nl(&ctx.src, &block.lines[li - 1])
+    } else if bi > 0 {
+        let pb = &ctx.parsed.blocks[bi - 1];
+        pb.lines
+            .last()
+            .map(|l| line_end_no_nl(&ctx.src, l))
+            .unwrap_or(pb.range.end)
+            .min(len)
+    } else {
+        let ranges = all_conceal_ranges(block, &ctx.src);
+        if let Some(r) = ranges.iter().find(|r| r.start == 0) {
+            return r.end.min(len);
+        }
+        0
+    }
+}
+
+/// The start of the line after `block.lines[li]` (or of the next block).
+fn next_line_start(ctx: &OpCtx, bi: usize, block: &Block, li: usize) -> usize {
+    let len = ctx.src.len();
+    if let Some(l) = block.lines.get(li + 1) {
+        return l.start.min(len);
+    }
+    if bi + 1 < ctx.parsed.blocks.len() {
+        let nb = &ctx.parsed.blocks[bi + 1];
+        if let Some(l) = nb.lines.first() {
+            return l.start.min(len);
+        }
+        return nb.range.start.min(len);
+    }
+    len
+}
+
+/// Previous offset whose byte is visible: one grapheme left, skipping
+/// concealed runs. Structural zones (line prefixes with markers, footnote
+/// labels, table pipes/delimiter, fully concealed lines like fences) are
+/// crossed wholesale — the previous visible position is the previous line's
+/// end (or the previous table row's last cell). Inline runs (emphasis
+/// markers) may be rested on at their left edge.
 fn prev_visible(doc: &Doc, ctx: &OpCtx, off: usize) -> usize {
+    let len = doc.text.len();
     let mut cur = doc.text.prev_grapheme_boundary(off);
     if cur >= off {
         // off == 0: snap to the first visible byte when the document starts
         // with a concealed prefix (e.g. "# ")
         let ranges = conceal_at(ctx, 0);
         if let Some(r) = ranges.iter().find(|r| r.start == 0) {
-            return r.end.min(doc.text.len());
+            return r.end.min(len);
         }
         return off;
     }
     let mut guard = 0;
     loop {
         guard += 1;
-        if guard > 1024 {
-            return cur;
+        if guard > 4096 || cur > len {
+            return cur.min(len);
         }
-        let ranges = conceal_at(ctx, cur);
-        let Some(r) = ranges.iter().find(|r| r.start <= cur && cur < r.end) else {
-            return cur;
-        };
-        if cur > r.start {
-            cur = r.start; // jump to the run's left (visible) edge and re-examine
-            continue;
-        }
-        // cur == r.start: a concealed run beginning exactly here. If it starts
-        // a line, the previous visible position is the previous line's end.
         let (bi, block) = ctx.block_at(cur);
-        match block.lines.iter().position(|l| l.start == cur) {
-            Some(0) if bi > 0 => {
-                let pb = &ctx.parsed.blocks[bi - 1];
-                cur = line_end_no_nl(&ctx.src, &pb.range.clone());
+        let li = block.line_index_at(cur);
+        let line = block.lines.get(li).cloned().unwrap_or(block.range.clone());
+        // forbidden line prefix (marker line / footnote label)
+        if let Some(zone_end) = line_prefix_zone_end(ctx, &block, &line) {
+            if cur >= line.start && cur < zone_end {
+                if bi == 0 && li == 0 {
+                    // document start: inside the zone the caret falls back to
+                    // the zone's left edge, past it to its right edge
+                    return if off >= zone_end { zone_end.min(len) } else { line.start };
+                }
+                return prev_line_end(ctx, bi, &block, li);
             }
-            Some(0) => {
-                // document start: at/after the run's end the caret stays on
-                // the first visible byte; inside the run (unreachable via
-                // keyboard) it falls back to the run's left edge
-                return if off >= r.end { r.end } else { r.start };
-            }
-            Some(li) => {
-                cur = line_end_no_nl(&ctx.src, &block.lines[li - 1]);
-            }
-            None => return cur,
         }
+        // table rows: only cell contents are caret positions
+        if matches!(block.kind, BlockKind::Table { .. }) {
+            let cells = table_line_cells(ctx, &block, &line);
+            if !cells.is_empty() && !cells.iter().any(|c| c.start <= cur && cur <= c.end) {
+                if let Some(c) = cells.iter().rev().find(|c| c.end <= cur) {
+                    return c.end.min(len);
+                }
+                for j in (0..li).rev() {
+                    if let Some(c) = table_line_cells(ctx, &block, &block.lines[j]).last() {
+                        return c.end.min(len);
+                    }
+                }
+                return prev_line_end(ctx, bi, &block, li);
+            }
+        }
+        // fully concealed line (fence, delimiter, setext underline)
+        if line_fully_concealed(ctx, &block, &line) {
+            if bi == 0 && li == 0 {
+                let le = line_end_no_nl(&ctx.src, &line);
+                return if off >= le { le.min(len) } else { line.start };
+            }
+            return prev_line_end(ctx, bi, &block, li);
+        }
+        let ranges = all_conceal_ranges(&block, &ctx.src);
+        if let Some(r) = ranges.iter().find(|r| r.start <= cur && cur < r.end) {
+            if cur > r.start {
+                cur = r.start; // jump to the run's left edge and re-examine
+                continue;
+            }
+            // cur == r.start: structural runs are crossed; inline runs are a
+            // legitimate resting point (caret just before the marker)
+            if run_is_structural(ctx, &block, r) {
+                let p = doc.text.prev_grapheme_boundary(r.start);
+                if p >= r.start {
+                    // document start
+                    return if off >= r.end { r.end.min(len) } else { r.start };
+                }
+                cur = p;
+                continue;
+            }
+            return r.start;
+        }
+        return cur;
     }
 }
 
-/// Next offset whose byte is visible: one grapheme right, but if that
-/// grapheme is concealed, jump to the end of its concealed run.
+/// Next offset whose byte is visible: one grapheme right, skipping concealed
+/// runs. Marker-line prefixes and footnote labels snap to the content start,
+/// table pipes to the next cell, fully concealed lines to the next line.
 fn next_visible(doc: &Doc, ctx: &OpCtx, off: usize) -> usize {
     let len = doc.text.len();
-    let q = doc.text.next_grapheme_boundary(off);
-    if q <= off {
+    let mut cur = doc.text.next_grapheme_boundary(off);
+    if cur <= off {
         return off; // off == len
     }
-    if q >= len {
-        return len;
-    }
-    // Judge hiddenness at the TARGET offset with that position's own block
-    // conceal ranges, so a leading marker of the next line/block (e.g. "## "
-    // of a heading, "- " of a list item, "|" of a table row) is skipped
-    // wholesale when moving right into it.
-    let ranges = conceal_at(ctx, q);
-    if byte_hidden(&ranges, q) {
-        if let Some(r) = ranges.iter().find(|r| r.start <= q && q < r.end) {
+    let mut guard = 0;
+    loop {
+        guard += 1;
+        if guard > 4096 {
+            return cur.min(len);
+        }
+        if cur >= len {
+            return len;
+        }
+        let (bi, block) = ctx.block_at(cur);
+        let li = block.line_index_at(cur);
+        let line = block.lines.get(li).cloned().unwrap_or(block.range.clone());
+        if let Some(zone_end) = line_prefix_zone_end(ctx, &block, &line) {
+            if cur >= line.start && cur < zone_end {
+                return zone_end.min(len);
+            }
+        }
+        if matches!(block.kind, BlockKind::Table { .. }) {
+            let cells = table_line_cells(ctx, &block, &line);
+            if !cells.is_empty() && !cells.iter().any(|c| c.start <= cur && cur <= c.end) {
+                if let Some(c) = cells.iter().find(|c| c.start >= cur) {
+                    return c.start.min(len);
+                }
+                for j in (li + 1)..block.lines.len() {
+                    if let Some(c) = table_line_cells(ctx, &block, &block.lines[j]).first() {
+                        return c.start.min(len);
+                    }
+                }
+                return next_line_start(ctx, bi, &block, li);
+            }
+        }
+        if line_fully_concealed(ctx, &block, &line) {
+            return next_line_start(ctx, bi, &block, li);
+        }
+        let ranges = all_conceal_ranges(&block, &ctx.src);
+        if let Some(r) = ranges.iter().find(|r| r.start <= cur && cur < r.end) {
+            if run_is_structural(ctx, &block, r) {
+                cur = r.end;
+                continue;
+            }
             return r.end.min(len);
         }
+        return cur;
     }
-    q
+}
+
+/// When text is inserted on an empty line that directly follows a table row
+/// (or at doc end right after a table), a reparse would absorb the line into
+/// the table as a new row. Web editors keep a blank line between a table and
+/// the following text, so the insert gets a leading newline (the separator).
+fn table_separation_prefix(ctx: &OpCtx, at: usize) -> bool {
+    let src = &ctx.src;
+    let b = src.as_bytes();
+    if at == 0 || at > src.len() {
+        return false;
+    }
+    // the line at `at` must be empty (a blank line, or doc end)
+    if at < src.len() && !matches!(b.get(at), Some(b'\n') | Some(b'\r')) {
+        return false;
+    }
+    // `at` must be a line start (right after a newline)
+    if !matches!(b.get(at - 1), Some(b'\n')) {
+        return false;
+    }
+    // the previous line (ending at at-1) must be a table ROW line
+    let prev_start = src[..at - 1].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let (_, pblock) = ctx.block_at(prev_start);
+    if !matches!(pblock.kind, BlockKind::Table { .. }) {
+        return false;
+    }
+    if let BlockKind::Table { delimiter, .. } = &pblock.kind {
+        if prev_start >= delimiter.start && prev_start < delimiter.end {
+            return false; // the delimiter row is not a data row
+        }
+    }
+    pblock.lines.iter().any(|l| l.start == prev_start)
+}
+
+/// Snap an edit point (insertion caret) out of any structural zone or
+/// concealed run, forward to the next editable position. Typing must never
+/// land inside a hidden prefix, a table pipe, or a fence line, or the block
+/// structure is corrupted.
+pub fn snap_edit_point(ctx: &OpCtx, off: usize) -> usize {
+    let len = ctx.src.len();
+    let mut cur = off.min(len);
+    let mut guard = 0;
+    loop {
+        guard += 1;
+        if guard > 64 {
+            return cur;
+        }
+        let (bi, block) = ctx.block_at(cur);
+        let li = block.line_index_at(cur);
+        let line = block.lines.get(li).cloned().unwrap_or(block.range.clone());
+        if let Some(zone_end) = line_prefix_zone_end(ctx, &block, &line) {
+            if cur >= line.start && cur < zone_end {
+                cur = zone_end.min(len);
+                continue;
+            }
+        }
+        if matches!(block.kind, BlockKind::Table { .. }) && cur < block.range.end {
+            let cells = table_line_cells(ctx, &block, &line);
+            if !cells.is_empty() && !cells.iter().any(|c| c.start <= cur && cur <= c.end) {
+                if cur <= cells[0].start {
+                    cur = cells[0].start;
+                    continue;
+                }
+                if let Some(c) = cells.iter().rev().find(|c| c.end < cur) {
+                    cur = c.end;
+                    continue;
+                }
+                if let Some(c) = cells.iter().find(|c| c.start > cur) {
+                    cur = c.start;
+                    continue;
+                }
+                cur = next_line_start(ctx, bi, &block, li);
+                continue;
+            }
+        }
+        if line_fully_concealed(ctx, &block, &line) {
+            cur = next_line_start(ctx, bi, &block, li);
+            continue;
+        }
+        let ranges = all_conceal_ranges(&block, &ctx.src);
+        if let Some(r) = ranges.iter().find(|r| r.start <= cur && cur < r.end) {
+            if run_is_structural(ctx, &block, r) {
+                cur = r.end.min(len);
+                continue;
+            }
+            return cur; // inline marker: a legitimate edit position
+        }
+        return cur;
+    }
 }
 
 pub fn move_left(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
@@ -225,23 +495,26 @@ pub fn move_left(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) 
     if select {
         // extending a selection leftwards across a concealed INLINE marker:
         // land on the run's START so the selection keeps extending past the
-        // invisible marker instead of stalling at its right edge. A run at a
-        // LINE start (heading #s, list marker, ...) is left to prev_visible,
-        // which stops at the marker's right edge (content start)
+        // invisible marker instead of stalling at its right edge. Structural
+        // runs (line markers, pipes, fences) are left to prev_visible, which
+        // stops at the visible side.
         let q = doc.text.prev_grapheme_boundary(from);
         if q < from {
             let ranges = conceal_at(ctx, q);
             if let Some(r) = ranges.iter().find(|r| r.start <= q && q < r.end) {
                 let (_, blk) = ctx.block_at(r.start);
-                let at_line_start = blk.lines.iter().any(|l| l.start == r.start);
-                if at_line_start {
-                    // line-start marker (heading/list/quote): stop at its
+                let bline = blk.lines.get(blk.line_index_at(r.start)).cloned().unwrap_or(blk.range.clone());
+                let zone = line_prefix_zone_end(ctx, &blk, &bline);
+                let line_start_run = blk.lines.iter().any(|l| l.start == r.start);
+                let in_zone = zone.map_or(false, |ze| r.start < ze);
+                if line_start_run || in_zone {
+                    // line-prefix marker (heading/list/quote): stop at its
                     // right edge (content start) — crossing it would put the
                     // concealed marker bytes into the selection
                     if r.end <= from {
                         h = r.end;
                     }
-                } else if r.start < from {
+                } else if !run_is_structural(ctx, &blk, r) && r.start < from {
                     h = h.min(r.start);
                 }
             }
@@ -314,20 +587,33 @@ pub fn move_word_right(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: 
 
 pub fn move_line_start(_doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
     let off = sel.head;
-    let (_, block) = ctx.block_at(off);
+    let (bi, block) = ctx.block_at(off);
     let li = block.line_index_at(off);
     let line = block.lines.get(li).cloned().unwrap_or(block.range.clone());
-    // skip a concealed line prefix (heading #s, list marker, quote >,
-    // footnote-def `[^label]: `, table leading pipe): Home lands on the first
-    // visible byte of the line
+    // Home lands on the first editable byte of the line: past a marker-line
+    // prefix (heading `# `, list marker, quote `> `, footnote-def label),
+    // into the first table cell, or past a fully concealed line
     let mut target = line.start;
-    let ranges = conceal_at(ctx, target);
-    if let Some(r) = ranges.iter().find(|r| r.start <= target && target < r.end) {
-        target = r.end;
+    if let Some(zone_end) = line_prefix_zone_end(ctx, &block, &line) {
+        target = zone_end;
+    } else if matches!(block.kind, BlockKind::Table { .. }) {
+        let cells = table_line_cells(ctx, &block, &line);
+        if let Some(c) = cells.first() {
+            target = c.start;
+        } else {
+            target = next_line_start(ctx, bi, &block, li);
+        }
+    } else {
+        let ranges = conceal_at(ctx, target);
+        if let Some(r) = ranges.iter().find(|r| r.start <= target && target < r.end) {
+            target = r.end;
+        }
+    }
+    if line_fully_concealed(ctx, &block, &line) {
+        target = next_line_start(ctx, bi, &block, li);
     }
     // footnote definition: Home lands past the whole `[^label]: ` prefix
-    // (the label renders but is not typeable)
-    if let Some(cs) = footnote_def_content_start(&ctx.src, block, &line) {
+    if let Some(cs) = footnote_def_content_start(&ctx.src, &block, &line) {
         target = target.max(cs);
     }
     sel.head = target;
@@ -338,10 +624,21 @@ pub fn move_line_start(_doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select:
 
 pub fn move_line_end(_doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
     let off = sel.head;
-    let (_, block) = ctx.block_at(off);
+    let (bi, block) = ctx.block_at(off);
     let li = block.line_index_at(off);
     let line = block.lines.get(li).cloned().unwrap_or(block.range.clone());
-    let target = line_end_no_nl(&ctx.src, &line);
+    let mut target = line_end_no_nl(&ctx.src, &line);
+    // End inside a table row lands at the last cell's content end — never
+    // past the closing pipe (typing there would add a phantom cell)
+    if matches!(block.kind, BlockKind::Table { .. }) {
+        let cells = table_line_cells(ctx, &block, &line);
+        if let Some(c) = cells.last() {
+            target = c.end;
+        }
+    }
+    if line_fully_concealed(ctx, &block, &line) {
+        target = prev_line_end(ctx, bi, &block, li);
+    }
     sel.head = target;
     if !select {
         sel.anchor = target;
@@ -628,10 +925,21 @@ pub fn insert_text(doc: &mut Doc, sel: &mut Selection, text: &str, ctx: &mut OpC
     // clamp: the selection delete above may have shrunk the doc below
     // sel.head, and Doc::insert clamps internally — the caret must use the
     // same clamped offset or it lands past the end of the source.
-    let at = doc.text.clamp_boundary(sel.head);
+    let at = snap_edit_point(ctx, doc.text.clamp_boundary(sel.head));
+    // typing on the empty line right after a table (or at doc end after a
+    // trailing table) would be absorbed into the table as a row — separate
+    // with a blank line, like web editors do
+    let sep = table_separation_prefix(ctx, at);
     if !text.is_empty() {
-        doc.insert(at, text);
-        sel.collapse(at + text.len());
+        if sep && !text.starts_with('\n') {
+            let owned3 = format!("
+{text}");
+            doc.insert(at, &owned3);
+            sel.collapse(at + owned3.len());
+        } else {
+            doc.insert(at, text);
+            sel.collapse(at + text.len());
+        }
     }
     ctx.refresh(doc);
     // a URL followed by the just-inserted trailing whitespace becomes a link
@@ -900,8 +1208,13 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 // Enter at the END of a heading ends it: the new line is a
                 // PARAGRAPH — a paragraph break needs exactly one blank line
                 let nl = para_break_nl(&ctx.src, at);
+                // when the caret is at a line end the existing newline is the
+                // second half of the paragraph break — land the caret AFTER it
+                // (on the new paragraph's line), so typed text starts a new
+                // paragraph instead of soft-breaking into the previous one
+                let skip_nl = if ctx.src.as_bytes().get(at) == Some(&b'\n') { 1 } else { 0 };
                 doc.insert(at, &format!("{close_ins}{nl}{open_ins}"));
-                sel.collapse(at + close_ins.len() + nl.len() + open_ins.len());
+                sel.collapse(at + close_ins.len() + nl.len() + skip_nl + open_ins.len());
             } else {
                 // Enter in the MIDDLE (or at the start) of a heading splits it
                 // into TWO headings of the same level (Typora behavior)
@@ -1052,8 +1365,13 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 // plain paragraph content: Enter starts a NEW PARAGRAPH,
                 // which in Markdown source is exactly one blank line
                 let nl = para_break_nl(&ctx.src, at);
+                // when the caret is at a line end the existing newline is the
+                // second half of the paragraph break — land the caret AFTER it
+                // (on the new paragraph's line), so typed text starts a new
+                // paragraph instead of soft-breaking into the previous one
+                let skip_nl = if ctx.src.as_bytes().get(at) == Some(&b'\n') { 1 } else { 0 };
                 doc.insert(at, &format!("{close_ins}{nl}{open_ins}"));
-                sel.collapse(at + close_ins.len() + nl.len() + open_ins.len());
+                sel.collapse(at + close_ins.len() + nl.len() + skip_nl + open_ins.len());
             }
         }
     }
@@ -1273,8 +1591,26 @@ pub fn delete_backward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             j -= 1;
         }
         if bs % 2 == 0 {
-            return;
+            return; // real separator pipe: protected
         }
+        // escaped pipe `\|`: the visible `|` is ONE character — delete the
+        // backslash and the pipe together, not the pipe alone
+        doc.delete(j..caret);
+        sel.collapse(j);
+        ctx.refresh(doc);
+        return;
+    }
+    // backspace between the backslash and the pipe of an escaped pipe: delete
+    // both, or the remaining `|` becomes an unescaped separator
+    if matches!(block.kind, BlockKind::Table { .. })
+        && caret > line.start
+        && ctx.src.as_bytes().get(caret - 1) == Some(&b'\\')
+        && ctx.src.as_bytes().get(caret) == Some(&b'|')
+    {
+        doc.delete(caret - 1..caret + 1);
+        sel.collapse(caret - 1);
+        ctx.refresh(doc);
+        return;
     }
 
     let ranges = conceal_at(ctx, caret);
@@ -1430,8 +1766,14 @@ pub fn delete_forward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
             j -= 1;
         }
         if bs % 2 == 0 {
-            return;
+            return; // real separator pipe: protected
         }
+        // escaped pipe `\|`: delete backslash + pipe together
+        let n = doc.text.next_grapheme_boundary(caret + 1);
+        doc.delete(j..n);
+        sel.collapse(j);
+        ctx.refresh(doc);
+        return;
     }
 
     let ranges = conceal_at(ctx, caret);
@@ -1505,7 +1847,10 @@ fn toggle_marker_range(
         // (selecting the whole content or the whole construct unwraps)
         let cs = m.construct.start + mlen;
         let ce = m.construct.end.saturating_sub(mlen);
-        if cs < s && e < ce {
+        // split when the selection lies inside the content, even if it touches
+        // one edge (e.g. the last word before the closing marker); only a
+        // selection covering the WHOLE content (or more) unwraps
+        if cs <= s && e <= ce && !(s == cs && e == ce) {
             // Expand the plain range over adjacent whitespace (except for
             // code spans, whose backtick runs pair by length): a delimiter
             // touching a word on the inner side pairs as NESTED emphasis
@@ -1527,9 +1872,64 @@ fn toggle_marker_range(
                     e2 = e;
                 }
             }
-            doc.insert(e2, marker);
-            doc.insert(s2, marker);
-            return (s2 + mlen, e2 + mlen, vec![(e2, 0, mlen), (s2, 0, mlen)]);
+            // Interior selection: close the left part at s2, reopen at e2
+            // (two inserts, original markers stay). When the selection touches
+            // the content's left edge, the original OPENING marker is deleted
+            // instead (inserting at cs would produce a nested `****` run);
+            // symmetrically for the right edge and the closing marker.
+            let mut edits: Vec<(usize, usize, usize)> = Vec::new();
+            let opening = block.markers.iter().find(|mm| {
+                mm.kind == kind && mm.construct == m.construct && mm.range.end == cs
+            }).map(|mm| mm.range.clone());
+            let closing = block.markers.iter().find(|mm| {
+                mm.kind == kind && mm.construct == m.construct && mm.range.start == ce
+            }).map(|mm| mm.range.clone());
+            // reuse the construct's own delimiter (`_` vs `*`, `~~`, ...) so the
+            // split markers pair with the right character class
+            let mk: String = opening
+                .as_ref()
+                .map(|r| src[r.start..r.end].to_string())
+                .unwrap_or_else(|| marker.to_string());
+            let mklen = mk.len();
+            if s2 == cs {
+                if let Some(r) = &opening {
+                    edits.push((r.start, r.end - r.start, 0));
+                }
+            } else {
+                edits.push((s2, 0, mklen));
+            }
+            if e2 == ce {
+                if let Some(r) = &closing {
+                    edits.push((r.start, r.end - r.start, 0));
+                }
+            } else {
+                edits.push((e2, 0, mklen));
+            }
+            // apply highest offset first so lower offsets stay valid
+            let mut apply = edits.clone();
+            apply.sort_by_key(|e| e.0);
+            for (at, del, ins) in apply.iter().rev() {
+                if *del > 0 {
+                    doc.delete(*at..at + del);
+                }
+                if *ins > 0 {
+                    doc.insert(*at, &mk);
+                }
+            }
+            // the selection covers the closing marker inserted at s2 but not
+            // the reopening marker at e2: map s2 past its insert, e2 before it
+            let shift_before = |o: usize| -> usize {
+                let mut shift = 0i64;
+                for &(at, del, ins) in &edits {
+                    if at + del <= o && !(del == 0 && at == o) {
+                        shift += ins as i64 - del as i64;
+                    }
+                }
+                ((o as i64) + shift).max(0) as usize
+            };
+            let ns = map_point(s2, &edits);
+            let ne = shift_before(e2);
+            return (ns, ne, edits);
         }
     }
     // the range is fully covered by construct(s) of this kind -> unwrap them
@@ -1899,7 +2299,33 @@ pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCt
             let before: usize = ms.iter().filter(|r| r.end <= s).map(|r| r.end - r.start).sum();
             *sel = Selection::range(s - before, e - before);
         } else if hits_construct {
-            // no-op: leave the source untouched
+            // selection intersects a link/image construct without being exactly
+            // its text: if it is a LINK, retarget the whole link's destination
+            // to the new URL (web-editor behavior for Ctrl+K on part of a
+            // link). Images and mixed selections stay a no-op.
+            if let Some(m) = block.markers.iter().find(|m| {
+                m.kind == MarkerKind::Link && m.construct.start < e && m.construct.end > s
+            }) {
+                let c = m.construct.clone();
+                let ms: Vec<ByteRange> = block
+                    .markers
+                    .iter()
+                    .filter(|mm| mm.construct == c && mm.kind == MarkerKind::Link)
+                    .map(|mm| mm.range.clone())
+                    .collect();
+                // the destination marker is the one starting with "]("
+                if let Some(dm) = ms.iter().find(|r| ctx.src[r.start..].starts_with("](")) {
+                    let tail = format!("]({})", url);
+                    doc.delete(dm.clone());
+                    doc.insert(dm.start, &tail);
+                    let delta = tail.len() as isize - (dm.end - dm.start) as isize;
+                    let map = |o: usize| {
+                        if o >= dm.end { (o as isize + delta).max(0) as usize } else { o }
+                    };
+                    sel.anchor = map(sel.anchor);
+                    sel.head = map(sel.head);
+                }
+            }
             ctx.refresh(doc);
             return;
         } else {
@@ -1909,6 +2335,28 @@ pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCt
             *sel = Selection::range(s + 1, e + 1);
         }
     } else {
+        let (_, block) = ctx.block_at(s);
+        if let Some(m) = find_construct(&block.markers, MarkerKind::Link, s) {
+            // caret inside an existing link: edit its destination instead of
+            // nesting a new construct into the text
+            let c = m.construct.clone();
+            let ms: Vec<ByteRange> = block
+                .markers
+                .iter()
+                .filter(|mm| mm.construct == c && mm.kind == MarkerKind::Link)
+                .map(|mm| mm.range.clone())
+                .collect();
+            if let Some(dm) = ms.iter().find(|r| ctx.src[r.start..].starts_with("](")) {
+                let tail = format!("]({})", url);
+                doc.delete(dm.clone());
+                doc.insert(dm.start, &tail);
+                let delta = tail.len() as isize - (dm.end - dm.start) as isize;
+                sel.head = ((sel.head as isize + delta).max(0) as usize).min(doc.text.len());
+                sel.anchor = sel.head;
+            }
+            ctx.refresh(doc);
+            return;
+        }
         let snippet = format!("[]({})", url);
         doc.insert(s, &snippet);
         *sel = Selection::caret(s + 1);
@@ -2086,7 +2534,12 @@ pub fn set_heading(doc: &mut Doc, sel: &mut Selection, level: u8, ctx: &mut OpCt
     let lines = selected_lines(ctx, sel);
     // process last-to-first so earlier offsets stay valid
     for line in lines.iter().rev() {
-        if line_is_blank(&ctx.src, line) || structural_block(&ctx.block_at(line.start).1.kind) {
+        // blank separator lines are only skipped in multi-line selections;
+        // a caret (or single-line selection) on an empty line formats that
+        // block, like web editors do
+        if (line_is_blank(&ctx.src, line) && lines.len() > 1)
+            || structural_block(&ctx.block_at(line.start).1.kind)
+        {
             continue;
         }
         let le = line_end_no_nl(&ctx.src, line);
@@ -2147,7 +2600,12 @@ pub fn toggle_list(doc: &mut Doc, sel: &mut Selection, target: ListKind, ctx: &m
     let lines = selected_lines(ctx, sel);
     let mut touched_block: Option<usize> = None;
     for line in lines.iter().rev() {
-        if line_is_blank(&ctx.src, line) || structural_block(&ctx.block_at(line.start).1.kind) {
+        // blank separator lines are only skipped in multi-line selections;
+        // a caret (or single-line selection) on an empty line formats that
+        // block, like web editors do
+        if (line_is_blank(&ctx.src, line) && lines.len() > 1)
+            || structural_block(&ctx.block_at(line.start).1.kind)
+        {
             continue;
         }
         let le = line_end_no_nl(&ctx.src, line);
@@ -2250,7 +2708,12 @@ pub fn toggle_list(doc: &mut Doc, sel: &mut Selection, target: ListKind, ctx: &m
 pub fn toggle_quote(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     let lines = selected_lines(ctx, sel);
     for line in lines.iter().rev() {
-        if line_is_blank(&ctx.src, line) || structural_block(&ctx.block_at(line.start).1.kind) {
+        // blank separator lines are only skipped in multi-line selections;
+        // a caret (or single-line selection) on an empty line formats that
+        // block, like web editors do
+        if (line_is_blank(&ctx.src, line) && lines.len() > 1)
+            || structural_block(&ctx.block_at(line.start).1.kind)
+        {
             continue;
         }
         let le = line_end_no_nl(&ctx.src, line);
@@ -2778,6 +3241,31 @@ pub fn table_enter(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: usiz
             .map(|cell| cell.content.start)
             .unwrap_or(sel.head);
         sel.collapse(target);
+        return;
+    }
+    // last row + EMPTY current cell: Enter EXITS the table (Typora /
+    // ProseMirror behavior) instead of appending yet another row
+    let cell_empty = grid
+        .rows
+        .get(r)
+        .and_then(|row| row.get(c))
+        .map(|cell| ctx.src[cell.content.start..cell.content.end].trim().is_empty())
+        .unwrap_or(false);
+    if cell_empty {
+        let bend = block.range.end;
+        if bi + 1 < ctx.parsed.blocks.len()
+            && matches!(ctx.parsed.blocks[bi + 1].kind, BlockKind::Blank)
+        {
+            // a blank line already follows the table: just move into it
+            let nb = &ctx.parsed.blocks[bi + 1];
+            let nl = nb.lines.first().cloned().unwrap_or(nb.range.clone());
+            sel.collapse(nl.start);
+        } else {
+            doc.insert(bend, "
+");
+            sel.collapse(bend + 1);
+        }
+        ctx.refresh(doc);
         return;
     }
     // last row: append a new row and move into it

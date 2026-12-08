@@ -368,9 +368,9 @@ export component MarkdownEditor inherits Rectangle {
                 ToolbarButton { th: root.theme; label: "link"; tip: "Link (Ctrl+K)"; clicked => { root.action("link"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 ToolbarButton { th: root.theme; label: "img"; tip: "Image (Ctrl+Shift+I): in the desktop app opens a file picker; otherwise wraps the selection as ![text](url) or opens the URL popup. Drag & drop an image file onto the page also works."; clicked => { root.action("image"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
-                ToolbarButton { th: root.theme; label: "H1"; clicked => { root.action("h1"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
-                ToolbarButton { th: root.theme; label: "H2"; clicked => { root.action("h2"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
-                ToolbarButton { th: root.theme; label: "H3"; clicked => { root.action("h3"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; label: "H1"; tip: "Heading 1 (Ctrl+1)"; clicked => { root.action("h1"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; label: "H2"; tip: "Heading 2 (Ctrl+2)"; clicked => { root.action("h2"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; label: "H3"; tip: "Heading 3 (Ctrl+3)"; clicked => { root.action("h3"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 ToolbarButton { th: root.theme; label: "P"; tip: "Paragraph (Ctrl+0)"; clicked => { root.action("para"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 ToolbarButton { th: root.theme; label: "H+"; tip: "Cycle heading level (para -> H1 -> ... -> H6)"; clicked => { root.action("cycleh"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 ToolbarButton { th: root.theme; label: "H4"; tip: "Heading 4 (Ctrl+4)"; clicked => { root.action("h4"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
