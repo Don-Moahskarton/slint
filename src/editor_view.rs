@@ -1572,7 +1572,7 @@ impl Controller {
                     let box_w = font.size * 0.9;
                     let bx = mx - box_w - 3.0;
                     let by = my + (mh - box_w) / 2.0;
-                    if x >= bx - 4.0 && x <= mx + 2.0 && y >= by - 3.0 && y <= by + box_w + 3.0 {
+                    if x >= bx - 4.0 && x <= mx && y >= by - 3.0 && y <= by + box_w + 3.0 {
                         return Some(mrange.start);
                     }
                 }
@@ -1790,13 +1790,16 @@ impl Controller {
         };
         self.last_press = Some((now, cx, cy, click_count));
 
-        // task checkbox in the gutter?
-        if let Some(off) = self.task_checkbox_hit(cx, cy) {
-            self.ed.sel = Selection::caret(off);
-            self.ed.toggle_task_check();
-            self.reproject(ui);
-            ui.invoke_editor_focus();
-            return;
+        // task checkbox in the gutter? (plain click only — Shift+click there
+        // extends the selection like anywhere else, never toggles the box)
+        if !shift && !ctrl && click_count == 1 {
+            if let Some(off) = self.task_checkbox_hit(cx, cy) {
+                self.ed.sel = Selection::caret(off);
+                self.ed.toggle_task_check();
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return;
+            }
         }
         // grabbing an image's bottom-right handle starts a resize drag
         // (applied once on release, one undo step)
@@ -1814,6 +1817,9 @@ impl Controller {
         if !shift && !ctrl && click_count == 1 {
             if let Some(cr) = self.image_construct_at(cx, cy) {
                 self.ed.sel = Selection::range(cr.start, cr.end);
+                // arm drag-to-move of the image construct, like text selections
+                self.drag_src = Some((cr.start..cr.end, cr.start));
+                self.dragged = false;
                 self.reproject(ui);
                 ui.invoke_editor_focus();
                 return;
@@ -1891,7 +1897,7 @@ impl Controller {
         if click_count >= 4 {
             self.ed.select_block(); // quadruple-click: select the paragraph/block
         } else if click_count >= 3 {
-            self.ed.select_line();
+            self.select_visual_line_at(off);
         } else if click_count == 2 {
             self.ed.select_word();
         }
@@ -2098,6 +2104,24 @@ impl Controller {
             None => self.ed.toggle_link(&url),
         }
         true
+    }
+
+    /// Triple-click: select the clicked VISUAL line (a soft-wrapped paragraph
+    /// is several visual lines — select only the clicked one), snapping to
+    /// visible edges so concealed markers are excluded.
+    fn select_visual_line_at(&mut self, off: usize) {
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let font = self.font.clone();
+        let width = self.content_width;
+        let caret = self.ed.sel.head;
+        let wf = |b: &Block| block_layout_w(width, b);
+        let mut sel = self.ed.sel;
+        self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
+            let blocks: Vec<Block> = parsed.blocks.clone();
+            slint_markdown_core::layout::select_visual_line(&layouts, &blocks, &src, off, &mut sel);
+        });
+        self.ed.sel = sel;
     }
 
     /// Double-click at content-absolute (cx, cy): place caret, select word.

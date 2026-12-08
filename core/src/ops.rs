@@ -711,6 +711,16 @@ pub fn select_word(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx) {
             }
             e = p;
         }
+        // trim leading punctuation too ("(paren" -> "paren"), symmetric; URLs
+        // are unaffected because they begin with a letter
+        while s < e {
+            let n = doc.text.next_grapheme_boundary(s);
+            let c = &ctx.src[s..n];
+            if c.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
+                break;
+            }
+            s = n;
+        }
         if s < e {
             *sel = Selection::range(s, e);
         } else {

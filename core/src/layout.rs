@@ -1338,6 +1338,26 @@ pub fn move_vertical(
     }
 }
 
+/// Triple-click semantics: select the whole VISUAL line containing `off`
+/// (for a soft-wrapped paragraph that is the clicked wrapped row, not the
+/// whole source line), snapped to visible edges so concealed line prefixes
+/// are excluded.
+pub fn select_visual_line(layouts: &[&BlockLayout], blocks: &[Block], src: &str, off: usize, sel: &mut Selection) {
+    let _ = src;
+    let bi = blocks.iter().position(|b| b.contains_caret(off)).unwrap_or(blocks.len() - 1);
+    let bl = layouts[bi];
+    let bstart = blocks[bi].range.start;
+    let disp = bl.to_disp(off, bstart);
+    let li = bl.line_index_of_disp(disp);
+    let Some(line) = bl.layout.get(li) else { return };
+    let tr = line.text_range();
+    let s = bl.to_src(tr.start, bstart);
+    let e = bl.to_src(tr.end, bstart);
+    let s = bstart + bl.snap_src_visible(s.saturating_sub(bstart), true);
+    let e = bstart + bl.snap_src_visible(e.saturating_sub(bstart), false);
+    *sel = Selection::range(s.min(e), e.max(s));
+}
+
 /// Move to the start of the visual line containing the caret.
 pub fn move_visual_line_start(layouts: &[&BlockLayout], blocks: &[Block], src: &str, sel: &mut Selection, select: bool) {
     let off = sel.head;

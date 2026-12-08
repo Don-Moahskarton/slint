@@ -917,6 +917,11 @@ fn main() {
                     app.get_editor_font_size(),
                 );
             }
+            "selrects" => {
+                for r in app.get_selection_rects().iter() {
+                    println!("selrect x={:.1} y={:.1} w={:.1} h={:.1}", r.x, r.y, r.width, r.height);
+                }
+            }
             "info" => {
                 let win = app.window();
                 println!(
