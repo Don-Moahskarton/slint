@@ -210,7 +210,7 @@ fn kind_hash(block: &Block) -> u64 {
             2u8.hash(&mut h);
             level.hash(&mut h);
         }
-        BlockKind::ListItem { kind, marker, index } => {
+        BlockKind::ListItem { kind, marker, index, .. } => {
             3u8.hash(&mut h);
             kind.hash(&mut h);
             (marker.start - rs).hash(&mut h);
@@ -784,9 +784,9 @@ pub fn selection_rects(bl: &BlockLayout, block: &Block, anchor: usize, head: usi
 }
 
 /// Per-block vertical spacing (top, bottom) in px, by kind.
-pub fn block_spacing(kind: &BlockKind, font: &FontSpec) -> (f32, f32) {
+pub fn block_spacing(block: &Block, font: &FontSpec) -> (f32, f32) {
     let u = font.line_height;
-    match kind {
+    match &block.kind {
         BlockKind::Blank => (u * 0.1, u * 0.1),
         BlockKind::Heading { level } => {
             let extra = if *level <= 2 { u * 0.6 } else { u * 0.3 };
@@ -796,6 +796,9 @@ pub fn block_spacing(kind: &BlockKind, font: &FontSpec) -> (f32, f32) {
         BlockKind::Table { .. } => (u * 0.3, u * 0.3),
         BlockKind::Rule { .. } => (u * 0.4, u * 0.4),
         BlockKind::Html => (0.0, 0.0),
+        // a loose-list item (blank lines in the list) renders its content as
+        // paragraphs: give it paragraph-like spacing below
+        BlockKind::ListItem { loose: true, .. } => (u * 0.15, u * 0.55),
         _ => (u * 0.15, u * 0.15),
     }
 }

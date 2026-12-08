@@ -918,3 +918,39 @@ fn hard_break_spaces_are_concealed_in_prose() {
         }
     }
 }
+
+#[test]
+fn loose_list_items_flagged_and_spaced() {
+    use slint_markdown_core::layout::{block_spacing, FontSpec};
+    let font = FontSpec { size: 16.0, line_height: 21.6, family: "x".into() };
+    // blank line between items -> pulldown wraps item content in Paragraph
+    // events -> the item is loose and gets paragraph-like spacing
+    let loose = parse("- a\n\n- b\n");
+    let tight = parse("- a\n- b\n");
+    let l0 = loose.blocks.iter().any(|b| matches!(b.kind, BlockKind::ListItem { loose: true, .. }));
+    let t0 = tight.blocks.iter().any(|b| matches!(b.kind, BlockKind::ListItem { loose: true, .. }));
+    assert!(l0, "loose list items must be flagged");
+    assert!(!t0, "tight list items must not be flagged");
+    let (lt, lb) = block_spacing(&loose.blocks[0], &font);
+    let (tt, tb) = block_spacing(&tight.blocks[0], &font);
+    assert!(lb > tb && lt >= tt, "loose item needs bigger spacing: loose=({lt},{lb}) tight=({tt},{tb})");
+    // ordered loose list too
+    let ol = parse("1. a\n\n2. b\n");
+    assert!(ol.blocks.iter().any(|b| matches!(b.kind, BlockKind::ListItem { loose: true, .. })));
+}
+
+#[test]
+fn html_comment_block_fully_concealed() {
+    let src = "<!-- multi-line\ncomment body\nends here -->\n\npara\n";
+    let p = parse(src);
+    let hb = p.blocks.iter().find(|b| b.kind == BlockKind::Html).expect("html block");
+    let ranges = all_conceal_ranges(hb, src);
+    // every byte of the comment must be covered
+    let mut covered = hb.range.start;
+    for r in ranges.iter().filter(|r| r.start >= hb.range.start && r.end <= hb.range.end) {
+        assert!(r.start <= covered, "gap before {r:?} (covered={covered}) in {ranges:?}");
+        covered = covered.max(r.end);
+    }
+    let comment_end = src.find("-->").unwrap() + 3;
+    assert!(covered >= comment_end, "comment not fully concealed: covered={covered} ranges={ranges:?}");
+}

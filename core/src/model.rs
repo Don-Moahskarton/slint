@@ -434,6 +434,9 @@ pub enum BlockKind {
         marker: ByteRange,
         /// 1-based index of this item within its list (for numbering).
         index: u32,
+        /// Loose-list item (its content is wrapped in Paragraph events, i.e.
+        /// the list has blank lines between items): gets paragraph spacing.
+        loose: bool,
     },
     CodeBlock {
         fenced: bool,
@@ -999,6 +1002,15 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
     let html_block = matches!(block.kind, BlockKind::Html);
     for m in &block.markers {
         if html_block && m.kind == MarkerKind::Html {
+            // an HTML COMMENT block: conceal the whole comment — body and
+            // closing `-->` included — so it never renders as raw text
+            if src[m.range.start..m.range.end.min(src.len())].starts_with("<!--") {
+                match src[m.range.start..block.range.end].find("-->") {
+                    Some(rel) => out.push(m.range.start..m.range.start + rel + 3),
+                    None => out.push(m.range.start..block.range.end),
+                }
+                continue;
+            }
             // HTML block: conceal only the TAGS — the text content between
             // them renders as plain text, so the block is never edited blind
             let b = src.as_bytes();

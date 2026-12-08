@@ -436,6 +436,16 @@ impl<'a> ParserState<'a> {
         // under the item) — absorbing them would overwrite the item's kind.
         if let Some(bi) = self.open_item {
             if matches!(kind, BlockKind::Paragraph | BlockKind::FootnoteDef { .. }) {
+                // pulldown wraps item content in Paragraph events only for
+                // LOOSE lists (blank lines between items) — mark the item so
+                // it renders with paragraph spacing
+                if matches!(kind, BlockKind::Paragraph) {
+                    if let Some(b) = self.blocks.get_mut(bi) {
+                        if let BlockKind::ListItem { loose, .. } = &mut b.kind {
+                            *loose = true;
+                        }
+                    }
+                }
                 return bi;
             }
         }
@@ -548,6 +558,7 @@ impl<'a> ParserState<'a> {
                                 kind: ListKind::Bullet,
                                 marker: range.start..range.start,
                                 index: 0,
+                                loose: false,
                             },
                             containers,
                             lines: Vec::new(),
@@ -1187,7 +1198,8 @@ impl<'a> ParserState<'a> {
                             list_stack.push((indent, start_n + 1));
                             start_n
                         };
-                        b.kind = BlockKind::ListItem { kind: kind.clone(), marker: mrange, index };
+                        let loose = matches!(b.kind, BlockKind::ListItem { loose: true, .. });
+                        b.kind = BlockKind::ListItem { kind: kind.clone(), marker: mrange, index, loose };
                     }
                 }
             }
@@ -1272,7 +1284,7 @@ impl<'a> ParserState<'a> {
                                         if let Some(t) = task {
                                             mrange.end = mrange.end.max(t.end);
                                         }
-                                        p.kind = BlockKind::ListItem { kind: kind.clone(), marker: mrange, index: 1 };
+                                        p.kind = BlockKind::ListItem { kind: kind.clone(), marker: mrange, index: 1, loose: false };
                                     }
                                     None => p.kind = BlockKind::Paragraph,
                                 }

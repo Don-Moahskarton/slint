@@ -501,7 +501,7 @@ impl Controller {
             }
             let block_x = page_x + block_x_for(block);
             let layout_w = block_layout_w(width, block);
-            let (top, bottom) = block_spacing(&block.kind, &font);
+            let (top, bottom) = block_spacing(block, &font);
             let block_y = y + top;
             // tables: measure the grid + pre-layout each cell (inline-styled,
             // markers concealed) so the grid paint, caret and hit-test all agree
@@ -521,7 +521,7 @@ impl Controller {
                 // remain inside the same quote container
                 let band_h = if tag_here(&src, block) {
                     let mut h = h0;
-                    let (mut btop, mut bbot) = block_spacing(&block.kind, &font);
+                    let (mut btop, mut bbot) = block_spacing(block, &font);
                     h += btop + bbot;
                     let mut j = i + 1;
                     while j < parsed.blocks.len()
@@ -529,7 +529,7 @@ impl Controller {
                     {
                         let jw = block_layout_w(width, &parsed.blocks[j]);
                         let jh = self.eng.with_block(&src, &parsed, j, jw, &font, Some(caret), |bl| bl.height);
-                        let (jt, jb) = block_spacing(&parsed.blocks[j].kind, &font);
+                        let (jt, jb) = block_spacing(&parsed.blocks[j], &font);
                         h += jh + jt + jb;
                         let _ = (&mut btop, &mut bbot);
                         j += 1;
@@ -1591,7 +1591,7 @@ impl Controller {
         self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
             let mut acc = PAD_TOP;
             for (i, block) in parsed.blocks.iter().enumerate() {
-                let (top, bottom) = block_spacing(&block.kind, &font);
+                let (top, bottom) = block_spacing(block, &font);
                 let by = acc + top;
                 let h = layouts.get(i).map(|l| l.height).unwrap_or(0.0);
                 let bx = page_x + block_x_for(block);
@@ -1746,7 +1746,7 @@ impl Controller {
         let (bx, by) = self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
             let mut acc = PAD_TOP;
             for (i, b) in parsed.blocks.iter().enumerate() {
-                let (top, bottom) = block_spacing(&b.kind, &font);
+                let (top, bottom) = block_spacing(b, &font);
                 let btop = acc + top;
                 if i == bi {
                     return (page_x + block_x_for(b), btop);
@@ -2061,7 +2061,7 @@ impl Controller {
             self.eng.with_all(&src, &parsed, &font, Some(self.ed.sel.head), &wf, |layouts| {
                 let mut acc = PAD_TOP;
                 for (i, block) in parsed.blocks.iter().enumerate() {
-                    let (top, bottom) = block_spacing(&block.kind, &font);
+                    let (top, bottom) = block_spacing(block, &font);
                     let h = layouts.get(i).map(|l| l.height).unwrap_or(0.0);
                     acc += top + h + bottom;
                 }
@@ -2393,7 +2393,7 @@ impl Controller {
         let by = self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
             let mut acc = PAD_TOP;
             for (i, b) in parsed.blocks.iter().enumerate() {
-                let (top, bottom) = block_spacing(&b.kind, &font);
+                let (top, bottom) = block_spacing(b, &font);
                 let btop = acc + top;
                 if i == bi {
                     return btop;
@@ -3532,13 +3532,18 @@ fn paint_block(
             // revealed ```lang line already shows it)
             let fence_concealed = matches!(&block.kind, BlockKind::CodeBlock { open_fence, .. } if bl.conceal.iter().any(|c| block.range.start + c.start <= open_fence.start && open_fence.end <= block.range.start + c.end));
             if !lang.is_empty() && fence_concealed {
+                // cap the label so a long info string can't overflow across
+                // the code content: truncate the text and clamp the box
+                let lang_show: String = lang.chars().take(24).collect();
+                let lw = lang_show.len() as f32 * 7.0;
+                let lx = (block_x + layout_w - 8.0 - lw).max(block_x + 8.0);
                 decos.push(MdDeco {
                     kind: SharedString::from("text"),
-                    x: len(block_x + layout_w - 8.0 - lang.len() as f32 * 7.0),
+                    x: len(lx),
                     y: len(block_y - 1.0),
-                    width: len(lang.len() as f32 * 7.0 + 8.0),
+                    width: len(lw + 8.0),
                     height: len(font.line_height),
-                    text: SharedString::from(lang.as_str()),
+                    text: SharedString::from(lang_show.as_str()),
                     color: pal.fence_lang.clone(),
                     bg: Brush::default(),
                     font_size: len(font.size * 0.8),

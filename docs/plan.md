@@ -550,3 +550,15 @@ Delete at a line end merging the next line's marker away (ProseMirror join),
 Backspace at a construct's content start un-formatting it (heading →
 paragraph, list → paragraph, quote → unquote, indented code → outdent),
 `\` rendering as one backslash (fixture had four).
+
+## 15. Round-10 (v115): loose-list spacing
+
+- **Loose vs tight lists now render differently** (CommonMark/GFM): pulldown
+  wraps a list item's content in `Paragraph` events only when the list is
+  loose (blank lines between items), so `parse::start_block` now sets a new
+  `loose` flag on `BlockKind::ListItem` when it absorbs such a paragraph, and
+  `layout::block_spacing` (now taking `&Block`) gives loose items
+  paragraph-like bottom spacing `(u*0.15, u*0.55)` vs `(u*0.15, u*0.15)`.
+  Verified: `- a\n\n- b\n\n- c\n` steps 32.2px vs tight 24.6px; Enter inside
+  a loose item keeps the blank separators and the following items loose.
+  Unit test `loose_list_items_flagged_and_spaced`.
