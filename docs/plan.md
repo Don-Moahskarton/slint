@@ -393,3 +393,50 @@ Known limits (documented, not bugs): a single ~5 MB line takes ~32 s to
 load (~650 MB RSS, parley on one giant line � line-level virtualization
 would fix it); a single 2000-row table costs ~2 s per keystroke in
 release (cell re-measure dominates).
+
+## 11. Round-6 (v110): caret-vs-markers, mouse, tables, images
+
+All verified by `cargo test --workspace` (267 tests) and the
+`shots/*.drive` suite (`shots/zz15-fix-*.drive` for the new cases):
+
+- **Caret never lands inside structural zones.** New helpers in
+  `core/src/ops.rs` (`line_prefix_zone_end`, `table_line_cells`,
+  `line_fully_concealed`, `run_is_structural`, `prev_line_end`,
+  `next_line_start`, `snap_edit_point`) make arrow/Home/End movement, typed
+  insertions, backspace and delete skip concealed marker zones (heading
+  `# `, list markers, task checkboxes, footnote labels, table pipes,
+  fences, setext underlines) in both directions.
+- **Toggle splits edge-touching selections** (`toggle_marker_range`): a
+  selection that touches a construct's edge deletes that edge marker
+  instead of inserting `****`; split markers reuse the construct's own
+  delimiter. Ctrl+K inside/over an existing link retargets its URL.
+- **Mouse:** double-click selects the bare word (leading punctuation
+  trimmed too); triple-click selects the visual line; click-drag selects
+  across blocks; clicking a task checkbox toggles it; clicking an image
+  selects the whole construct and keeps the selection on release
+  (`drag_fresh`), drag-to-move still works.
+- **Tables stay rendered while editing:** cells are laid out individually
+  (`synth_cell_block` + `cell_layout` cache), pipes/delimiter are always
+  concealed, Enter on an empty last-row cell exits the table, typing after
+  a table gets a separation newline, column-resize applies on release to
+  the grabbed column, `\|` is deleted atomically, row/col delete buttons
+  overlay the grid while the caret is inside. Images inside cells render
+  as boxes, widen their column, grow their row, and are click/resize
+  targets (`table_image_at` uses the same geometry as the paint pass).
+- **Images:** the resize drag stores the exact construct range at press
+  time (no rescan for `)` — URLs with `)` and reference-style images are
+  safe), tracks both axes independently, and the size is stored as an
+  `<img width height>` tag because CommonMark destinations cannot contain
+  spaces (`=WxH` in a `![..](..)` URL stops parsing as an image).
+  Reference-style images resolve via `parsed.link_urls`. Unloadable images
+  render their alt text (md alt un-concealed in image color; `<img>` alt
+  injected as glyphs).
+- **Parse polish (6b):** backtick fences with backticks in the info string
+  are not fences; HTML blocks conceal only real tag starts; entities stay
+  literal inside code spans; link definitions after quote/list prefixes
+  conceal correctly; ~140 named CSS colors work in `style="color:..."`.
+
+Known limits (documented, not bugs): up/down arrows inside a wrapped table
+cell move by grid row, not by visual line (the table block layout has one
+display line per row — per-cell line counts would fix it); `*  *` parses
+as two nested list items.
