@@ -358,8 +358,8 @@ export component MarkdownEditor inherits Rectangle {
             // horizontal scroll when the window is narrower than the buttons
             Flickable {
                 x: 0; y: 4px; width: parent.width; height: 26px;
-                content-width: 1200px;
-                HorizontalLayout {
+                content-width: tb.preferred-width + 12px;
+                tb := HorizontalLayout {
                 x: 6px; height: 26px; spacing: 2px;
                 ToolbarButton { th: root.theme; label: "B"; tip: "Bold (Ctrl+B)"; clicked => { root.action("bold"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 ToolbarButton { th: root.theme; label: "I"; tip: "Italic (Ctrl+I)"; clicked => { root.action("italic"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
@@ -420,8 +420,8 @@ export component MarkdownEditor inherits Rectangle {
 
         Flickable {
             x: 0; y: 5px; width: parent.width; height: 24px;
-            content-width: 1050px;
-            HorizontalLayout {
+            content-width: fb.preferred-width + 16px;
+            fb := HorizontalLayout {
             x: 8px; height: 24px; spacing: 6px;
             Text {
                 text: "Find:";
