@@ -1290,6 +1290,14 @@ impl Controller {
     }
 
     fn vertical(&mut self, up: bool, shift: bool) {
+        // Inside a table, up/down move by grid row (and by visual line within
+        // a wrapped cell), keeping the caret's column — the block-level
+        // layout has one display line per row, so the generic mapping would
+        // land in the wrong cell.
+        if let Some(sel) = self.table_vertical(up, shift) {
+            self.ed.sel = sel;
+            return;
+        }
         let src = self.ed.source();
         let parsed = self.ed.ctx.parsed.clone();
         let font = self.font.clone();
@@ -1301,6 +1309,76 @@ impl Controller {
             slint_markdown_core::layout::move_vertical(&layouts, &parsed.blocks, &src, &mut sel, up, shift);
         });
         self.ed.sel = sel;
+    }
+
+    /// Up/down inside a table block: move within the caret's cell across its
+    /// wrapped visual lines first, then to the same column of the row above/
+    /// below at the same in-cell x. Returns None when the caret is not in a
+    /// table or the move leaves the table (the generic move handles that).
+    fn table_vertical(&mut self, up: bool, shift: bool) -> Option<Selection> {
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let font = self.font.clone();
+        let caret = self.ed.sel.head;
+        let (bi, block) = self.ed.ctx.block_at(caret);
+        if !matches!(block.kind, BlockKind::Table { .. }) {
+            return None;
+        }
+        let grid = slint_markdown_core::table::parse_table(&src, &block)?;
+        let layout_w = block_layout_w(self.content_width, &block);
+        let tm = measure_table(&mut self.eng, &src, &block, &grid, &font, layout_w);
+        // locate the caret's cell (content range containment)
+        let mut cur = None;
+        for (ri, row) in grid.rows.iter().enumerate() {
+            for (ci, cell) in row.iter().enumerate() {
+                if caret >= cell.content.start && caret <= cell.content.end {
+                    cur = Some((ri, ci));
+                }
+            }
+        }
+        let (ri, ci) = cur?;
+        let cd = tm.cells.get(ri)?.get(ci)?;
+        let cbl = &cd.layout;
+        let disp = cbl.to_disp(caret, cd.content.start);
+        let line_idx = cbl.line_index_of_disp(disp);
+        let nlines = cbl.line_count().max(1);
+        let cur_cursor = parley::Cursor::from_byte_index(&cbl.layout, disp, parley::Affinity::Downstream);
+        let bb = cur_cursor.geometry(&cbl.layout, cbl.width);
+        let x = bb.x0 as f32;
+        // target: within-cell line, else same column of the neighbouring row
+        let target = if up && line_idx > 0 {
+            Some((ri, ci, line_idx - 1))
+        } else if !up && line_idx + 1 < nlines {
+            Some((ri, ci, line_idx + 1))
+        } else if up && ri > 0 {
+            Some((ri - 1, ci, usize::MAX)) // MAX = last visual line of target cell
+        } else if !up && ri + 1 < grid.rows.len() {
+            Some((ri + 1, ci, 0))
+        } else {
+            None
+        };
+        let (tri, tci, twant) = target?;
+        let trow = tm.cells.get(tri)?;
+        let tci = tci.min(trow.len().saturating_sub(1));
+        let tcd = trow.get(tci)?;
+        let tbl = &tcd.layout;
+        let tline = if twant == usize::MAX {
+            tbl.line_count().saturating_sub(1)
+        } else {
+            twant.min(tbl.line_count().saturating_sub(1))
+        };
+        let tlm = tbl.layout.get(tline).map(|l| l.metrics().clone())?;
+        let y = (tlm.block_min_coord + tlm.block_max_coord) / 2.0;
+        let hit = parley::Cursor::from_point(&tbl.layout, x.min(tbl.width), y);
+        let off = tbl.to_src(hit.index(), tcd.content.start);
+        let rel = off.saturating_sub(tcd.content.start);
+        let new_off = tcd.content.start + tbl.snap_src_visible(rel, true);
+        let mut sel = self.ed.sel;
+        sel.head = new_off;
+        if !shift {
+            sel.anchor = new_off;
+        }
+        Some(sel)
     }
 
     /// The overlay TextInput changed its own text (IME commit, paste, cut,
