@@ -436,7 +436,36 @@ All verified by `cargo test --workspace` (267 tests) and the
   literal inside code spans; link definitions after quote/list prefixes
   conceal correctly; ~140 named CSS colors work in `style="color:..."`.
 
-Known limits (documented, not bugs): up/down arrows inside a wrapped table
-cell move by grid row, not by visual line (the table block layout has one
-display line per row — per-cell line counts would fix it); `*  *` parses
-as two nested list items.
+Known limits (documented, not bugs): `*  *` parses as two nested list items
+(CommonMark edge case). (The former table up/down limit was fixed in section 12.)
+
+## 12. Round-7 (v111): interaction parity sweep
+
+Audited every behavior reported across the session with drive probes
+(`shots/zz16-*.drive`, `shots/zz16p-*.drive` from a sub-agent pass) and fixed
+the remaining gaps. Verified working: scroll direction (wheel delta sign
+matches stock Flickable), Shift inserts nothing, caret pixel-exact on long
+wrapped lines (same parley metrics as paint), numbered-list Tab indent
+restarts numbering at 1 per level, delete at a heading line end keeps the
+`##`, image file drop inserts `![name](path)`, Enter context rules
+(header split/exit, list continue/exit, table cell nav, fence exit,
+paragraph break), Tab/Shift+Tab cell navigation (Tab in the last cell adds
+a row), Ctrl+arrows word moves never land in concealed markers, Home/End
+are visual-line, Ctrl+A+Ctrl+B+undo, paste of multi-paragraph Markdown and
+soft-break single newlines, footnote-ref click jump, Ctrl+Shift+K/D line
+ops, context menus on tables (35 items) and images (Remove image).
+
+New this round:
+
+- **Up/down arrows inside tables** move by visual line within a wrapped
+  cell first, then to the same column of the neighbouring row at the same
+  in-cell x (`editor_view::table_vertical`); the generic move handles the
+  table's edges. (Fixes the documented T2 limit — removed from §11.)
+- **Ctrl+K with a collapsed caret** links the word under the caret
+  (double-click word semantics) instead of inserting an empty skeleton;
+  skeleton only when no word is under the caret.
+- **Auto-pair for emphasis chars**: `*`/`_`/`~` pair as themselves with
+  overtype, but only after whitespace/start/another opener and never
+  mid-word or right after the same char — so `**bold**` types cleanly and
+  renders bold, `abc*def` keeps a literal star. Backspace over the empty
+  pair deletes both; code blocks/spans still excluded.
