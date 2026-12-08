@@ -650,6 +650,15 @@ export component MarkdownEditor inherits Rectangle {
                         font-size: d.font-size; font-weight: d.font-weight;
                         font-family: d.mono ? root.mono-font-family : root.font-family;
                     }
+                    // spellcheck wavy underlines (path commands precomputed in Rust)
+                    for d in b.decos: Path {
+                        visible: d.kind == "squiggle";
+                        x: d.x; y: d.y; width: d.width; height: d.height;
+                        commands: d.text;
+                        stroke: d.color;
+                        stroke-width: 1.2px;
+                        fill: transparent;
+                    }
                     // overlaid clickable controls (table row/col buttons)
                     for btn in b.btns: Rectangle {
                         x: btn.x; y: btn.y; width: btn.width; height: btn.height;

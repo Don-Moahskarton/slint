@@ -37,21 +37,23 @@ it a view-layer-only addition:
   would stay untouched. Spell data (misspelled ranges) is a pure
   `Vec<Range<usize>>` computed per block from the block's *visible* text.
 - On Windows the system checker is WinRT
-  `Windows.Globalization.ISpellChecker` (SpellCheckerFactory). The
-  `windows` crate (0.62) is already in the project-local offline registry
-  cache, so the build stays offline: add `windows = { version = "0.62",
-  features = ["WinRT_Globalization"] }` to the bench crate only.
-- Hook points: `src/editor_view.rs::reproject()` already iterates blocks
-  and owns the paint model — a `spell_ranges: Vec<Range<usize>>` property on
-  the widget would be painted as wavy underlines (a `MdDeco` of a new kind
-  "squiggle", or per-word bg + a `Path` squiggle) exactly like the existing
-  selection/caret decos. Right-click on a misspelled word can reuse the
-  existing context-menu plumbing (`ctx`/`ctxact` in `src/bin/drive.rs`,
-  `src/editor_view.rs` ctx menu) to offer suggestions from
-  `ISpellChecker::Suggest`.
-- Debounce: recompute ranges only when a block's text hash changes — the
-  layout cache (`LayoutEngine::cache`, keyed by content) already gives you
-  that invalidation for free.
+  `Windows.Globalization.ISpellChecker` (SpellCheckerFactory), wired in
+  `src/spell.rs` behind `#[cfg(windows)]` with the `windows` crate (0.62,
+  fully in the project-local offline registry cache — the build stays
+  offline). Activation first tries `RoGetActivationFactory`, then falls
+  back to reg-free activation (`LoadLibrary("MsSpellCheckingFacility.dll")`
+  + `DllGetActivationFactory`). On stripped Windows installs with no WinRT
+  classes registered the checker is unavailable and the editor degrades
+  gracefully (no squiggles). Paint path + ctx-menu suggestions are wired
+  and verified with injected ranges (`shots/zz17-squiggle.png`).
+- Wired hook points (done in round 8): `Controller::spell_ranges` recomputed
+  in `src/editor_view.rs::reproject()` only when `doc.version` changes
+  (conceal/code/image ranges skipped), painted as `MdDeco` kind "squiggle"
+  (zigzag `Path` in `ui/widgets/markdown_editor.slint`); the context menu in
+  `ctx_open_at` prepends "Replace with …" suggestions + "Ignore word"
+  (`ctx_action` handles `spellrep:N` / `spellignore`). Drive commands
+  `spell` / `spellsuggest` / `spellfake` (injected ranges for headless
+  testing) in `src/bin/drive.rs`.
 
 macOS would use `NSSpellChecker` via `objc2`/`objc2-foundation` (not in the
 offline cache — would need one network fetch); Linux `enchant`. All three

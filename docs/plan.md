@@ -469,3 +469,27 @@ New this round:
   mid-word or right after the same char — so `**bold**` types cleanly and
   renders bold, `abc*def` keeps a literal star. Backspace over the empty
   pair deletes both; code blocks/spans still excluded.
+
+## 13. Round-8 (v112): spellcheck wiring + caret/table polish
+
+- **System spellcheck (Windows).** `src/spell.rs` (cfg(windows)) wraps the
+  WinRT `Windows.Globalization` spellchecker via the `windows` crate (0.62,
+  entire dependency closure already in the project-local offline registry
+  cache — build stays offline). Activation tries `RoGetActivationFactory`,
+  then reg-free `DllGetActivationFactory` from `MsSpellCheckingFacility.dll`
+  (for stripped installs with an empty COM registry). The view recomputes
+  misspelled byte ranges in `reproject()` only when the doc version changes
+  (concealed/code/image ranges skipped), paints them as red zigzag
+  "squiggle" decos, and the context menu offers "Replace with …" suggestions
+  + session "Ignore word". Degrades gracefully (no squiggles) where the
+  checker is unavailable. Drive: `spell` / `spellsuggest` / `spellfake`.
+- **Caret rests at empty marker lines.** `line_fully_concealed` no longer
+  treats a line whose whole content is a prefix marker (`> `, `- `, `# `)
+  as caret-less — the content start is a valid position, so Enter in a
+  quote then typing lands on the new quote line.
+- **Shift+Tab in a table's first cell exits the table** (caret to the
+  previous block's end; Tab in the last cell still appends a row).
+
+Verified: 272 unit tests; drive suite re-run; squiggle paint verified via
+injected ranges (`shots/zz17-squiggle.png`); quote-Enter and table-exit
+probes (`shots/zz17-q2.drive`, `zz17-tabexit.drive`).

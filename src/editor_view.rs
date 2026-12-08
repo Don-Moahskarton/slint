@@ -192,6 +192,14 @@ pub struct Controller {
     pub find_query: String,
     pub find_matches: Vec<std::ops::Range<usize>>,
     pub find_idx: usize,
+    /// misspelled source ranges from the system spellchecker (recomputed when
+    /// the doc version changes); painted as squiggle decos
+    pub spell_ranges: Vec<std::ops::Range<usize>>,
+    spell_version: u64,
+    /// session-ignored words ("Ignore" in the ctx menu)
+    spell_ignored: Vec<String>,
+    /// pending ctx-menu spell replacements: (source range, replacement text)
+    spell_menu: Vec<(std::ops::Range<usize>, String)>,
     /// Ctrl+G mode: the find bar is a "go to line" input (query = line number)
     pub find_goto: bool,
     /// find options: match case / whole word
@@ -372,6 +380,10 @@ impl Controller {
             find_query: String::new(),
             find_matches: Vec::new(),
             find_idx: 0,
+            spell_ranges: Vec::new(),
+            spell_version: u64::MAX,
+            spell_ignored: Vec::new(),
+            spell_menu: Vec::new(),
             find_goto: false,
             find_match_case: false,
             find_whole_word: false,
@@ -423,6 +435,42 @@ impl Controller {
         let font = self.font.clone();
         let width = self.content_width;
         let active_bi = parsed.block_index_for_offset(caret);
+
+        // system spellcheck: recompute misspelled ranges only when the
+        // document changed since the last paint (one COM call, capped size)
+        if self.ed.doc.version != self.spell_version {
+            self.spell_version = self.ed.doc.version;
+            #[cfg(windows)]
+            {
+                let mut skip: Vec<std::ops::Range<usize>> = Vec::new();
+                for b in &parsed.blocks {
+                    skip.extend(slint_markdown_core::model::all_conceal_ranges(b, &src));
+                    for m in &b.markers {
+                        use slint_markdown_core::model::MarkerKind;
+                        match m.kind {
+                            // code spans/blocks and images are not prose; for
+                            // other markers only the delimiter bytes are
+                            // concealed — the visible text (e.g. link text)
+                            // is still checked
+                            MarkerKind::Code | MarkerKind::Html | MarkerKind::Image => {
+                                skip.push(m.construct.clone())
+                            }
+                            _ => skip.push(m.range.clone()),
+                        }
+                    }
+                }
+                let mut ranges = crate::spell::spellcheck_source(&src, &skip);
+                if !self.spell_ignored.is_empty() {
+                    ranges.retain(|r| {
+                        !self
+                            .spell_ignored
+                            .iter()
+                            .any(|w| src.get(r.clone()).map_or(false, |t| t == w.as_str()))
+                    });
+                }
+                self.spell_ranges = ranges;
+            }
+        }
 
         // Viewport culling: on large documents only paint blocks near the
         // visible window (layouts stay memoized in the engine, so heights of
@@ -489,8 +537,45 @@ impl Controller {
                 } else {
                     None
                 };
+                let spell_ranges = &self.spell_ranges;
                 self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
-                    paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel, table_metrics[i].as_ref(), self.img_resize_preview, band_h, cur_callout)
+                    let mut paint = paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel, table_metrics[i].as_ref(), self.img_resize_preview, band_h, cur_callout);
+                    // wavy underlines for misspellings intersecting this block
+                    for r in spell_ranges.iter() {
+                        let a = r.start.max(block.range.start);
+                        let b = r.end.min(block.range.end);
+                        if a >= b {
+                            continue;
+                        }
+                        for (rx, ry, rw, rh) in selection_rects(bl, block, a, b) {
+                            let w = rw.max(2.0);
+                            // zigzag path in local coords, 2px teeth
+                            let mut cmds = String::with_capacity((w as usize / 2 + 2) * 12);
+                            cmds.push_str("M 0.0 2.0");
+                            let mut x = 2.0f32;
+                            let mut up = true;
+                            while x < w {
+                                cmds.push_str(&format!(" L {:.1} {:.1}", x, if up { 0.0 } else { 2.0 }));
+                                up = !up;
+                                x += 2.0;
+                            }
+                            cmds.push_str(&format!(" L {:.1} 2.0", w));
+                            paint.decos.push(MdDeco {
+                                kind: SharedString::from("squiggle"),
+                                x: len(block_x + rx),
+                                y: len(block_y + ry + rh - 2.0),
+                                width: len(w),
+                                height: len(3.0),
+                                text: SharedString::from(cmds),
+                                color: slint::Brush::from(slint::Color::from_rgb_u8(220, 40, 40)),
+                                bg: Brush::default(),
+                                font_size: len(font.size),
+                                font_weight: 400,
+                                mono: false,
+                            });
+                        }
+                    }
+                    paint
                 })
             } else {
                 // offscreen: geometry only, no runs/decos/images
@@ -2640,6 +2725,7 @@ impl Controller {
     /// caret there; a right-click inside a selection keeps it (so Cut/Copy
     /// act on the selection).
     pub fn ctx_open_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
+        let src = self.ed.source();
         let off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
         let sel = self.ed.sel;
         if sel.start() == sel.end() || off < sel.start() || off > sel.end() {
@@ -2672,6 +2758,31 @@ impl Controller {
             item("Link…", "link", true),
             sep(),
         ];
+        // spellcheck: right-click on a misspelled word offers replacements
+        #[cfg(windows)]
+        {
+            let off = self.ed.sel.head;
+            if let Some(r) = self.spell_ranges.iter().find(|r| r.start <= off && off <= r.end).cloned() {
+                let word = src.get(r.clone()).unwrap_or("").to_string();
+                if !word.is_empty() && !self.spell_ignored.iter().any(|w| *w == word) {
+                    let sugg = crate::spell::suggest(&word);
+                    self.spell_menu = sugg.iter().map(|s| (r.clone(), s.clone())).collect();
+                    let mut head: Vec<MdMenuItem> = self
+                        .spell_menu
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (_, s))| {
+                            item(&format!("Replace with \u{201c}{s}\u{201d}"), &format!("spellrep:{i}"), true)
+                        })
+                        .collect();
+                    if !head.is_empty() {
+                        head.push(item("Ignore word", "spellignore", true));
+                        head.push(sep());
+                        items.splice(0..0, head);
+                    }
+                }
+            }
+        }
         if in_link {
             let is_img = self
                 .ed
@@ -2726,7 +2837,30 @@ impl Controller {
                 self.link_popup_removed(ui);
                 return;
             }
-            other => self.action(other, ui),
+            "spellignore" => {
+                // session-ignore the misspelled word under the caret
+                let off = self.ed.sel.head;
+                if let Some(r) = self.spell_ranges.iter().find(|r| r.start <= off && off <= r.end).cloned() {
+                    let src = self.ed.source();
+                    if let Some(w) = src.get(r.clone()).map(|t| t.to_string()) {
+                        self.spell_ignored.push(w);
+                        self.spell_ranges.retain(|x| *x != r);
+                    }
+                }
+                self.reproject(ui);
+            }
+            other => {
+                if let Some(idx) = other.strip_prefix("spellrep:").and_then(|s| s.parse::<usize>().ok()) {
+                    if let Some((r, text)) = self.spell_menu.get(idx).cloned() {
+                        self.ed.sel = Selection::range(r.start, r.end);
+                        let t = text.clone();
+                        self.ed.insert_text(&t);
+                        self.reproject(ui);
+                    }
+                } else {
+                    self.action(other, ui);
+                }
+            }
         }
         ui.invoke_editor_focus();
     }

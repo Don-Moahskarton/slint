@@ -4162,6 +4162,7 @@ dependencies = [
  "slint-build",
  "slint-markdown-core",
  "unicode-segmentation",
+ "windows",
 ]
 
 [[package]]

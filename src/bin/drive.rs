@@ -926,6 +926,50 @@ fn main() {
                 let c = controller.borrow();
                 println!("sel {}..{} {:?}", c.ed.sel.start(), c.ed.sel.end(), &c.ed.source()[c.ed.sel.start()..c.ed.sel.end()]);
             }
+            "spell" => {
+                let c = controller.borrow();
+                let src = c.ed.source();
+                for r in &c.spell_ranges {
+                    println!("spell {}..{} {:?}", r.start, r.end, &src[r.start..r.end]);
+                }
+            }
+            "spellfake" => {
+                // test hook: inject misspelled ranges (the system checker is
+                // unavailable on stripped Windows installs) to exercise the
+                // squiggle paint + ctx-menu path
+                let mut c = controller.borrow_mut();
+                c.spell_ranges = parts[1..]
+                    .chunks(2)
+                    .filter_map(|p| {
+                        let a: usize = p[0].parse().ok()?;
+                        let b: usize = p[1].parse().ok()?;
+                        Some(a..b)
+                    })
+                    .collect();
+                drop(c);
+                let app2 = app.clone_strong();
+                controller.borrow_mut().reproject(&app2);
+                headless::pump();
+                let c = controller.borrow();
+                let src = c.ed.source();
+                for r in &c.spell_ranges {
+                    println!("spell {}..{} {:?}", r.start, r.end, &src[r.start..r.end]);
+                }
+            }
+            "spellsuggest" => {
+                let word = parts[1..].join(" ");
+                #[cfg(windows)]
+                {
+                    println!("debug: {}", slint_markdown_bench::spell::debug_info());
+                    let r = slint_markdown_bench::spell::check(&format!("this is {word} here"));
+                    println!("check({word:?}) -> {:?}", r);
+                    for s in slint_markdown_bench::spell::suggest(&word) {
+                        println!("suggest {s:?}");
+                    }
+                }
+                #[cfg(not(windows))]
+                println!("spellcheck unavailable on this OS");
+            }
             "info" => {
                 let win = app.window();
                 println!(

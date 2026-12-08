@@ -4,5 +4,7 @@
 pub mod app_wiring;
 pub mod headless;
 pub mod editor_view;
+#[cfg(windows)]
+pub mod spell;
 
 slint::include_modules!();
