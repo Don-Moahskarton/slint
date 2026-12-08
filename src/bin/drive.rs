@@ -758,6 +758,24 @@ fn main() {
                 }
                 println!("expecthover ok: interactive={got}");
             }
+            "chrometip" => {
+                // chrometip <text|-> : set/clear the chrome (toolbar) tooltip (test hook)
+                let t = parts.get(1).map(|s| s.to_string()).unwrap_or_default();
+                if t == "-" { app.set_editor_chrome_tip(slint::SharedString::new()); }
+                else { app.set_editor_chrome_tip(slint::SharedString::from(t)); }
+                headless::pump();
+            }
+            "expectchrometip" => {
+                let want = parts[1..].join(" ");
+                headless::pump();
+                let got = app.get_editor_chrome_tip().to_string();
+                if got.contains(&want) {
+                    println!("expectchrometip ok: {got:?}");
+                } else {
+                    eprintln!("EXPECTCHROMETIP FAILED: chrome-tip = {got:?}, wanted to contain {want:?}");
+                    std::process::exit(2);
+                }
+            }
             "expecttip" => {
                 // expecttip <substr...>: the hover tooltip must contain substr
                 let want = parts[1..].join(" ");

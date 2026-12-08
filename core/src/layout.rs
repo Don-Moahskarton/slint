@@ -73,6 +73,9 @@ pub struct BlockLayout {
     pub width: f32,
     /// Inline image boxes (from `![alt](url)` constructs), block-local coords.
     pub image_boxes: Vec<ImageBox>,
+    /// Tables only: block-local y of each grid row (rows grow when a cell's
+    /// content wraps to multiple lines). Empty for non-table blocks.
+    pub table_row_y: Vec<f32>,
 }
 
 /// A laid-out inline image box.
@@ -1020,6 +1023,21 @@ fn build_block_layout(
 
     let height = layout.height();
 
+    // Tables: a cell whose content is wider than its column wraps, so a row
+    // is as tall as its tallest cell — the block height is the SUM of row
+    // heights, not lines * line_height (otherwise wrapped cells paint over
+    // the next row). Column widths are measured exactly like the view does
+    // (each cell laid out unbounded, then clamped to the layout width) so
+    // core and view agree on the grid.
+    let (height, table_row_y): (f32, Vec<f32>) = if matches!(block.kind, BlockKind::Table { .. }) {
+        match measure_table_rows(lcx, fcx, src, block, width, font) {
+            Some((h, ry)) => (h, ry),
+            None => (height, Vec::new()),
+        }
+    } else {
+        (height, Vec::new())
+    };
+
     // resolve box positions from the laid-out lines
     let mut image_boxes: Vec<ImageBox> = Vec::with_capacity(pending_boxes.len());
     for (k, (disp, url, w, h)) in pending_boxes.iter().enumerate() {
@@ -1052,7 +1070,67 @@ fn build_block_layout(
         height,
         width,
         image_boxes,
+        table_row_y,
     }
+}
+
+/// Measure a table block's grid: column widths (cells laid out unbounded,
+/// then clamped to `width` like the view's `clamp_columns`) and per-row y
+/// offsets / total height, where each row is as tall as its tallest cell.
+/// Returns None when the block does not parse as a table.
+fn measure_table_rows(
+    lcx: &mut LayoutContext<Brush>,
+    fcx: &mut FontContext,
+    src: &str,
+    block: &Block,
+    width: f32,
+    font: &FontSpec,
+) -> Option<(f32, Vec<f32>)> {
+    let grid = crate::table::parse_table(src, block)?;
+    let char_w = font.size * 0.55;
+    let pad = char_w * 2.0;
+    let max_w = width.max(10.0);
+    let ncols = grid.ncols();
+    let mut col_w = vec![0f32; ncols];
+    for row in &grid.rows {
+        for (ci, cell) in row.iter().enumerate() {
+            let cb = synth_cell_block(block, &cell.content);
+            let l = build_block_layout(lcx, fcx, src, &cb, 0, 100000.0, font, Some(cell.content.start), &Default::default());
+            let w = paint_runs_styled(&l, &cb).iter().map(|r| r.x + r.w).fold(0.0, f32::max);
+            col_w[ci] = col_w[ci].max(w + pad);
+        }
+    }
+    // clamp_columns (same rule as the view)
+    let total: f32 = col_w.iter().sum();
+    if total > max_w && total > 0.0 {
+        let min_w = 3.0 * char_w + pad;
+        let avail = max_w - min_w * (ncols.saturating_sub(1)) as f32;
+        if avail > min_w {
+            let scale = avail / (total - min_w * (ncols.saturating_sub(1)) as f32);
+            for w in col_w.iter_mut() {
+                *w = min_w + (*w - min_w) * scale;
+            }
+        } else {
+            let w = (max_w / ncols as f32).max(10.0);
+            for x in col_w.iter_mut() {
+                *x = w;
+            }
+        }
+    }
+    let mut row_y = Vec::with_capacity(grid.rows.len());
+    let mut acc = 0.0f32;
+    for row in &grid.rows {
+        let mut rh = font.line_height;
+        for (ci, cell) in row.iter().enumerate() {
+            let cb = synth_cell_block(block, &cell.content);
+            let cw = (col_w.get(ci).copied().unwrap_or(80.0) - pad).max(20.0);
+            let l = build_block_layout(lcx, fcx, src, &cb, 0, cw, font, Some(cell.content.start), &Default::default());
+            rh = rh.max(l.height);
+        }
+        row_y.push(acc);
+        acc += rh;
+    }
+    Some((acc, row_y))
 }
 
 fn utf8_len(b: u8) -> usize {
@@ -1145,7 +1223,13 @@ pub fn move_vertical(
         blocks[tbi].range.start
     } else {
         let Some(tm) = tl.layout.get(tline).map(|l| l.metrics().clone()) else { return };
-        let y_local = (tm.block_min_coord + tm.block_max_coord) / 2.0;
+        // tables paint rows at variable heights (table_row_y), not at the
+        // display layout's even line spacing — aim at the painted row
+        let y_local = if !tl.table_row_y.is_empty() {
+            tl.table_row_y.get(tline).copied().unwrap_or(0.0) + tl.font.line_height / 2.0
+        } else {
+            (tm.block_min_coord + tm.block_max_coord) / 2.0
+        };
         let hit = Cursor::from_point(&tl.layout, x, y_local);
         // never land inside a concealed run (table pipes, fence backticks,
         // list markers): snap to the visible edge past it

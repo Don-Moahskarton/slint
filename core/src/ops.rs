@@ -1492,6 +1492,10 @@ fn toggle_marker_range(
 ) -> (usize, usize, Vec<(usize, usize, usize)>) {
     let src = ctx.src.clone();
     let mlen = marker.len();
+    // clamp to char boundaries: callers (and the fuzzer) may hand us raw byte
+    // offsets that land mid-char
+    let s = if src.is_char_boundary(s) { s } else { doc.text.prev_grapheme_boundary(s) };
+    let e = if src.is_char_boundary(e) { e } else { doc.text.prev_grapheme_boundary(e) };
     // selection strictly INSIDE a construct of this kind: split the
     // construct around the selection so only the selection loses the style
     // (e.g. "**aa bb cc**" with "bb" selected -> "**aa **bb** cc**")
@@ -1658,6 +1662,30 @@ pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: Mar
                         continue;
                     }
                 }
+                let blines = b.lines.clone();
+                if blines.len() > 1 {
+                    // multi-line block (loose list / quote run): wrap each
+                    // content line separately — wrapping the whole block range
+                    // would put markers around inner blank lines / newlines.
+                    // Last-to-first so each edit leaves the earlier lines'
+                    // offsets untouched.
+                    for l in blines.iter().rev() {
+                        let le = line_end_no_nl(&ctx.src, l);
+                        if le <= l.start {
+                            continue; // blank line inside the block
+                        }
+                        let prefix = scan_line_prefix(&ctx.src, l.start, le);
+                        let ls = s.max(prefix.range.end.max(l.start));
+                        let le2 = e.min(le);
+                        if ls >= le2 {
+                            continue;
+                        }
+                        let (_, _, edits) = toggle_marker_range(doc, ls, le2, marker, kind, ctx);
+                        all_edits.extend(edits);
+                        ctx.refresh(doc);
+                    }
+                    continue;
+                }
                 let first_line = b.lines.first().cloned().unwrap_or(b.range.clone());
                 let last_line = b.lines.last().cloned().unwrap_or(b.range.clone());
                 let first_le = line_end_no_nl(&ctx.src, &first_line);
@@ -1689,6 +1717,12 @@ pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: Mar
         // (heading `# `, list marker, quote `> `) — same rule as the
         // multi-block path above
         let (_, b) = ctx.block_at(s);
+        // never style inside code blocks or raw HTML — both are literal
+        if matches!(b.kind, BlockKind::CodeBlock { .. } | BlockKind::Html) {
+            *sel = Selection::range(s, e);
+            ctx.refresh(doc);
+            return;
+        }
         let first_line = b.lines.first().cloned().unwrap_or(b.range.clone());
         let last_line = b.lines.last().cloned().unwrap_or(b.range.clone());
         let first_le = line_end_no_nl(&ctx.src, &first_line);
@@ -1713,6 +1747,22 @@ pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: Mar
         // empty selection: unwrap the construct containing the caret, else
         // wrap the word, else insert an empty pair with the caret inside
         let (_, block) = ctx.block_at(s);
+        // code blocks and raw HTML are literal: inline toggles are no-ops
+        if matches!(block.kind, BlockKind::CodeBlock { .. } | BlockKind::Html) {
+            return;
+        }
+        // never insert inside a concealed line prefix (heading `# `, list
+        // marker, quote `> `): clamp the caret to the line's content start so
+        // the marker pair wraps content, not the prefix
+        let li = block.line_index_at(s);
+        let line = block.lines.get(li).cloned().unwrap_or(block.range.clone());
+        let le = line_end_no_nl(&ctx.src, &line);
+        let prefix = scan_line_prefix(&ctx.src, line.start, le);
+        let s = if s >= line.start && s <= prefix.range.end {
+            prefix.range.end.min(le)
+        } else {
+            s
+        };
         if let Some(m) = find_construct(&block.markers, kind, s) {
             let mut ms: Vec<ByteRange> = block
                 .markers

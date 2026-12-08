@@ -606,7 +606,10 @@ impl Controller {
                                     if l.start == grid.delimiter.start {
                                         continue;
                                     }
-                                    let (_, ly, _, lh) = bl.caret_rect(l.start, b.range.start);
+                                    let row_idx = ri;
+                                    ri += 1;
+                                    let ly = table_row_y_of(bl, b, row_idx);
+                                    let lh = table_row_h_of(bl, row_idx);
                                     let covers = sel.start() <= l.start && sel.end() >= l.end;
                                     if covers || (sel.end() > l.start && sel.start() < l.end) {
                                         let x0 = if sel.start() <= l.start {
@@ -1294,10 +1297,16 @@ impl Controller {
     }
 
     fn viewport_height(&self, ui: &AppWindow) -> f32 {
-        // window height minus toolbar (34px) and the find bar when open (34px)
-        let mut h = ui.window().size().height as f32 / ui.window().scale_factor() - 34.0;
-        if ui.get_editor_find_visible() {
+        // window height minus toolbar (34px) and the find bar when open
+        // (34px) — in focus mode (F11) both are hidden and the content
+        // viewport is the full window, so nothing is subtracted
+        let focus = ui.get_editor_focus_mode();
+        let mut h = ui.window().size().height as f32 / ui.window().scale_factor();
+        if !focus {
             h -= 34.0;
+            if ui.get_editor_find_visible() {
+                h -= 34.0;
+            }
         }
         h
     }
@@ -2896,6 +2905,28 @@ fn table_row_line(block: &Block, ri: usize) -> Option<ByteRange> {
     block.lines.get(idx).cloned()
 }
 
+/// Block-local y of grid row `ri`. Rows have variable heights when a cell
+/// wraps (core stores them in `table_row_y`); fall back to the display
+/// layout's line position otherwise.
+fn table_row_y_of(bl: &slint_markdown_core::layout::BlockLayout, block: &Block, ri: usize) -> f32 {
+    if let Some(ry) = bl.table_row_y.get(ri) {
+        return *ry;
+    }
+    table_row_line(block, ri)
+        .map(|l| bl.caret_rect(l.start, block.range.start).1)
+        .unwrap_or(0.0)
+}
+
+/// Block-local height of grid row `ri` (distance to the next row's y).
+fn table_row_h_of(bl: &slint_markdown_core::layout::BlockLayout, ri: usize) -> f32 {
+    if !bl.table_row_y.is_empty() {
+        let y = bl.table_row_y.get(ri).copied().unwrap_or(0.0);
+        let next = bl.table_row_y.get(ri + 1).copied().unwrap_or(bl.height);
+        return (next - y).max(bl.font.line_height);
+    }
+    bl.font.line_height
+}
+
 /// One table cell's own layout: inline styles applied, markers concealed.
 /// Grid painting, caret and hit-testing all use these so they agree.
 struct CellLayout {
@@ -2951,19 +2982,20 @@ fn table_x_at(
     pad: f32,
     cells: Option<&Vec<Vec<CellLayout>>>,
     off: usize,
-    bstart: usize,
+    _bstart: usize,
 ) -> Option<(f32, f32, f32)> {
     let (ri, ci) = slint_markdown_core::table::cell_at(grid, off)?;
     let cx = *col_x.get(ci)?;
     let cw = *col_w.get(ci)?;
-    let line = table_row_line(block, ri)?;
-    let (_, ly, _, lh) = bl.caret_rect(line.start, bstart);
+    let ly = table_row_y_of(bl, block, ri);
+    let lh = table_row_h_of(bl, ri);
     let cd = cells?.get(ri)?.get(ci)?;
     let align_off = cell_align_off(grid, ci, cd.disp_w, cw - pad);
-    // caret x within the cell comes from the cell's OWN layout (markers
-    // concealed), so it matches the painted glyphs exactly
-    let (ox, _, _, _) = cd.layout.caret_rect(off, cd.content.start);
-    Some((cx + pad / 2.0 + align_off + ox, ly, lh))
+    // caret x/y within the cell come from the cell's OWN layout (markers
+    // concealed), so they match the painted glyphs exactly — including the
+    // second visual line when the cell content wraps
+    let (ox, oy, _, _) = cd.layout.caret_rect(off, cd.content.start);
+    Some((cx + pad / 2.0 + align_off + ox, ly + oy, lh))
 }
 
 /// Map a block-local grid-coordinate point (x, y) to a source offset.
@@ -2979,21 +3011,33 @@ fn table_hit(
     y: f32,
     bstart: usize,
 ) -> Option<usize> {
-    // find the grid row by y (skipping the concealed delimiter line)
-    let mut ri = 0usize;
-    let mut found = None;
-    for l in &block.lines {
-        if l.start == grid.delimiter.start {
-            continue;
+    // find the grid row by y (variable row heights when cells wrap)
+    let ri = if !bl.table_row_y.is_empty() {
+        let mut found = None;
+        for (i, ry) in bl.table_row_y.iter().enumerate() {
+            let rh = bl.table_row_y.get(i + 1).copied().unwrap_or(bl.height) - ry;
+            if y >= *ry && y < *ry + rh.max(bl.font.line_height) {
+                found = Some(i);
+                break;
+            }
         }
-        let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
-        if y >= ly && y <= ly + lh {
-            found = Some(ri);
-            break;
+        found?
+    } else {
+        let mut ri = 0usize;
+        let mut found = None;
+        for l in &block.lines {
+            if l.start == grid.delimiter.start {
+                continue;
+            }
+            let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
+            if y >= ly && y <= ly + lh {
+                found = Some(ri);
+                break;
+            }
+            ri += 1;
         }
-        ri += 1;
-    }
-    let ri = found?;
+        found?
+    };
     // find the column by x
     let ncols = col_x.len();
     let mut ci = ncols.saturating_sub(1);
@@ -3007,9 +3051,9 @@ fn table_hit(
     let align_off = cell_align_off(grid, ci, cd.disp_w, col_w[ci] - pad);
     let cell_disp_x = col_x[ci] + pad / 2.0 + align_off;
     let target = x - cell_disp_x;
-    // hit-test within the cell's own layout (y relative to the cell's line)
-    let (_, cy, _, ch) = cd.layout.caret_rect(cd.content.start, cd.content.start);
-    Some(cd.layout.hit(target.max(0.0), cy + ch / 2.0, cd.content.start))
+    // hit-test within the cell's own layout, y relative to the row top
+    let row_y = table_row_y_of(bl, block, ri);
+    Some(cd.layout.hit(target.max(0.0), (y - row_y).max(0.0), cd.content.start))
 }
 
 fn tag_here(src: &str, block: &Block) -> bool {
@@ -3322,8 +3366,10 @@ fn paint_block(
                     let Some(row) = grid.rows.get(ri) else { break };
                     let is_header = ri == 0;
                     let row_cells = cells.and_then(|c| c.get(ri));
+                    let row_idx = ri;
                     ri += 1;
-                    let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
+                    let ly = table_row_y_of(bl, block, row_idx);
+                    let lh = table_row_h_of(bl, row_idx);
                     for (ci, cell) in row.iter().enumerate() {
                         let cw = col_w[ci] - pad;
                         let cd = row_cells.and_then(|rc| rc.get(ci));
@@ -3463,10 +3509,16 @@ fn paint_block(
                         mono: false,
                     });
                 }
-                // horizontal lines at the top of every line (top border + separators)
-                for l in &block.lines {
-                    let (_, ly, _, _) = bl.caret_rect(l.start, bstart);
-                    decos.push(MdDeco {
+                // horizontal lines at the top of every row (top border + separators)
+                {
+                    let mut ri = 0usize;
+                    for l in &block.lines {
+                        if l.start == delimiter.start {
+                            continue;
+                        }
+                        let ly = table_row_y_of(bl, block, ri);
+                        ri += 1;
+                        decos.push(MdDeco {
                         kind: SharedString::from("line"),
                         x: len(block_x),
                         y: len(block_y + ly),
@@ -3479,14 +3531,15 @@ fn paint_block(
                         font_weight: 400,
                         mono: false,
                     });
+                    }
                 }
                 // overlaid row/column controls, only while the caret is in this table
                 if active {
                     let bsz = 16.0f32;
                     let row_btn_x = block_x + total_w + 4.0;
                     for ri in 0..grid.rows.len() {
-                        let Some(l) = table_row_line(block, ri) else { continue };
-                        let (_, ly, _, lh) = bl.caret_rect(l.start, bstart);
+                        let ly = table_row_y_of(bl, block, ri);
+                        let lh = table_row_h_of(bl, ri);
                         btns.push(MdBtn {
                             x: len(row_btn_x),
                             y: len(block_y + ly + (lh - bsz) / 2.0),

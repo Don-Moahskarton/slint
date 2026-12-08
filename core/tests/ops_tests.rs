@@ -2327,3 +2327,33 @@ fn enter_on_empty_line_inside_fence_not_above_close_keeps_fence() {
     let (s, _) = run(src, empty, |e| e.newline());
     assert_eq!(s, "```\na\n\n\nb\n```\n", "fence must not close mid-block: {s:?}");
 }
+
+#[test]
+fn select_all_bold_wraps_each_list_line_not_blank_lines() {
+    let src = "- aaa\n- bbb\n\n- ccc\n\npara\n";
+    let mut ed = Editor::new(src);
+    ed.select_all();
+    ed.toggle_strong();
+    assert_eq!(ed.source(), "- **aaa**\n- **bbb**\n\n- **ccc**\n\n**para**\n", "got {:?}", ed.source());
+}
+
+#[test]
+fn inline_toggle_is_noop_inside_code_block() {
+    let src = "```\nfn main() {}\n```\n";
+    let mid = src.find("main").unwrap() + 2;
+    let (s, _) = run(src, mid, |e| e.toggle_strong());
+    assert_eq!(s, src, "bold inside a fence is a no-op");
+    let (s2, _) = run(src, mid, |e| {
+        e.sel = Selection::range(mid - 2, mid + 2);
+        e.toggle_strong();
+    });
+    assert_eq!(s2, src, "selection inside a fence is a no-op");
+}
+
+#[test]
+fn empty_caret_toggle_at_line_start_wraps_after_prefix() {
+    let (s, _) = run("# Title\n", 0, |e| e.toggle_strong());
+    assert_eq!(s, "# **Title**\n", "caret 0 + Ctrl+B wraps the word past the '# ': {s:?}");
+    let (s2, _) = run("- item\n", 0, |e| e.toggle_strong());
+    assert_eq!(s2, "- **item**\n");
+}

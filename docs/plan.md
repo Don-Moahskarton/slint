@@ -206,6 +206,20 @@ caret's own line, so raw Markdown is never visible.
    normalizes CRLF/CR to LF at `Editor::new` (paste already did); and
    pasting/dropping a URL over a selection wraps it as `[text](url)` on
    ALL paste paths (Ctrl+V, context-menu Paste, text drop).
+   Round 4: select-all + inline toggle wraps each line of a multi-line
+   block (loose list / quote run) separately instead of corrupting inner
+   blank lines; inline toggles are no-ops inside code fences and raw HTML
+   on ALL paths (selection and empty caret); empty-caret toggle at a line
+   start wraps the word AFTER the concealed prefix (`# **Title**`, not
+   `****# Title`); toggle_marker_range clamps to char boundaries (fuzzer
+   found mid-char panics); TABLES grow their row height when a cell wraps
+   (core measures per-row heights into BlockLayout::table_row_y and the
+   view paints/hit-tests/carets in grid coordinates from it — no more
+   overlapping rows); focus mode (F11) computes the viewport height without
+   the hidden chrome (no more 34px over-scroll past the document end); the
+   context menu clamps into the window on both axes (a menu taller than the
+   window stays fully visible); every toolbar button now shows its `tip`
+   as a chrome tooltip below the toolbar (chrome-tip property + popup).
 
 ### Editing semantics worth knowing (all in `core/src/ops.rs`, unit-tested)
 

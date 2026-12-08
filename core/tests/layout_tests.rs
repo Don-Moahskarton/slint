@@ -426,3 +426,24 @@ fn image_explicit_size_can_grow_past_six_line_cap() {
         assert!(im.h <= 14.0 * 1.35 * 40.0 + 0.5, "height clamped to 40 lines: {}", im.h);
     });
 }
+
+#[test]
+fn table_rows_grow_when_a_cell_wraps() {
+    // first column narrow enough that "Bo `code`" wraps to two lines
+    let src = "| N | X |\n|---|---|\n| Bo `code` | 4 |\n| Cy | 28 |\n";
+    let parsed = parse(src);
+    let mut eng = LayoutEngine::new();
+    let font = FontSpec::sans(14.0);
+    eng.with_block(src, &parsed, 0, 200.0, &font, None, |bl| {
+        assert!(!bl.table_row_y.is_empty(), "table rows measured");
+        assert_eq!(bl.table_row_y.len(), 3, "header + 2 body rows");
+        let lh = font.line_height;
+        // the wrapped row (row 1) is taller than one line
+        let row1_h = bl.table_row_y[2] - bl.table_row_y[1];
+        assert!(row1_h > lh + 0.5, "wrapped row taller: {row1_h} vs {lh}");
+        assert!(bl.height > 3.0 * lh + 0.5, "block height grew: {}", bl.height);
+        // rows are stacked without overlap
+        assert!(bl.table_row_y[1] >= bl.table_row_y[0] + lh - 0.01);
+        assert!(bl.table_row_y[2] >= bl.table_row_y[1] + row1_h - 0.01);
+    });
+}
