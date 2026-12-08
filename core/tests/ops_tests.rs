@@ -2124,7 +2124,8 @@ fn shift_right_at_marker_start_does_not_cover_concealed_marker() {
 
 #[test]
 fn set_image_size_rewrites_construct() {
-    // inline image -> <img> with size
+    // inline image -> <img> with size (a size cannot live in the Markdown
+    // URL: `=WxH` after a space stops the construct parsing as an image)
     let mut ed = Editor::new("before ![alt text](C:/x/y.png) after\n");
     let c = ed.source().find("![alt text]").unwrap()..ed.source().find(") after").unwrap() + 1;
     ed.set_image_size(c.clone(), 120, 80);
@@ -2135,7 +2136,27 @@ fn set_image_size_rewrites_construct() {
     // undo restores the markdown form
     ed.undo();
     assert_eq!(ed.source(), "before ![alt text](C:/x/y.png) after\n");
-    // existing <img> tag gets new size
+    // re-sizing the <img> replaces the size attributes instead of stacking
+    let c = ed.source().find("![alt text]").unwrap()..ed.source().find(") after").unwrap() + 1;
+    ed.set_image_size(c.clone(), 120, 80);
+    let c = ed.source().find("<img").unwrap()..ed.source().find("> after").unwrap() + 1;
+    ed.set_image_size(c, 300, 200);
+    assert_eq!(
+        ed.source(),
+        "before <img src=\"C:/x/y.png\" alt=\"alt text\" width=\"300\" height=\"200\"> after\n"
+    );
+    // a URL containing ')' is safe because the caller passes the exact
+    // construct range (no rescan for the first ')')
+    let mut ed = Editor::new("x ![a](C:/dir(1)/y.png) z\n");
+    let c = ed.source().find("![a]").unwrap()..ed.source().find(") z").unwrap() + 1;
+    ed.set_image_size(c, 64, 48);
+    assert_eq!(ed.source(), "x <img src=\"C:/dir(1)/y.png\" alt=\"a\" width=\"64\" height=\"48\"> z\n");
+    // reference-style image resolves through link_urls and becomes an <img>
+    let mut ed = Editor::new("x ![pic][r1] z\n\n[r1]: C:/x/y.png\n");
+    let c = ed.source().find("![pic]").unwrap()..ed.source().find("] z").unwrap() + 1;
+    ed.set_image_size(c, 90, 60);
+    assert_eq!(ed.source(), "x <img src=\"C:/x/y.png\" alt=\"pic\" width=\"90\" height=\"60\"> z\n\n[r1]: C:/x/y.png\n");
+    // existing <img> tag still gets width/height attributes
     let mut ed = Editor::new("a <img src=\"C:/x/y.png\" width=\"10\"> b\n");
     let c = ed.source().find("<img").unwrap()..ed.source().find("> b").unwrap() + 1;
     ed.set_image_size(c, 50, 40);

@@ -72,6 +72,60 @@ pub fn image_box_size_sized(url: &str, explicit: Option<(f32, f32)>, max_w: f32,
     image_box_size(url, max_w, max_h)
 }
 
+/// The `alt` attribute of an `<img ...>` tag, if present.
+pub fn img_tag_alt(tag: &str) -> Option<String> {
+    let t = tag.trim().trim_start_matches('<').trim_start();
+    if !t.to_ascii_lowercase().starts_with("img") {
+        return None;
+    }
+    let b = t.as_bytes();
+    let mut i = 3;
+    while i < b.len() {
+        while i < b.len() && (b[i] as char).is_whitespace() {
+            i += 1;
+        }
+        let ns = i;
+        while i < b.len() && b[i] != b'=' && !(b[i] as char).is_whitespace() && b[i] != b'>' {
+            i += 1;
+        }
+        if i == ns {
+            break;
+        }
+        let name = t[ns..i].to_ascii_lowercase();
+        while i < b.len() && (b[i] as char).is_whitespace() {
+            i += 1;
+        }
+        if b.get(i) == Some(&b'=') {
+            i += 1;
+            while i < b.len() && (b[i] as char).is_whitespace() {
+                i += 1;
+            }
+            let q = b.get(i).copied();
+            let (val, next) = if q == Some(b'"') || q == Some(b'\'') {
+                let qq = q.unwrap();
+                let vs = i + 1;
+                let mut ve = vs;
+                while ve < b.len() && b[ve] != qq {
+                    ve += 1;
+                }
+                (t[vs..ve].to_string(), ve + 1)
+            } else {
+                let vs = i;
+                let mut ve = vs;
+                while ve < b.len() && !(b[ve] as char).is_whitespace() && b[ve] != b'>' {
+                    ve += 1;
+                }
+                (t[vs..ve].to_string(), ve)
+            };
+            if name == "alt" {
+                return Some(val);
+            }
+            i = next;
+        }
+    }
+    None
+}
+
 /// Parse an `<img ...>` tag: returns (src, width, height) when it has a src.
 pub fn parse_img_tag(tag: &str) -> Option<(String, Option<f32>, Option<f32>)> {
     let t = tag.trim().trim_start_matches('<').trim_start();

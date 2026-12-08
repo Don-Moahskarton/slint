@@ -794,25 +794,36 @@ pub fn set_image_size(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, const
     }
     let text = src[construct.clone()].to_string();
     let esc = |v: &str| v.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
-    let new: String = if let Some((alt_range, url)) = crate::model::construct_parts(&src, &construct) {
-        let alt = esc(&src[alt_range]);
-        let url = esc(&url);
-        format!("<img src=\"{url}\" alt=\"{alt}\" width=\"{w}\" height=\"{h}\">")
+    let new: Option<String> = if text.starts_with('!') || text.starts_with('[') {
+        // Markdown image (inline `![alt](url)` or reference `![alt][label]`).
+        // A size cannot be stored in the Markdown URL (CommonMark destinations
+        // cannot contain spaces, so `=WxH` would stop parsing as an image),
+        // so the construct is rewritten as an `<img>` tag — valid inline HTML,
+        // concealed in the view and rendered as a box. Reference-style
+        // images resolve their URL through the parser's link_urls.
+        crate::model::image_alt_range(&src, &construct).and_then(|alt_range| {
+            let alt = esc(&src[alt_range]);
+            let url = crate::model::construct_parts(&src, &construct)
+                .map(|(_, u)| u)
+                .or_else(|| ctx.parsed.link_urls.get(&construct.start).cloned())?;
+            Some(format!("<img src=\"{}\" alt=\"{alt}\" width=\"{w}\" height=\"{h}\">", esc(&url)))
+        })
     } else if text.trim_start().starts_with('<') {
         match crate::image::parse_img_tag(&text) {
             Some((u, _, _)) => {
-                // keep the alt if present in the tag
-                let alt = if let Some(a) = extract_attr(&text, "alt") { esc(&a) } else { String::new() };
-                format!("<img src=\"{}\" alt=\"{alt}\" width=\"{w}\" height=\"{h}\">", esc(&u))
+                let alt = extract_attr(&text, "alt").map(|a| esc(&a)).unwrap_or_default();
+                Some(format!("<img src=\"{}\" alt=\"{alt}\" width=\"{w}\" height=\"{h}\">", esc(&u)))
             }
-            None => return,
+            None => None,
         }
     } else {
-        return; // reference-style image or unknown: leave unchanged
+        None // unknown construct: leave unchanged
     };
-    doc.replace(construct.clone(), &new);
-    sel.collapse(construct.start + new.len());
-    ctx.refresh(doc);
+    if let Some(new) = new {
+        doc.replace(construct.clone(), &new);
+        sel.collapse(construct.start + new.len());
+        ctx.refresh(doc);
+    }
 }
 
 /// Extract an attribute value from a raw HTML tag (double/single/unquoted).

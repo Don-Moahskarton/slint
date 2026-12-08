@@ -1066,6 +1066,29 @@ pub fn construct_text_range(src: &str, construct: &ByteRange) -> Option<ByteRang
     None
 }
 
+/// Byte range of the alt text inside an image construct (`![alt](url)` or
+/// `![alt][label]`), absolute in `src`.
+pub fn image_alt_range(src: &str, construct: &ByteRange) -> Option<ByteRange> {
+    let bytes = src.as_bytes();
+    let mut i = construct.start;
+    if bytes.get(i) == Some(&b'!') {
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'[') {
+        return None;
+    }
+    let a0 = i + 1;
+    let mut j = a0;
+    while j < construct.end && bytes[j] != b']' {
+        j += 1;
+    }
+    if j >= construct.end {
+        None
+    } else {
+        Some(a0..j)
+    }
+}
+
 pub fn construct_parts(src: &str, construct: &ByteRange) -> Option<(ByteRange, String)> {
     let bytes = src.as_bytes();
     let mut i = construct.start;

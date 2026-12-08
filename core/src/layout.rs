@@ -405,7 +405,8 @@ impl LayoutEngine {
                 let w = paint_runs_styled(&l, &synth_cell_block(block, &cell.content))
                     .iter()
                     .map(|r| r.x + r.w)
-                    .fold(0.0, f32::max);
+                    .fold(0.0, f32::max)
+                    + l.image_boxes.iter().map(|im| im.w).fold(0.0, f32::max);
                 col_w[ci] = col_w[ci].max(w + pad);
             }
         }
@@ -433,13 +434,16 @@ impl LayoutEngine {
             for (ci, cell) in row.iter().enumerate() {
                 let cw = (col_w.get(ci).copied().unwrap_or(80.0) - pad).max(20.0);
                 // unbounded width of the cell content: if it fits the column,
-                // the cell is one line tall — no wrapped re-layout needed
+                // the cell keeps its unbounded height — which already accounts
+                // for inline image boxes (parley grows the line for them)
                 let l0 = self.cell_layout(src, block, &cell.content, 100000.0, font);
                 let w0 = paint_runs_styled(&l0, &synth_cell_block(block, &cell.content))
                     .iter()
                     .map(|r| r.x + r.w)
-                    .fold(0.0, f32::max);
+                    .fold(0.0, f32::max)
+                    + l0.image_boxes.iter().map(|im| im.w).fold(0.0, f32::max);
                 if w0 <= cw {
+                    rh = rh.max(l0.height);
                     continue;
                 }
                 let l = self.cell_layout(src, block, &cell.content, cw, font);
@@ -851,6 +855,14 @@ fn build_block_layout(
     // `![alt](url)` construct is replaced by an inline box in the display.
     let mut img_constructs: Vec<(std::ops::Range<usize>, String, f32, f32)> = Vec::new();
     let mut seen: Vec<usize> = Vec::new();
+    // Table blocks paint their cells from per-cell layouts (which emit the
+    // image boxes at the right grid position); block-level boxes would be
+    // painted a second time at wrong coordinates, so skip them here.
+    let is_table = matches!(block.kind, BlockKind::Table { .. });
+    // Images whose URL cannot be loaded (offline bench: no remote fetches,
+    // missing file) render as their alt text instead of a box.
+    let mut alt_reveal: Vec<std::ops::Range<usize>> = Vec::new(); // md alt ranges to un-hide
+    let mut alt_inject: Vec<(std::ops::Range<usize>, String)> = Vec::new(); // <img> tag -> alt text
     // inline spans carry style.image only when the alt text is non-empty
     // (pulldown emits no Text event for `![]()`), so also scan the image
     // markers themselves — they always exist and hold the construct range
@@ -870,6 +882,9 @@ fn build_block_layout(
             continue;
         }
         seen.push(construct.start);
+        if is_table {
+            continue;
+        }
         // resolved URL from pulldown (handles reference-style images),
         // falling back to parsing the inline `![alt](url)` form
         let url = link_urls
@@ -905,12 +920,23 @@ fn build_block_layout(
                 let max_h = font.size * 1.35 * 40.0;
                 let (w, h) = crate::image::image_box_size_sized(&url, explicit, width.max(10.0), max_h);
                 img_constructs.push((construct.clone(), url, w, h));
+            } else {
+                // unloadable URL: reveal the alt text, conceal the rest
+                if let Some(alt) = crate::model::image_alt_range(src, &construct) {
+                    alt_reveal.push(alt);
+                }
             }
+        } else if let Some(alt) = crate::model::image_alt_range(src, &construct) {
+            // unresolved reference-style image: still show the alt text
+            alt_reveal.push(alt);
         }
     }
     // raw `<img src=...>` HTML tags render as inline image boxes too
     // (web editors render them; the tag itself stays concealed)
     for m in &block.markers {
+        if is_table {
+            break;
+        }
         if m.kind == crate::model::MarkerKind::Html {
             if let Some((u, w, h)) = crate::image::parse_img_tag(&src[m.range.clone()]) {
                 let (u, suffix) = crate::image::split_size_suffix(&u);
@@ -924,11 +950,24 @@ fn build_block_layout(
                     let max_h = font.size * 1.35 * 40.0;
                     let (bw, bh) = crate::image::image_box_size_sized(u, explicit, width.max(10.0), max_h);
                     img_constructs.push((m.range.clone(), u.to_string(), bw, bh));
+                } else {
+                    // unloadable: inject the alt text as visible glyphs
+                    let alt = crate::image::img_tag_alt(&src[m.range.clone()])
+                        .filter(|a| !a.is_empty())
+                        .unwrap_or_else(|| u.to_string());
+                    alt_inject.push((m.range.clone(), alt));
                 }
             }
         }
     }
     img_constructs.sort_by_key(|c| c.0.start);
+    // un-hide the alt bytes of unloadable markdown images so they render
+    // as plain (image-styled) text while `![` / `](url)` stay concealed
+    for r in &alt_reveal {
+        for i in r.start.max(bstart)..r.end.min(bstart + content_len) {
+            hidden[i - bstart] = false;
+        }
+    }
 
     // Build display text + maps.
     let mut display_text = String::with_capacity(content_len);
@@ -998,6 +1037,27 @@ fn build_block_layout(
     };
     let mut i = bstart;
     while i < bend {
+        // an unloadable `<img>` tag injects its alt text as visible glyphs
+        // (the tag itself stays concealed)
+        if let Some((r, alt)) = alt_inject.iter().find(|(r, _)| i >= r.start && i < r.end) {
+            let r = r.clone();
+            let alt = alt.clone();
+            if i == r.start {
+                let disp = display_text.len();
+                for ch in alt.chars() {
+                    disp_to_src.push(r.start - bstart);
+                    display_text.push(ch);
+                }
+                for k in r.start..r.end.min(bend) {
+                    if k - bstart <= content_len {
+                        src_to_disp[k - bstart] = disp;
+                    }
+                }
+                last_visible_end = r.end.min(bend);
+            }
+            i = r.end.min(bend);
+            continue;
+        }
         // an image construct is replaced wholesale by an inline box
         if let Some((cr, url, w, h)) = img_constructs.iter().find(|(cr, _, _, _)| i >= cr.start && i < cr.end) {
             let cr = cr.clone();

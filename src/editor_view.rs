@@ -160,13 +160,17 @@ pub struct Controller {
     /// collapsing the caret)
     drag_src: Option<(std::ops::Range<usize>, usize)>,
     dragged: bool,
+    /// true when `drag_src` was armed by a fresh image click (the selection
+    /// is new, so a no-move release keeps it instead of collapsing the caret)
+    drag_fresh: bool,
     /// table column-resize drag: Some((block index, boundary col index,
     /// press x, boundary content-x)) while the pointer is down on a column
     /// border; the new width is applied once on release (one undo step)
     col_resize: Option<(usize, usize, f32, f32)>,
     /// image corner-resize drag: Some((construct start, box w, box h, press x,
     /// press y)) while the pointer is down on an image's bottom-right handle
-    img_resize: Option<(usize, f32, f32, f32, f32)>,
+    /// image-resize drag in progress: (construct range, box w, box h, press x, press y)
+    img_resize: Option<(std::ops::Range<usize>, f32, f32, f32, f32)>,
     /// live preview size while an image resize drag is in progress
     img_resize_preview: Option<(usize, u32, u32)>,
     /// right-click context menu open
@@ -270,33 +274,6 @@ fn clipboard_get(ui: &AppWindow) -> Option<String> {
     }
 }
 
-/// End offset of the image construct starting at `start` (`![alt](url)` or
-/// `<img ...>`), for the resize op.
-fn construct_end_at(src: &str, start: usize) -> usize {
-    let b = src.as_bytes();
-    if b.get(start) == Some(&b'!') || b.get(start) == Some(&b'[') {
-        let mut i = start;
-        while i < src.len() {
-            if b[i] == b')' {
-                return i + 1;
-            }
-            i += 1;
-        }
-        src.len()
-    } else if b.get(start) == Some(&b'<') {
-        let mut i = start;
-        while i < src.len() {
-            if b[i] == b'>' {
-                return i + 1;
-            }
-            i += 1;
-        }
-        src.len()
-    } else {
-        start
-    }
-}
-
 /// Encode a dragged `slint::Image` as a PNG data: URI (offline-safe embedding).
 fn image_to_data_uri(img: &slint::Image) -> Option<String> {
     let rgb = img.to_rgb8()?;
@@ -379,6 +356,7 @@ impl Controller {
             hover_interactive: false,
             drag_src: None,
             dragged: false,
+            drag_fresh: false,
             col_resize: None,
             img_resize: None,
             img_resize_preview: None,
@@ -1683,7 +1661,7 @@ impl Controller {
         let font = self.font.clone();
         let block = parsed.blocks[bi].clone();
         let layout_w = block_layout_w(self.content_width, &block);
-        self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+        let direct = self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
             for im in &bl.image_boxes {
                 if x >= im.x && x <= im.x + im.w && y >= im.y && y <= im.y + im.h {
                     let src_off = block.range.start + bl.disp_to_src.get(im.disp).copied().unwrap_or(0);
@@ -1700,7 +1678,70 @@ impl Controller {
                 }
             }
             None
-        })
+        });
+        direct.or_else(|| self.table_image_at(bi, x, y, false).map(|(cr, _, _)| cr))
+    }
+
+    /// Image box inside a table cell at block-local (x, y): the cell grid is
+    /// measured exactly like the paint pass, so cell images are clickable and
+    /// resizable like paragraph images. Returns (construct range, box w, box h).
+    /// `handle_only` shrinks the hit area to the bottom-right resize corner.
+    fn table_image_at(&mut self, bi: usize, x: f32, y: f32, handle_only: bool) -> Option<(std::ops::Range<usize>, f32, f32)> {
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let font = self.font.clone();
+        let block = parsed.blocks[bi].clone();
+        if !matches!(block.kind, slint_markdown_core::model::BlockKind::Table { .. }) {
+            return None;
+        }
+        let grid = slint_markdown_core::table::parse_table(&src, &block)?;
+        let layout_w = block_layout_w(self.content_width, &block);
+        let tm = measure_table(&mut self.eng, &src, &block, &grid, &font, layout_w);
+        let char_w = font.size * 0.55;
+        let pad = char_w * 2.0;
+        let bl = self
+            .eng
+            .with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| bl.clone());
+        for (ri, row) in grid.rows.iter().enumerate() {
+            let ly = table_row_y_of(&bl, &block, ri);
+            let Some(row_cells) = tm.cells.get(ri) else { continue };
+            for (ci, cell) in row.iter().enumerate() {
+                let Some(cd) = row_cells.get(ci) else { continue };
+                let _ = cell;
+                let cw = tm.col_w.get(ci).copied().unwrap_or(80.0) - pad;
+                let off = match grid.alignments.get(ci) {
+                    Some(ColumnAlign::Right) => (cw - cd.disp_w).max(0.0),
+                    Some(ColumnAlign::Center) => ((cw - cd.disp_w) / 2.0).max(0.0),
+                    _ => 0.0,
+                };
+                let ox = tm.col_x.get(ci).copied().unwrap_or(0.0) + pad / 2.0 + off;
+                for im in &cd.layout.image_boxes {
+                    let bx = ox + im.x;
+                    let by = ly + im.y;
+                    let in_box = if handle_only {
+                        x >= bx + im.w - 11.0 && x <= bx + im.w + 5.0 && y >= by + im.h - 11.0 && y <= by + im.h + 5.0
+                    } else {
+                        x >= bx && x <= bx + im.w && y >= by && y <= by + im.h
+                    };
+                    if !in_box {
+                        continue;
+                    }
+                    let src_off = cd.content.start + cd.layout.disp_to_src.get(im.disp).copied().unwrap_or(0);
+                    let cr = block
+                        .markers
+                        .iter()
+                        .find(|m| {
+                            let is_img = m.kind == slint_markdown_core::model::MarkerKind::Image
+                                || (m.kind == slint_markdown_core::model::MarkerKind::Html
+                                    && slint_markdown_core::image::parse_img_tag(&src[m.range.clone()]).is_some());
+                            is_img && m.construct.start <= src_off && src_off <= m.construct.end
+                        })
+                        .map(|m| m.construct.clone())?;
+                    return Some((cr, im.w, im.h));
+                }
+            }
+        }
+        None
     }
 
     /// The bottom-right resize handle of the image box at (cx, cy):
@@ -1713,7 +1754,7 @@ impl Controller {
         let font = self.font.clone();
         let block = parsed.blocks[bi].clone();
         let layout_w = block_layout_w(self.content_width, &block);
-        self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
+        let direct = self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
             for im in &bl.image_boxes {
                 let in_handle = x >= im.x + im.w - 11.0
                     && x <= im.x + im.w + 5.0
@@ -1742,6 +1783,14 @@ impl Controller {
                 }
             }
             None
+        });
+        direct.or_else(|| {
+            let (cr, w, h) = self.table_image_at(bi, x, y, true)?;
+            if self.ed.sel.start() == cr.start && self.ed.sel.end() == cr.end {
+                Some((cr, w, h))
+            } else {
+                None
+            }
         })
     }
 
@@ -1806,7 +1855,7 @@ impl Controller {
         if !shift && !ctrl && click_count == 1 {
             if let Some((cr, bw, bh)) = self.image_handle_at(cx, cy) {
                 self.ed.sel = Selection::range(cr.start, cr.end);
-                self.img_resize = Some((cr.start, bw, bh, cx, cy));
+                self.img_resize = Some((cr, bw, bh, cx, cy));
                 self.reproject(ui);
                 ui.invoke_editor_focus();
                 return;
@@ -1820,6 +1869,7 @@ impl Controller {
                 // arm drag-to-move of the image construct, like text selections
                 self.drag_src = Some((cr.start..cr.end, cr.start));
                 self.dragged = false;
+                self.drag_fresh = true;
                 self.reproject(ui);
                 ui.invoke_editor_focus();
                 return;
@@ -1874,6 +1924,7 @@ impl Controller {
             if off > s && off < e {
                 self.drag_src = Some((s..e, off));
                 self.dragged = false;
+                self.drag_fresh = false;
                 self.reproject(ui);
                 ui.invoke_editor_focus();
                 return;
@@ -2284,10 +2335,14 @@ impl Controller {
         }
         let doc_end = self.ed.source().len();
         // image-resize drag: preview the new size (aspect kept), apply on release
-        if let Some((cstart, bw, bh, pcx, _pcy)) = self.img_resize {
-            let nw = (bw + (x - pcx)).max(24.0);
-            let nh = (nw * bh / bw.max(1.0)).max(18.0);
-            self.img_resize_preview = Some((cstart, nw.round() as u32, nh.round() as u32));
+        if let Some((cr, bw, bh, pcx, pcy)) = self.img_resize.clone() {
+            // both axes track the pointer independently (clamped to the same
+            // maxima the layout uses), so the corner drag grows AND shrinks
+            let max_w = self.content_width.max(10.0);
+            let max_h = self.font.size * 1.35 * 40.0;
+            let nw = (bw + (x - pcx)).clamp(24.0, max_w);
+            let nh = (bh + (y - pcy)).clamp(18.0, max_h);
+            self.img_resize_preview = Some((cr.start, nw.round() as u32, nh.round() as u32));
             self.reproject(ui);
             return;
         }
@@ -2314,17 +2369,15 @@ impl Controller {
     /// progress, move the source selection to the release point (one undo
     /// step); if the pointer never moved, collapse the caret to the press
     /// point (plain click inside a selection).
-    pub fn release_at(&mut self, cx: f32, _cy: f32, ui: &AppWindow) {
-        // image-resize drag finished: rewrite the construct with the new size
-        if let Some((cstart, _bw, _bh, pcx, _pcy)) = self.img_resize.take() {
+    pub fn release_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
+        // image-resize drag finished: rewrite the construct with the new size,
+        // using the exact construct range captured at press time (never a
+        // rescan — URLs may contain ')' and reference-style images have none)
+        if let Some((cr, _bw, _bh, pcx, pcy)) = self.img_resize.take() {
             let preview = self.img_resize_preview.take();
             if let Some((_, w, h)) = preview {
-                if (cx - pcx).abs() > 2.0 {
-                    let src = self.ed.source();
-                    let end = construct_end_at(&src, cstart);
-                    if end > cstart {
-                        self.ed.set_image_size(cstart..end, w, h);
-                    }
+                if (cx - pcx).abs() > 2.0 || (cy - pcy).abs() > 2.0 {
+                    self.ed.set_image_size(cr, w, h);
                 }
             }
             self.reproject(ui);
@@ -2381,10 +2434,13 @@ impl Controller {
                     // dropped back onto itself: restore the selection
                     self.ed.sel = Selection::range(src_range.start, src_range.end);
                 }
-            } else {
+            } else if !self.drag_fresh {
+                // plain click inside an existing selection: collapse the caret
                 self.ed.sel = Selection::caret(press_off);
             }
+            // (drag_fresh: a fresh image click keeps its selection)
             self.dragged = false;
+            self.drag_fresh = false;
             self.reproject(ui);
             ui.invoke_editor_focus();
         }
@@ -2952,14 +3008,16 @@ fn measure_table(
     let mut col_w = vec![0f32; ncols];
     for row in &grid.rows {
         for (ci, cell) in row.iter().enumerate() {
-            let w = eng.with_cell(src, block, &cell.content, 100000.0, font, |cbl, cb| {
-                paint_runs_styled(cbl, cb).iter().map(|r| r.x + r.w).fold(0.0, f32::max)
+            let (w, img_w) = eng.with_cell(src, block, &cell.content, 100000.0, font, |cbl, cb| {
+                let tw = paint_runs_styled(cbl, cb).iter().map(|r| r.x + r.w).fold(0.0, f32::max);
+                let iw = cbl.image_boxes.iter().map(|im| im.w).fold(0.0, f32::max);
+                (tw, iw)
             });
             // padding spaces added by a column-resize count toward the
             // column width: each raw space beyond the canonical one-space
             // margin adds a char_w (trailing spaces are not laid out)
             let extra = (cell.raw.chars().count() as f32 - cell.text.chars().count() as f32 - 2.0).max(0.0);
-            col_w[ci] = col_w[ci].max(w + pad + extra * char_w);
+            col_w[ci] = col_w[ci].max(w + pad + extra * char_w).max(img_w + pad);
         }
     }
     let (col_w, col_x, total_w) = clamp_columns(col_w, char_w, pad, max_w);
@@ -3457,6 +3515,46 @@ fn paint_block(
                             _ => 0.0,
                         };
                         let ox = block_x + col_x[ci] + pad / 2.0 + off;
+                        // images inside a cell render as inline boxes at the cell
+                        // origin (painted even when the cell has no text runs)
+                        if let Some(cd) = cd {
+                            for im in &cd.layout.image_boxes {
+                                if let Some(img) = slint_image_for(&im.url) {
+                                    let src_off = cd.content.start
+                                        + cd.layout.disp_to_src.get(im.disp).copied().unwrap_or(0);
+                                    let construct = block
+                                        .markers
+                                        .iter()
+                                        .find(|m| {
+                                            let is_img = m.kind == slint_markdown_core::model::MarkerKind::Image
+                                                || (m.kind == slint_markdown_core::model::MarkerKind::Html
+                                                    && slint_markdown_core::image::parse_img_tag(&src[m.range.clone()]).is_some());
+                                            is_img && m.construct.start <= src_off && src_off <= m.construct.end
+                                        })
+                                        .map(|m| m.construct.clone());
+                                    let mut w = im.w;
+                                    let mut h = im.h;
+                                    let mut selected = false;
+                                    if let Some(c) = &construct {
+                                        selected = sel.start() <= c.start && c.end <= sel.end();
+                                        if let Some((cs, pw, ph)) = img_preview {
+                                            if cs == c.start {
+                                                w = pw as f32;
+                                                h = ph as f32;
+                                            }
+                                        }
+                                    }
+                                    images.push(MdImage {
+                                        x: len(ox + im.x),
+                                        y: len(block_y + ly + im.y),
+                                        width: len(w),
+                                        height: len(h),
+                                        source: img,
+                                        selected,
+                                    });
+                                }
+                            }
+                        }
                         if cruns.is_empty() {
                             // empty cell: keep the caret placeable (zero-width run)
                             if cell.content.start >= cell.content.end {
@@ -3479,21 +3577,6 @@ fn paint_block(
                                 });
                             }
                             continue;
-                        }
-                        // images inside a cell render as inline boxes at the cell origin
-                        if let Some(cd) = cd {
-                            for im in &cd.layout.image_boxes {
-                                if let Some(img) = slint_image_for(&im.url) {
-                                    images.push(MdImage {
-                                        x: len(ox + im.x),
-                                        y: len(block_y + ly + im.y),
-                                        width: len(im.w),
-                                        height: len(im.h),
-                                        source: img,
-                                        selected: false,
-                                    });
-                                }
-                            }
                         }
                         for r in &cruns {
                             let st = &r.style;
