@@ -202,6 +202,12 @@ importers:
       astro-embed:
         specifier: 'catalog:'
         version: 0.14.0(astro@7.4.13(@astrojs/markdown-remark@7.3.10(supports-color@10.2.2))(@types/node@24.12.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1))(typescript@6.0.3)
+      astro-mermaid:
+        specifier: 2.2.0
+        version: 2.2.0(astro@7.4.13(@astrojs/markdown-remark@7.3.10(supports-color@10.2.2))(@types/node@24.12.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1))(mermaid@12.3.0)
+      mermaid:
+        specifier: 12.3.0
+        version: 12.3.0
       playwright-ctrf-json-reporter:
         specifier: 'catalog:'
         version: 0.3.0
@@ -9840,6 +9846,14 @@ snapshots:
       astro: 7.4.13(@astrojs/markdown-remark@7.3.10)(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1)
       rehype-expressive-code: 0.44.3
       url-extras: 0.1.0
+
+  astro-mermaid@2.2.0(astro@7.4.13(@astrojs/markdown-remark@7.3.10(supports-color@10.2.2))(@types/node@24.12.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1))(mermaid@12.3.0):
+    dependencies:
+      astro: 7.4.13(@astrojs/markdown-remark@7.3.10(supports-color@10.2.2))(@types/node@24.12.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1)
+      import-meta-resolve: 4.2.0
+      mdast-util-to-string: 4.0.0
+      mermaid: 12.3.0
+      unist-util-visit: 5.2.0
 
   astro-mermaid@2.2.0(astro@7.4.13(@astrojs/markdown-remark@7.3.10)(@types/node@24.12.0)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(yaml@2.9.1))(mermaid@12.3.0):
     dependencies:
