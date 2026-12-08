@@ -2378,9 +2378,20 @@ pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCt
             ctx.refresh(doc);
             return;
         }
-        let snippet = format!("[]({})", url);
-        doc.insert(s, &snippet);
-        *sel = Selection::caret(s + 1);
+        // collapsed caret not in a link: web editors use the word under the
+        // caret as the link text (Ctrl+K inside a word)
+        let mut tmp = Selection::caret(s);
+        select_word(doc, &mut tmp, ctx);
+        let (ws, we) = (tmp.start(), tmp.end());
+        if ws < we {
+            let snippet = format!("[{}]({})", &ctx.src[ws..we], url);
+            doc.replace(ws..we, &snippet);
+            *sel = Selection::range(ws + 1, we + 1);
+        } else {
+            let snippet = format!("[]({})", url);
+            doc.insert(s, &snippet);
+            *sel = Selection::caret(s + 1);
+        }
     }
     ctx.refresh(doc);
 }

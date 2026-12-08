@@ -285,9 +285,19 @@ fn toggle_link_unwraps() {
 
 #[test]
 fn toggle_link_empty_inserts_skeleton() {
-    let (s, sel) = run("ab", 1, |e| e.toggle_link("https://x"));
-    assert_eq!(s, "a[](https://x)b");
-    assert_eq!(sel, Selection::caret(2));
+    // empty document: no word under the caret -> empty-text skeleton
+    let (s, sel) = run("", 0, |e| e.toggle_link("https://x"));
+    assert_eq!(s, "[](https://x)");
+    assert_eq!(sel, Selection::caret(1));
+}
+
+#[test]
+fn toggle_link_caret_in_word_uses_word_as_text() {
+    // web-editor behavior: Ctrl+K with a collapsed caret inside a word
+    // links that word
+    let (s, sel) = run("see the site now", 8, |e| e.toggle_link("https://x"));
+    assert_eq!(s, "see the [site](https://x) now");
+    assert_eq!(sel, Selection::range(9, 13));
 }
 
 // ---- line prefix toggles ----

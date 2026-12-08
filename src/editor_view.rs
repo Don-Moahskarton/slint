@@ -1317,10 +1317,9 @@ impl Controller {
     /// table or the move leaves the table (the generic move handles that).
     fn table_vertical(&mut self, up: bool, shift: bool) -> Option<Selection> {
         let src = self.ed.source();
-        let parsed = self.ed.ctx.parsed.clone();
         let font = self.font.clone();
         let caret = self.ed.sel.head;
-        let (bi, block) = self.ed.ctx.block_at(caret);
+        let (_, block) = self.ed.ctx.block_at(caret);
         if !matches!(block.kind, BlockKind::Table { .. }) {
             return None;
         }
