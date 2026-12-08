@@ -1143,6 +1143,66 @@ fn autopair_brackets_and_quotes() {
 }
 
 #[test]
+fn autopair_emphasis_chars() {
+    // `*` after whitespace pairs as `**` with the caret between
+    let mut ed = Editor::new("say \n");
+    ed.sel = Selection::caret(4);
+    ed.type_char('*');
+    assert_eq!(ed.source(), "say **\n");
+    assert_eq!(ed.sel.head, 5, "caret between the pair");
+    // typing `*` over its own closer overtypes (no nesting)
+    ed.type_char('*');
+    assert_eq!(ed.source(), "say **\n");
+    assert_eq!(ed.sel.head, 6);
+    // text, then literal closing stars: `**bold**` types cleanly and renders bold
+    for c in "bold".chars() {
+        ed.type_char(c);
+    }
+    ed.type_char('*');
+    assert_eq!(ed.source(), "say **bold*\n", "no pair after a word char");
+    ed.type_char('*');
+    assert_eq!(ed.source(), "say **bold**\n", "no pair after the same char");
+    assert_eq!(ed.sel.head, 12);
+    assert!(ed
+        .ctx
+        .parsed
+        .blocks[0]
+        .markers
+        .iter()
+        .any(|m| m.kind == slint_markdown_core::model::MarkerKind::Strong));
+    // `*` mid-word never pairs
+    let mut ed2 = Editor::new("abc\n");
+    ed2.sel = Selection::caret(3);
+    ed2.type_char('*');
+    assert_eq!(ed2.source(), "abc*\n");
+    ed2.type_char('d');
+    ed2.type_char('e');
+    ed2.type_char('f');
+    assert_eq!(ed2.source(), "abc*def\n");
+    // `_` and `~` pair the same way after whitespace
+    let mut ed3 = Editor::new("a \n");
+    ed3.sel = Selection::caret(2);
+    ed3.type_char('_');
+    assert_eq!(ed3.source(), "a __\n");
+    assert_eq!(ed3.sel.head, 3);
+    let mut ed4 = Editor::new("a \n");
+    ed4.sel = Selection::caret(2);
+    ed4.type_char('~');
+    assert_eq!(ed4.source(), "a ~~\n");
+    // backspace over the empty `**` pair deletes both
+    ed4.backspace();
+    ed4.sel = Selection::caret(2);
+    ed4.type_char('*');
+    ed4.backspace();
+    assert_eq!(ed4.source(), "a \n");
+    // no pairing inside code blocks
+    let mut ed5 = Editor::new("```\nx\n```\n");
+    ed5.sel = Selection::caret(5);
+    ed5.type_char('*');
+    assert_eq!(ed5.source(), "```\nx*\n```\n");
+}
+
+#[test]
 fn backtick_pairing_yields_typeable_fences() {
     // a single backtick still auto-pairs for inline code…
     let mut ed = Editor::new("");

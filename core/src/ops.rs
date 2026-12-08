@@ -3606,14 +3606,18 @@ pub fn insert_hard_break(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
 // Typing conveniences: auto-pairing and URL autolinking
 // ---------------------------------------------------------------------------
 
-/// Bracket/quote pairs that auto-close when typed (backtick included).
-pub const PAIRS: [(char, char); 6] = [
+/// Bracket/quote pairs that auto-close when typed (backtick and the GFM
+/// emphasis chars included — `*`/`_`/`~` pair as themselves).
+pub const PAIRS: [(char, char); 9] = [
     ('(', ')'),
     ('[', ']'),
     ('{', '}'),
     ('"', '"'),
     ('\'', '\''),
     ('`', '`'),
+    ('*', '*'),
+    ('_', '_'),
+    ('~', '~'),
 ];
 
 fn closer_of(open: char) -> Option<char> {
@@ -3654,6 +3658,8 @@ pub fn insert_char_paired(doc: &mut Doc, sel: &mut Selection, ch: char, ctx: &mu
     }
     let b = ctx.src.as_bytes();
     let next = b.get(caret).copied();
+    // emphasis chars (`*`/`_`/`~`) pair conservatively: never mid-word
+    let emphasis = matches!(ch, '*' | '_' | '~');
     let ok_next = match next {
         None => true,
         Some(nb) => {
@@ -3662,6 +3668,10 @@ pub fn insert_char_paired(doc: &mut Doc, sel: &mut Selection, ch: char, ctx: &mu
             // quotes keep their conservative rule
             if matches!(ch, '(' | '[' | '{') && nc.is_ascii_alphanumeric() {
                 true
+            } else if emphasis {
+                // pair only before whitespace/EOL/a closer (typing `*` over
+                // its own closer is handled by the overtype rule above)
+                nc.is_whitespace() || PAIRS.iter().any(|(_, c)| *c as u8 == nb)
             } else {
                 nc.is_whitespace() || PAIRS.iter().any(|(_, c)| *c as u8 == nb) || nc == ch && ch == '"' || nc == ch && ch == '\''
             }
@@ -3674,6 +3684,16 @@ pub fn insert_char_paired(doc: &mut Doc, sel: &mut Selection, ch: char, ctx: &mu
             _ => {
                 let pb = b[caret - 1];
                 pb.is_ascii_whitespace() || PAIRS.iter().any(|(o, _)| *o as u8 == pb)
+            }
+        }
+    } else if emphasis {
+        // pair after whitespace/start/another opener, but never right after
+        // the same char (the 2nd `*` of `**` must overtype, not nest a pair)
+        match caret {
+            0 => true,
+            _ => {
+                let pb = b[caret - 1];
+                pb.is_ascii_whitespace() || PAIRS.iter().any(|(o, _)| *o as u8 == pb && *o != ch)
             }
         }
     } else {
