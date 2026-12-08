@@ -1904,14 +1904,16 @@ impl Controller {
     /// text (e.g. a URL dragged from a browser) is inserted — URLs as links.
     pub fn drop_at(&mut self, cx: f32, cy: f32, data: &slint::DataTransfer, ui: &AppWindow) {
         let hit = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
-        // dropping onto an active selection REPLACES it (web-editor behavior)
+        // dropping onto an active selection REPLACES it (web-editor behavior),
+        // as ONE undo step (delete + insert in a single transaction)
         let mut off = hit;
         let mut replaced: Option<String> = None;
+        let mut replaced_range: Option<(usize, usize)> = None;
         if self.ed.sel.start() != self.ed.sel.end() && hit >= self.ed.sel.start() && hit <= self.ed.sel.end() {
             let s = self.ed.source();
+            replaced_range = Some((self.ed.sel.start(), self.ed.sel.end()));
             replaced = Some(s[self.ed.sel.start()..self.ed.sel.end()].to_string());
             off = self.ed.sel.start();
-            self.ed.backspace(); // deletes the selection, collapses the caret
         }
         // never drop into the middle of a concealed construct (image/link
         // markup): dropping onto one appends after it, like web editors
@@ -1942,16 +1944,16 @@ impl Controller {
                         .unwrap_or_else(|| "image".to_string());
                     // forward slashes: Windows paths work and avoid escape issues
                     let url = s.replace('\\', "/");
-                    self.ed.sel = Selection::caret(off);
-                    self.ed.insert_image(&name, &url);
+                    self.ed.drop_replace_image(replaced_range, off, &name, &url);
+                    replaced_range = None; // only the first payload replaces
                     off = self.ed.sel.head;
                     any = true;
                 } else {
                     let ext = p.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
                     if matches!(ext.as_str(), "md" | "markdown" | "txt") {
                         if let Ok(content) = std::fs::read_to_string(&p) {
-                            self.ed.sel = Selection::caret(off);
-                            self.ed.insert_text(&content);
+                            self.ed.drop_replace(replaced_range, off, &content);
+                            replaced_range = None;
                             off = self.ed.sel.head;
                             any = true;
                         }
@@ -1959,6 +1961,53 @@ impl Controller {
                 }
             }
             if any {
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return;
+            }
+        }
+        // 2) dragged image data (e.g. from a browser or paint app): embed as PNG data URI
+        if let Ok(img) = data.image() {
+            if let Some(uri) = image_to_data_uri(&img) {
+                self.ed.drop_replace_image(replaced_range, off, "image", &uri);
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return;
+            }
+        }
+        // 3) plain text: a URL becomes a link, anything else is inserted raw
+        if let Ok(t) = data.plain_text() {
+            let t = t.to_string();
+            let trimmed = t.trim();
+            if !trimmed.is_empty() {
+                if trimmed.starts_with("http://") || trimmed.starts_with("https://") || trimmed.starts_with("www.") {
+                    let u = if trimmed.starts_with("www.") { format!("https://{trimmed}") } else { trimmed.to_string() };
+                    // an image URL dropped from a browser becomes an image
+                    // construct, not a link (web-editor behavior)
+                    if slint_markdown_core::image::is_image_path(&u) {
+                        let name = u
+                            .rsplit('/')
+                            .next()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("image")
+                            .to_string();
+                        self.ed.drop_replace_image(replaced_range, off, &name, &u);
+                    } else if let Some(sel_text) = replaced {
+                        // dropping a URL onto a selection wraps the selected
+                        // text as the link text (same as pasting a URL over
+                        // a selection)
+                        let lt = sel_text.trim();
+                        if !lt.is_empty() && !lt.contains('\n') {
+                            self.ed.drop_replace(replaced_range, off, &format!("[{lt}]({u})"));
+                        } else {
+                            self.ed.drop_replace(replaced_range, off, &format!("[{trimmed}]({u})"));
+                        }
+                    } else {
+                        self.ed.drop_replace(replaced_range, off, &format!("[{trimmed}]({u})"));
+                    }
+                } else {
+                    self.ed.drop_replace(replaced_range, off, &t);
+                }
                 self.reproject(ui);
                 ui.invoke_editor_focus();
                 return;
@@ -2954,7 +3003,7 @@ fn layout_table_cells(
                 .map(|(ci, cell)| {
                     let cw = col_w.get(ci).copied().unwrap_or(80.0) - pad;
                     let synth = slint_markdown_core::layout::synth_cell_block(block, &cell.content);
-                    let layout = eng.build_cell(src, &synth, &cell.content, cw, font);
+                    let layout = eng.cell_layout(src, block, &cell.content, cw, font);
                     let disp_w = paint_runs_styled(&layout, &synth).iter().map(|r| r.x + r.w).fold(0.0, f32::max);
                     CellLayout { content: cell.content.clone(), synth, layout, disp_w }
                 })
@@ -3118,7 +3167,9 @@ fn paint_block(
     }
     for r in paint_runs_styled(bl, block) {
         let st = &r.style;
-        let color = if st.link.is_some() || st.footnote.is_some() {
+        let color = if let Some((r, g, b)) = st.color {
+            slint::Brush::from(slint::Color::from_rgb_u8(r, g, b))
+        } else if st.link.is_some() || st.footnote.is_some() {
             pal.link.clone()
         } else if st.image.is_some() {
             pal.image.clone()
@@ -3150,7 +3201,7 @@ fn paint_block(
             color,
             mono: r.mono,
             strike: st.strike,
-            underline: st.link.is_some(),
+            underline: st.link.is_some() || st.underline,
             src_start: bl.to_src(r.disp_range.start, bstart) as i32,
             src_end: bl.to_src(r.disp_range.end, bstart) as i32,
             clip_w: len(0.0),
@@ -3426,7 +3477,9 @@ fn paint_block(
                         }
                         for r in &cruns {
                             let st = &r.style;
-                            let color = if st.link.is_some() || st.footnote.is_some() {
+                            let color = if let Some((r, g, b)) = st.color {
+                                slint::Brush::from(slint::Color::from_rgb_u8(r, g, b))
+                            } else if st.link.is_some() || st.footnote.is_some() {
                                 pal.link.clone()
                             } else if st.image.is_some() {
                                 pal.image.clone()
@@ -3461,7 +3514,7 @@ fn paint_block(
                                 color,
                                 mono: r.mono,
                                 strike: st.strike,
-                                underline: st.link.is_some(),
+                                underline: st.link.is_some() || st.underline,
                                 src_start: ss,
                                 src_end: se,
                                 clip_w: len(col_w[ci]),

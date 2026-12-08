@@ -49,6 +49,8 @@ pub mod keys {
     pub const DELETE_BACKWARD: u64 = 2;
     pub const DELETE_FORWARD: u64 = 3;
     pub const NONE: u64 = u64::MAX;
+    /// Base for per-drop unique coalesce keys (each drop is its own undo step).
+    pub const DROP_BASE: u64 = 0xFFFF_0000_0000_0000;
 }
 
 impl UndoStack {

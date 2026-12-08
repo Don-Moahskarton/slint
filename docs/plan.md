@@ -359,3 +359,37 @@ Repackaging for a PR: move `ui/widgets/markdown_editor.slint` +
 with a public-API shim for the four items above, plus SPDX headers,
 rustfmt/clippy, a changelog entry, and Slint-test-driver versions of the
 `shots/*.drive` scripts.
+
+## 10. Round-5 (v109): correctness + performance pass
+
+Caret/undo/perf fixes and CommonMark conceal polish, all verified by
+`cargo test --workspace` (258 tests) and the `shots/*.drive` suite:
+
+- **Drop onto a selection is one undo step.** New core ops
+  `drop_replace` / `drop_replace_image` (`core/src/lib.rs`,
+  `undo::keys::DROP_BASE`): replacing a selection by dropped text/image is
+  recorded as a single undo entry; one Ctrl+Z restores the replaced text
+  byte-exact (`shots/zz14-dropundo.drive`).
+- **No more quadratic select-all+style.** `toggle_marker`'s multi-block
+  loop no longer calls `ctx.refresh` per block; one refresh after the
+  whole range. 5k-line doc select-all + bold + undo + redo now correct in
+  ~3.8 s wall (debug) vs ~34 s before.
+- **Caret no longer poisons the layout cache.** `cache_key` in
+  `core/src/layout.rs` no longer includes the caret (conceal ranges are
+  caret-independent), and table cell layouts are cached separately
+  (`cell_cache` / `cell_layout`), so a 50k-line document loads and takes a
+  keystroke in ~0.9 s total (release).
+- **CommonMark conceal details:** code-span padding spaces are concealed
+  per the strip-one-pair rule (all-space spans keep their spaces); ATX
+  heading trailing whitespace is concealed (setext too); HTML blocks
+  conceal only the tags, leaving text content visible; inline `<br>`
+  emits a real line break in the display text; a blank line always breaks
+  (even right after a `
+`); a tab after a list marker is part of the
+  prefix, not content; `<u>` underline and `<span style="color">` are now
+  honored (`Style.underline`, `Style.color`) and painted by the view.
+
+Known limits (documented, not bugs): a single ~5 MB line takes ~32 s to
+load (~650 MB RSS, parley on one giant line — line-level virtualization
+would fix it); a single 2000-row table costs ~2 s per keystroke in
+release (cell re-measure dominates).

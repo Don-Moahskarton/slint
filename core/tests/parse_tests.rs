@@ -43,20 +43,21 @@ fn blocks_partition_source() {
 }
 
 #[test]
-fn html_block_is_fully_concealed() {
-    // Single-surface rule: raw HTML block markup must never render.
+fn html_block_tags_concealed_text_visible() {
+    // Single-surface rule: raw HTML block TAGS never render, but the text
+    // content between them is visible (never edit an HTML block blind).
     let src = "para\n\n<div class=\"x\">\ninner text\n</div>\n\nafter\n";
     let doc = parse(src);
     let hb = doc.blocks.iter().find(|b| matches!(b.kind, BlockKind::Html)).unwrap();
     let conceal = all_conceal_ranges(hb, src);
-    // every byte of the html block is concealed
-    assert_eq!(conceal.len(), 1);
-    assert_eq!(conceal[0], hb.range.clone(), "whole html block concealed: {conceal:?}");
+    for r in &conceal {
+        let t = &src[r.clone()];
+        assert!(t.starts_with('<') && t.ends_with('>'), "only tags concealed: {t:?} in {conceal:?}");
+    }
+    let concealed: String = conceal.iter().map(|r| &src[r.clone()]).collect();
+    assert!(concealed.contains("<div class=\"x\">") && concealed.contains("</div>"), "{concealed:?}");
+    assert!(!conceal.iter().any(|r| src[r.clone()].contains("inner text")), "text content stays visible: {conceal:?}");
     assert!(hb.markers.iter().all(|m| m.kind == MarkerKind::Html));
-    assert!(hb.markers.iter().map(|m| m.range.clone()).fold(hb.range.start..hb.range.start, |mut acc, r| {
-        acc.end = acc.end.max(r.end);
-        acc
-    }).end >= hb.range.end - 1);
 }
 
 #[test]
@@ -759,4 +760,41 @@ fn enter_inside_callout_continues_quote() {
     assert!(out.contains("> [!NOTE]\n> \n> body"), "quote continuation after the tag line: {out:?}");
     while ed.undo() {}
     assert_eq!(ed.source(), src);
+}
+
+
+#[test]
+fn code_span_strips_one_padding_space_pair() {
+    // CommonMark: one padding space pair is stripped when both sides have one
+    let src = "`` x `` end\n";
+    let doc = parse(src);
+    let b = &doc.blocks[0];
+    let conceal = all_conceal_ranges(b, src);
+    assert_eq!(conceal, vec![0..3, 4..7], "delimiters + one padding space each side concealed: {conceal:?}");
+    // all-spaces content is NOT stripped
+    let src2 = "`   ` end\n";
+    let doc2 = parse(src2);
+    let conceal2 = all_conceal_ranges(&doc2.blocks[0], src2);
+    assert_eq!(conceal2, vec![0..1, 4..5], "all-spaces content kept visible: {conceal2:?}");
+}
+
+#[test]
+fn atx_heading_trailing_whitespace_concealed() {
+    let src = "# hi   \n";
+    let doc = parse(src);
+    let b = &doc.blocks[0];
+    let conceal = all_conceal_ranges(b, src);
+    assert!(conceal.iter().any(|r| r.start == 4 && r.end == 7), "trailing spaces concealed: {conceal:?}");
+}
+
+#[test]
+fn tab_after_list_marker_is_prefix_not_content() {
+    let src = "- \titem\n";
+    let doc = parse(src);
+    let b = &doc.blocks[0];
+    let le = src.len() - 1;
+    let prefix = scan_line_prefix(src, 0, le);
+    assert_eq!(prefix.content_start(), 3, "tab after '- ' is part of the marker prefix: {prefix:?}");
+    let conceal = all_conceal_ranges(b, src);
+    assert_eq!(conceal, vec![0..3], "whole '- \t' prefix concealed: {conceal:?}");
 }

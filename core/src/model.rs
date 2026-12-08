@@ -268,8 +268,9 @@ pub fn scan_line_prefix(src: &str, line_start: usize, line_end: usize) -> LinePr
         if let Some((range, kind, task_range)) = marker {
             pos = range.end; // advance past the marker
             tokens.push(PrefixToken::ListMarker { range: range.clone(), kind, task_range });
-            // after a list marker, only trailing spaces belong to the prefix
-            while pos < end && bytes[pos] == b' ' {
+            // after a list marker, only trailing whitespace belongs to the
+            // prefix (spaces AND tabs — a tab there is layout, not content)
+            while pos < end && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
                 pos += 1;
             }
             // absorb those spaces into the marker range for editing
@@ -599,6 +600,10 @@ pub struct Style {
     pub footnote: Option<ByteRange>,
     /// Math (inline or display) — degraded to a labeled source render.
     pub math: bool,
+    /// Underline (from `<u>`).
+    pub underline: bool,
+    /// Explicit text color override (from `<span style="color:...">`).
+    pub color: Option<(u8, u8, u8)>,
 }
 
 /// One inline span: a source range rendered with a style.
@@ -609,7 +614,7 @@ pub struct InlineSpan {
 }
 
 /// Kind of an inline marker (for conceal/reveal + tests).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MarkerKind {
     Strong,
     Emphasis,
@@ -873,6 +878,10 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
         while title_end > last_title.start && matches!(src.as_bytes().get(title_end - 1), Some(b'\n') | Some(b'\r')) {
             title_end -= 1;
         }
+        // trailing whitespace of the title is markup too
+        while title_end > last_title.start && matches!(src.as_bytes().get(title_end - 1), Some(b' ') | Some(b'\t')) {
+            title_end -= 1;
+        }
         out.push(title_end..block.range.end);
     }
     // ATX heading: a closing sequence of `#`s at the end of the title line
@@ -890,6 +899,14 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
         }
         if e > s && s > line.start && matches!(src.as_bytes().get(s - 1), Some(b' ') | Some(b'\t')) {
             out.push(s..e);
+        }
+        // trailing whitespace of the title is markup, not content
+        let mut ws = e;
+        while ws > line.start && matches!(src.as_bytes().get(ws - 1), Some(b' ') | Some(b'\t')) {
+            ws -= 1;
+        }
+        if ws < e {
+            out.push(ws..e);
         }
     }
     // Table cells: an escaped pipe `\|` renders as a literal `|` — conceal
@@ -914,8 +931,57 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
     }
 
     // Inline markers: always concealed.
+    let html_block = matches!(block.kind, BlockKind::Html);
     for m in &block.markers {
+        if html_block && m.kind == MarkerKind::Html {
+            // HTML block: conceal only the TAGS — the text content between
+            // them renders as plain text, so the block is never edited blind
+            let b = src.as_bytes();
+            let mut i = m.range.start;
+            while i < m.range.end {
+                if b[i] == b'<' {
+                    let mut j = i + 1;
+                    while j < m.range.end && b[j] != b'>' && !is_nl(b[j]) {
+                        j += 1;
+                    }
+                    if j < m.range.end {
+                        out.push(i..j + 1);
+                        i = j + 1;
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+            continue;
+        }
         out.push(m.range.clone());
+        if m.kind == MarkerKind::Code {
+            // CommonMark code-span rule: when the content has BOTH a leading
+            // and a trailing space (and is not all spaces), one of each is
+            // stripped — conceal the padding spaces
+            let first_end = block
+                .markers
+                .iter()
+                .filter(|mm| mm.construct == m.construct && mm.kind == MarkerKind::Code)
+                .map(|mm| mm.range.end)
+                .min();
+            let last_start = block
+                .markers
+                .iter()
+                .filter(|mm| mm.construct == m.construct && mm.kind == MarkerKind::Code)
+                .map(|mm| mm.range.start)
+                .max();
+            if let (Some(cs), Some(ce)) = (first_end, last_start) {
+                if ce >= cs + 2
+                    && src.as_bytes().get(cs) == Some(&b' ')
+                    && src.as_bytes().get(ce - 1) == Some(&b' ')
+                    && !src[cs..ce].bytes().all(|b| b == b' ')
+                {
+                    out.push(cs..cs + 1);
+                    out.push(ce - 1..ce);
+                }
+            }
+        }
     }
 
     out.sort_by_key(|r| r.start);

@@ -35,6 +35,50 @@ enum HtmlTag {
     Close(String),
 }
 
+/// Extract a text color from a tag's `style="...color:..."` attribute.
+/// Supports #rgb/#rrggbb and rgb(r,g,b); named colors are not resolved.
+fn html_style_color(tag: &str) -> Option<(u8, u8, u8)> {
+    let t = tag.to_ascii_lowercase();
+    let s = t.split("style").nth(1)?;
+    let s = s.split('=').nth(1)?;
+    let s = s.trim_start_matches(['"', '\'']);
+    for decl in s.split(';') {
+        let mut kv = decl.splitn(2, ':');
+        let k = kv.next()?.trim();
+        let v = kv.next()?.trim();
+        if k == "color" {
+            if let Some(h) = v.strip_prefix('#') {
+                let h = h.trim_end_matches(|c: char| !c.is_ascii_hexdigit());
+                let (r, g, b) = match h.len() {
+                    3 => (
+                        u8::from_str_radix(&h[0..1].repeat(2), 16).ok()?,
+                        u8::from_str_radix(&h[1..2].repeat(2), 16).ok()?,
+                        u8::from_str_radix(&h[2..3].repeat(2), 16).ok()?,
+                    ),
+                    6 => (
+                        u8::from_str_radix(&h[0..2], 16).ok()?,
+                        u8::from_str_radix(&h[2..4], 16).ok()?,
+                        u8::from_str_radix(&h[4..6], 16).ok()?,
+                    ),
+                    _ => return None,
+                };
+                return Some((r, g, b));
+            }
+            if let Some(inner) = v.strip_prefix("rgb(").and_then(|x| x.strip_suffix(')')) {
+                let parts: Vec<u8> = inner
+                    .split(',')
+                    .map(|p| p.trim().parse().ok())
+                    .collect::<Option<Vec<u8>>>()?;
+                if parts.len() == 3 {
+                    return Some((parts[0], parts[1], parts[2]));
+                }
+            }
+            return None;
+        }
+    }
+    None
+}
+
 /// Parse `<b>`, `</b>`, `<br/>`, `<!-- … -->` etc. Returns None when the text
 /// is not a tag at all.
 fn parse_html_tag(tag: &str) -> Option<HtmlTag> {
@@ -199,6 +243,10 @@ impl<'a> ParserState<'a> {
                 s.footnote = st.footnote.clone();
             }
             s.math |= st.math;
+            s.underline |= st.underline;
+            if st.color.is_some() {
+                s.color = st.color;
+            }
         }
         // GFM: a checked task item's text renders struck through
         if let Some(bi) = self.inline_target {
@@ -746,6 +794,19 @@ impl<'a> ParserState<'a> {
                             "code" => {
                                 delta.code = true;
                                 true
+                            }
+                            "u" => {
+                                delta.underline = true;
+                                true
+                            }
+                            "span" => {
+                                // <span style="color:...">: apply the color
+                                if let Some(c) = html_style_color(tag) {
+                                    delta.color = Some(c);
+                                    true
+                                } else {
+                                    false
+                                }
                             }
                             _ => false,
                         };

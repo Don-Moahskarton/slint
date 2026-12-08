@@ -39,6 +39,7 @@ pub struct Editor {
     pub sel: Selection,
     pub undo_stack: UndoStack,
     pub ctx: OpCtx,
+    drop_seq: u64,
 }
 
 impl Editor {
@@ -58,6 +59,7 @@ impl Editor {
             sel: Selection::caret(0),
             undo_stack: UndoStack::new(),
             ctx: OpCtx::new(text),
+            drop_seq: 0,
         }
     }
 
@@ -163,6 +165,41 @@ impl Editor {
     pub fn insert_text(&mut self, text: &str) {
         let text = text.to_string();
         self.apply(Some(undo::keys::INSERT), |d, s, c| ops::insert_text(d, s, &text, c));
+    }
+
+    /// Drop-replacement as ONE undo step: delete the selection the drop
+    /// landed on (if any), then insert `text` at `at`. Used by drop_at so a
+    /// drop onto a selection undoes atomically like paste/typing-over do.
+    pub fn drop_replace(&mut self, replaced: Option<(usize, usize)>, at: usize, text: &str) {
+        let text = text.to_string();
+        self.drop_seq += 1;
+        let key = Some(undo::keys::DROP_BASE.wrapping_add(self.drop_seq));
+        self.apply(key, |d, s, c| {
+            if let Some((a, b)) = replaced {
+                *s = Selection::range(a, b);
+                ops::delete_selection(d, s, c);
+            }
+            let at = at.min(d.text.len());
+            s.collapse(at);
+            ops::insert_text(d, s, &text, c);
+        });
+    }
+
+    /// Drop of an image file as ONE undo step (delete selection + insert).
+    pub fn drop_replace_image(&mut self, replaced: Option<(usize, usize)>, at: usize, alt: &str, url: &str) {
+        let alt = alt.to_string();
+        let url = url.to_string();
+        self.drop_seq += 1;
+        let key = Some(undo::keys::DROP_BASE.wrapping_add(self.drop_seq));
+        self.apply(key, |d, s, c| {
+            if let Some((a, b)) = replaced {
+                *s = Selection::range(a, b);
+                ops::delete_selection(d, s, c);
+            }
+            let at = at.min(d.text.len());
+            s.collapse(at);
+            ops::insert_image(d, s, c, &alt, &url);
+        });
     }
 
     /// Insert an image construct `![alt](url)` at the caret (replacing any

@@ -430,11 +430,11 @@ fn image_explicit_size_can_grow_past_six_line_cap() {
 #[test]
 fn table_rows_grow_when_a_cell_wraps() {
     // first column narrow enough that "Bo `code`" wraps to two lines
-    let src = "| N | X |\n|---|---|\n| Bo `code` | 4 |\n| Cy | 28 |\n";
+    let src = "| N | X |\n|---|---|\n| Bo `a much longer code span` | 4 |\n| Cy | 28 |\n";
     let parsed = parse(src);
     let mut eng = LayoutEngine::new();
     let font = FontSpec::sans(14.0);
-    eng.with_block(src, &parsed, 0, 200.0, &font, None, |bl| {
+    eng.with_block(src, &parsed, 0, 160.0, &font, None, |bl| {
         assert!(!bl.table_row_y.is_empty(), "table rows measured");
         assert_eq!(bl.table_row_y.len(), 3, "header + 2 body rows");
         let lh = font.line_height;
@@ -445,5 +445,28 @@ fn table_rows_grow_when_a_cell_wraps() {
         // rows are stacked without overlap
         assert!(bl.table_row_y[1] >= bl.table_row_y[0] + lh - 0.01);
         assert!(bl.table_row_y[2] >= bl.table_row_y[1] + row1_h - 0.01);
+    });
+}
+
+#[test]
+fn inline_br_renders_a_line_break() {
+    let src = "a <br> b\n";
+    let parsed = parse(src);
+    let mut eng = LayoutEngine::new();
+    let font = FontSpec::sans(14.0);
+    eng.with_block(src, &parsed, 0, 400.0, &font, None, |bl| {
+        assert!(bl.display_text.contains('\n'), "display has a break: {:?}", bl.display_text);
+        assert_eq!(bl.layout.lines().count(), 2, "two visual lines: {:?}", bl.display_text);
+    });
+}
+
+#[test]
+fn blank_line_inside_list_item_is_a_paragraph_break() {
+    let src = "- multi\n\n  second para\n";
+    let parsed = parse(src);
+    let mut eng = LayoutEngine::new();
+    let font = FontSpec::sans(14.0);
+    eng.with_block(src, &parsed, 0, 400.0, &font, None, |bl| {
+        assert_eq!(bl.layout.lines().count(), 2, "two visual lines: {:?}", bl.display_text);
     });
 }

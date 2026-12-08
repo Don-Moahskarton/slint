@@ -1614,10 +1614,11 @@ pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: Mar
     let (s, e) = (sel.start(), sel.end());
     if s != e {
         // blocks intersecting the selection, snapshotted by RANGE START (not
-        // index): each in-loop refresh reparses, and an edit can merge/split
-        // later blocks, shifting indices. Blocks before the current edit
-        // point keep their ranges (the parser is left-to-right), and we apply
-        // last-to-first, so a saved start still identifies the block.
+        // index): edits are applied last-to-first and the context is refreshed ONCE
+        // after the loop (a per-block reparse made select-all+bold quadratic in
+        // the document size). Blocks before the current edit point keep their
+        // ranges (the parser is left-to-right), so a saved start still identifies
+        // the block, and the stale ctx is only ever read at offsets <= the edit.
         let mut brs: Vec<std::ops::Range<usize>> = Vec::new();
         let mut any_table = false;
         for b in &ctx.parsed.blocks {
@@ -1657,7 +1658,6 @@ pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: Mar
                         for (cs, ce) in cells.iter().rev() {
                             let (_, _, edits) = toggle_marker_range(doc, *cs, *ce, marker, kind, ctx);
                             all_edits.extend(edits);
-                            ctx.refresh(doc);
                         }
                         continue;
                     }
@@ -1682,7 +1682,6 @@ pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: Mar
                         }
                         let (_, _, edits) = toggle_marker_range(doc, ls, le2, marker, kind, ctx);
                         all_edits.extend(edits);
-                        ctx.refresh(doc);
                     }
                     continue;
                 }
@@ -1705,7 +1704,6 @@ pub fn toggle_marker(doc: &mut Doc, sel: &mut Selection, marker: &str, kind: Mar
                 }
                 let (_, _, edits) = toggle_marker_range(doc, bs, be, marker, kind, ctx);
                 all_edits.extend(edits);
-                ctx.refresh(doc);
             }
             sel.anchor = map_point(sel.anchor, &all_edits);
             sel.head = map_point(sel.head, &all_edits);

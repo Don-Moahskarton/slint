@@ -47,6 +47,7 @@ fn parley_family(family: &str) -> FontFamily<'static> {
 }
 
 /// A laid-out block ready for painting.
+#[derive(Clone)]
 pub struct BlockLayout {
     pub block_index: usize,
     /// The block's source start this layout was built for. Layouts are cached
@@ -176,6 +177,8 @@ pub struct LayoutEngine {
     /// shifts the ranges of all later blocks, so a position key would re-layout
     /// the whole document on every keystroke. Identical blocks share an entry.
     cache: std::collections::HashMap<CacheKey, CacheEntry>,
+    /// Cached per-cell layouts (content-keyed) for table row measurement.
+    cell_cache: std::collections::HashMap<(u64, u32, u32), BlockLayout>,
     /// Monotonic tick, for cheap pruning of stale entries.
     tick: u64,
     /// Number of cache misses (real layouts built) since creation — exposed
@@ -244,7 +247,7 @@ fn cache_key(
     block: &Block,
     width: f32,
     font: &FontSpec,
-    caret_key: Option<usize>,
+    _caret_key: Option<usize>,
 ) -> CacheKey {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -255,7 +258,7 @@ fn cache_key(
         h.finish(),
         width.to_bits(),
         font.size.to_bits(),
-        caret_key,
+        None, // caret does not affect conceal anymore — keep it out of the key
         parsed.block_link_hash.get(block_index).copied().unwrap_or(0),
     )
 }
@@ -274,6 +277,7 @@ impl LayoutEngine {
             fcx,
             lcx: LayoutContext::new(),
             cache: Default::default(),
+            cell_cache: Default::default(),
             tick: 0,
             cache_misses: 0,
         }
@@ -283,6 +287,7 @@ impl LayoutEngine {
     /// where all keys change anyway; per-block keys make this cheap to skip).
     pub fn invalidate(&mut self) {
         self.cache.clear();
+        self.cell_cache.clear();
     }
 
     /// Lay out one block. `caret` (global source offset) controls conceal/reveal.
@@ -302,7 +307,7 @@ impl LayoutEngine {
         self.tick += 1;
         if !self.cache.contains_key(&key) {
             self.cache_misses += 1;
-            let layout = build_block_layout(
+            let mut layout = build_block_layout(
                 &mut self.lcx,
                 &mut self.fcx,
                 src,
@@ -313,6 +318,15 @@ impl LayoutEngine {
                 caret,
                 &parsed.link_urls,
             );
+            // tables: rows grow when a cell wraps — measure row heights once
+            // here (cell layouts are cached, so this is cheap after the first
+            // time) and patch the cached entry's height + row offsets
+            if matches!(block.kind, BlockKind::Table { .. }) {
+                if let Some((h, ry)) = self.table_row_geometry(src, block, width, font) {
+                    layout.height = h;
+                    layout.table_row_y = ry;
+                }
+            }
             if self.cache.len() > 40_000 {
                 // bound memory: drop entries not used in the last 40k lookups
                 let t = self.tick;
@@ -323,6 +337,118 @@ impl LayoutEngine {
             self.cache.get_mut(&key).unwrap().tick = self.tick;
         }
         &self.cache.get(&key).unwrap().layout
+    }
+
+    /// Cached layout of one table cell at one width (keyed by content, not
+    /// position, so edits elsewhere in the table reuse it).
+    pub fn cell_layout(
+        &mut self,
+        src: &str,
+        block: &Block,
+        cell: &std::ops::Range<usize>,
+        width: f32,
+        font: &FontSpec,
+    ) -> BlockLayout {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        src[cell.clone()].hash(&mut h);
+        for m in &block.markers {
+            if m.range.start >= cell.start && m.range.end <= cell.end {
+                m.kind.hash(&mut h);
+                (m.range.start - cell.start).hash(&mut h);
+                (m.range.end - cell.start).hash(&mut h);
+            }
+        }
+        let key = (h.finish(), width.to_bits(), font.size.to_bits());
+        if let Some(bl) = self.cell_cache.get(&key) {
+            return bl.clone();
+        }
+        let cb = synth_cell_block(block, cell);
+        let bl = build_block_layout(
+            &mut self.lcx,
+            &mut self.fcx,
+            src,
+            &cb,
+            0,
+            width.max(20.0),
+            font,
+            None,
+            &Default::default(),
+        );
+        if self.cell_cache.len() > 20_000 {
+            self.cell_cache.clear();
+        }
+        self.cell_cache.insert(key, bl.clone());
+        bl
+    }
+
+    /// Measure a table block's grid: column widths (cells laid out unbounded,
+    /// then clamped to `width` like the view's `clamp_columns`) and per-row y
+    /// offsets / total height, where each row is as tall as its tallest cell.
+    /// Cells that fit their column skip the wrapped re-layout entirely.
+    fn table_row_geometry(
+        &mut self,
+        src: &str,
+        block: &Block,
+        width: f32,
+        font: &FontSpec,
+    ) -> Option<(f32, Vec<f32>)> {
+        let grid = crate::table::parse_table(src, block)?;
+        let char_w = font.size * 0.55;
+        let pad = char_w * 2.0;
+        let max_w = width.max(10.0);
+        let ncols = grid.ncols();
+        let mut col_w = vec![0f32; ncols];
+        for row in &grid.rows {
+            for (ci, cell) in row.iter().enumerate() {
+                let l = self.cell_layout(src, block, &cell.content, 100000.0, font);
+                let w = paint_runs_styled(&l, &synth_cell_block(block, &cell.content))
+                    .iter()
+                    .map(|r| r.x + r.w)
+                    .fold(0.0, f32::max);
+                col_w[ci] = col_w[ci].max(w + pad);
+            }
+        }
+        // clamp_columns (same rule as the view)
+        let total: f32 = col_w.iter().sum();
+        if total > max_w && total > 0.0 {
+            let min_w = 3.0 * char_w + pad;
+            let avail = max_w - min_w * (ncols.saturating_sub(1)) as f32;
+            if avail > min_w {
+                let scale = avail / (total - min_w * (ncols.saturating_sub(1)) as f32);
+                for w in col_w.iter_mut() {
+                    *w = min_w + (*w - min_w) * scale;
+                }
+            } else {
+                let w = (max_w / ncols as f32).max(10.0);
+                for x in col_w.iter_mut() {
+                    *x = w;
+                }
+            }
+        }
+        let mut row_y = Vec::with_capacity(grid.rows.len());
+        let mut acc = 0.0f32;
+        for row in &grid.rows {
+            let mut rh = font.line_height;
+            for (ci, cell) in row.iter().enumerate() {
+                let cw = (col_w.get(ci).copied().unwrap_or(80.0) - pad).max(20.0);
+                // unbounded width of the cell content: if it fits the column,
+                // the cell is one line tall — no wrapped re-layout needed
+                let l0 = self.cell_layout(src, block, &cell.content, 100000.0, font);
+                let w0 = paint_runs_styled(&l0, &synth_cell_block(block, &cell.content))
+                    .iter()
+                    .map(|r| r.x + r.w)
+                    .fold(0.0, f32::max);
+                if w0 <= cw {
+                    continue;
+                }
+                let l = self.cell_layout(src, block, &cell.content, cw, font);
+                rh = rh.max(l.height);
+            }
+            row_y.push(acc);
+            acc += rh;
+        }
+        Some((acc, row_y))
     }
 
     /// Lay out ONE table cell's content as a mini paragraph block (inline
@@ -339,7 +465,7 @@ impl LayoutEngine {
         f: impl FnOnce(&BlockLayout, &Block) -> R,
     ) -> R {
         let cb = synth_cell_block(block, cell);
-        let bl = self.build_cell(src, &cb, cell, width, font);
+        let bl = self.cell_layout(src, block, cell, width, font);
         f(&bl, &cb)
     }
 
@@ -608,6 +734,10 @@ pub fn paint_runs_styled(bl: &BlockLayout, block: &Block) -> Vec<RunGeom> {
                             style.footnote = sp.style.footnote.clone();
                         }
                         style.math |= sp.style.math;
+                        style.underline |= sp.style.underline;
+                        if sp.style.color.is_some() {
+                            style.color = sp.style.color;
+                        }
                     }
                 }
                 // heading base style
@@ -851,6 +981,21 @@ fn build_block_layout(
         }
         spaces >= 2
     };
+    // inline <br> tags: concealed as markup, but emit a real line break
+    let br_marks: Vec<std::ops::Range<usize>> = if matches!(block.kind, BlockKind::CodeBlock { .. }) {
+        Vec::new()
+    } else {
+        block
+            .markers
+            .iter()
+            .filter(|m| m.kind == MarkerKind::Html)
+            .map(|m| m.range.clone())
+            .filter(|r| {
+                let t = src[r.clone()].trim().to_ascii_lowercase();
+                t.starts_with("<br")
+            })
+            .collect()
+    };
     let mut i = bstart;
     while i < bend {
         // an image construct is replaced wholesale by an inline box
@@ -881,7 +1026,11 @@ fn build_block_layout(
                 if ch == "\r" && i + 1 < bend && bytes[i + 1] == b'\n' {
                     nl_len += 1;
                 }
-                if !soften || is_hard_break(i) || next_line_has_marker(i + nl_len) {
+                // a newline directly after another newline is a paragraph
+                // break — always a real line break, even inside lists/quotes
+                // (soft breaks elsewhere render as a single space)
+                let prev_is_nl = i > bstart && matches!(bytes[i - 1], b'\n' | b'\r');
+                if !soften || is_hard_break(i) || next_line_has_marker(i + nl_len) || prev_is_nl {
                     // keep the line break in the display text
                     for k in 0..nl_len {
                         src_to_disp[i + k - bstart] = display_text.len();
@@ -934,6 +1083,19 @@ fn build_block_layout(
             }
             display_text.push_str(ch);
             last_visible_end = i + ch_len;
+        } else if let Some(br) = br_marks.iter().find(|br| br.start == i) {
+            // hidden inline <br>: emit a real line break in the display text
+            let end = br.end.min(bend);
+            for k in i..end {
+                if k - bstart <= content_len {
+                    src_to_disp[k - bstart] = display_text.len();
+                }
+            }
+            disp_to_src.push(i - bstart);
+            display_text.push('\n');
+            last_visible_end = end;
+            i = end;
+            continue;
         } else {
             // hidden: map to the current display position (before next visible char)
             src_to_disp[i - bstart] = display_text.len();
@@ -1022,21 +1184,9 @@ fn build_block_layout(
     layout.break_all_lines(Some(width.max(10.0)));
 
     let height = layout.height();
-
-    // Tables: a cell whose content is wider than its column wraps, so a row
-    // is as tall as its tallest cell — the block height is the SUM of row
-    // heights, not lines * line_height (otherwise wrapped cells paint over
-    // the next row). Column widths are measured exactly like the view does
-    // (each cell laid out unbounded, then clamped to the layout width) so
-    // core and view agree on the grid.
-    let (height, table_row_y): (f32, Vec<f32>) = if matches!(block.kind, BlockKind::Table { .. }) {
-        match measure_table_rows(lcx, fcx, src, block, width, font) {
-            Some((h, ry)) => (h, ry),
-            None => (height, Vec::new()),
-        }
-    } else {
-        (height, Vec::new())
-    };
+    // Tables: row heights are measured by LayoutEngine::table_row_geometry
+    // (cached cell layouts) and patched into the block in layout_block.
+    let table_row_y: Vec<f32> = Vec::new();
 
     // resolve box positions from the laid-out lines
     let mut image_boxes: Vec<ImageBox> = Vec::with_capacity(pending_boxes.len());
@@ -1072,65 +1222,6 @@ fn build_block_layout(
         image_boxes,
         table_row_y,
     }
-}
-
-/// Measure a table block's grid: column widths (cells laid out unbounded,
-/// then clamped to `width` like the view's `clamp_columns`) and per-row y
-/// offsets / total height, where each row is as tall as its tallest cell.
-/// Returns None when the block does not parse as a table.
-fn measure_table_rows(
-    lcx: &mut LayoutContext<Brush>,
-    fcx: &mut FontContext,
-    src: &str,
-    block: &Block,
-    width: f32,
-    font: &FontSpec,
-) -> Option<(f32, Vec<f32>)> {
-    let grid = crate::table::parse_table(src, block)?;
-    let char_w = font.size * 0.55;
-    let pad = char_w * 2.0;
-    let max_w = width.max(10.0);
-    let ncols = grid.ncols();
-    let mut col_w = vec![0f32; ncols];
-    for row in &grid.rows {
-        for (ci, cell) in row.iter().enumerate() {
-            let cb = synth_cell_block(block, &cell.content);
-            let l = build_block_layout(lcx, fcx, src, &cb, 0, 100000.0, font, Some(cell.content.start), &Default::default());
-            let w = paint_runs_styled(&l, &cb).iter().map(|r| r.x + r.w).fold(0.0, f32::max);
-            col_w[ci] = col_w[ci].max(w + pad);
-        }
-    }
-    // clamp_columns (same rule as the view)
-    let total: f32 = col_w.iter().sum();
-    if total > max_w && total > 0.0 {
-        let min_w = 3.0 * char_w + pad;
-        let avail = max_w - min_w * (ncols.saturating_sub(1)) as f32;
-        if avail > min_w {
-            let scale = avail / (total - min_w * (ncols.saturating_sub(1)) as f32);
-            for w in col_w.iter_mut() {
-                *w = min_w + (*w - min_w) * scale;
-            }
-        } else {
-            let w = (max_w / ncols as f32).max(10.0);
-            for x in col_w.iter_mut() {
-                *x = w;
-            }
-        }
-    }
-    let mut row_y = Vec::with_capacity(grid.rows.len());
-    let mut acc = 0.0f32;
-    for row in &grid.rows {
-        let mut rh = font.line_height;
-        for (ci, cell) in row.iter().enumerate() {
-            let cb = synth_cell_block(block, &cell.content);
-            let cw = (col_w.get(ci).copied().unwrap_or(80.0) - pad).max(20.0);
-            let l = build_block_layout(lcx, fcx, src, &cb, 0, cw, font, Some(cell.content.start), &Default::default());
-            rh = rh.max(l.height);
-        }
-        row_y.push(acc);
-        acc += rh;
-    }
-    Some((acc, row_y))
 }
 
 fn utf8_len(b: u8) -> usize {
