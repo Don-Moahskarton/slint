@@ -35,8 +35,148 @@ enum HtmlTag {
     Close(String),
 }
 
+/// CSS named colors (the basic 16 + common extended names) -> rgb.
+fn named_color(name: &str) -> Option<(u8, u8, u8)> {
+    let n = name.trim().to_ascii_lowercase();
+    Some(match n.as_str() {
+        "black" => (0, 0, 0),
+        "white" => (255, 255, 255),
+        "red" => (255, 0, 0),
+        "green" => (0, 128, 0),
+        "lime" => (0, 255, 0),
+        "blue" => (0, 0, 255),
+        "yellow" => (255, 255, 0),
+        "cyan" | "aqua" => (0, 255, 255),
+        "magenta" | "fuchsia" => (255, 0, 255),
+        "gray" | "grey" => (128, 128, 128),
+        "silver" => (192, 192, 192),
+        "maroon" => (128, 0, 0),
+        "olive" => (128, 128, 0),
+        "navy" => (0, 0, 128),
+        "purple" => (128, 0, 128),
+        "teal" => (0, 128, 128),
+        "orange" => (255, 165, 0),
+        "pink" => (255, 192, 203),
+        "brown" => (165, 42, 42),
+        "gold" => (255, 215, 0),
+        "violet" => (238, 130, 238),
+        "indigo" => (75, 0, 130),
+        "coral" => (255, 127, 80),
+        "salmon" => (250, 128, 114),
+        "khaki" => (240, 230, 140),
+        "turquoise" => (64, 224, 208),
+        "skyblue" => (135, 206, 235),
+        "crimson" => (220, 20, 60),
+        "orchid" => (218, 112, 214),
+        "plum" => (221, 160, 221),
+        "tan" => (210, 180, 140),
+        "beige" => (245, 245, 220),
+        "ivory" => (255, 255, 240),
+        "lavender" => (230, 230, 250),
+        "mintcream" => (245, 255, 250),
+        "honeydew" => (240, 255, 240),
+        "azure" => (240, 255, 255),
+        "snow" => (255, 250, 250),
+        "linen" => (250, 240, 230),
+        "seashell" => (255, 245, 238),
+        "wheat" => (245, 222, 179),
+        "chocolate" => (210, 105, 30),
+        "firebrick" => (178, 34, 34),
+        "tomato" => (255, 99, 71),
+        "steelblue" => (70, 130, 180),
+        "royalblue" => (65, 105, 225),
+        "dodgerblue" => (30, 144, 255),
+        "deepskyblue" => (0, 191, 255),
+        "forestgreen" => (34, 139, 34),
+        "seagreen" => (46, 139, 87),
+        "darkgreen" => (0, 100, 0),
+        "darkblue" => (0, 0, 139),
+        "darkred" => (139, 0, 0),
+        "darkgray" | "darkgrey" => (169, 169, 169),
+        "lightgray" | "lightgrey" => (211, 211, 211),
+        "darkorange" => (255, 140, 0),
+        "goldenrod" => (218, 165, 32),
+        "hotpink" => (255, 105, 180),
+        "deeppink" => (255, 20, 147),
+        "mediumvioletred" => (199, 21, 133),
+        "palegreen" => (152, 251, 152),
+        "lightblue" => (173, 216, 230),
+        "lightgreen" => (144, 238, 144),
+        "lightyellow" => (255, 255, 224),
+        "lightcoral" => (240, 128, 128),
+        "lightsalmon" => (255, 160, 122),
+        "mediumseagreen" => (60, 179, 113),
+        "springgreen" => (0, 255, 127),
+        "lawngreen" => (124, 252, 0),
+        "chartreuse" => (127, 255, 0),
+        "greenyellow" => (173, 255, 47),
+        "yellowgreen" => (154, 205, 50),
+        "olivedrab" => (107, 142, 35),
+        "darkolivegreen" => (85, 107, 47),
+        "mediumaquamarine" => (102, 205, 170),
+        "aquamarine" => (127, 255, 212),
+        "cadetblue" => (95, 158, 160),
+        "cornflowerblue" => (100, 149, 237),
+        "mediumblue" => (0, 0, 205),
+        "midnightblue" => (25, 25, 112),
+        "slateblue" => (106, 90, 205),
+        "slategray" | "slategrey" => (112, 128, 144),
+        "darkslategray" | "darkslategrey" => (47, 79, 79),
+        "dimgray" | "dimgrey" => (105, 105, 105),
+        "whitesmoke" => (245, 245, 245),
+        "gainsboro" => (220, 220, 220),
+        "aliceblue" => (240, 248, 255),
+        "antiquewhite" => (250, 235, 215),
+        "bisque" => (255, 228, 196),
+        "blanchedalmond" => (255, 235, 205),
+        "blueviolet" => (138, 43, 226),
+        "burlywood" => (222, 184, 135),
+        "darkcyan" => (0, 139, 139),
+        "darkgoldenrod" => (184, 134, 11),
+        "darkkhaki" => (189, 183, 107),
+        "darkmagenta" => (139, 0, 139),
+        "darkorchid" => (153, 50, 204),
+        "darksalmon" => (233, 150, 122),
+        "darkseagreen" => (143, 188, 143),
+        "darkslateblue" => (72, 61, 139),
+        "darkturquoise" => (0, 206, 209),
+        "darkviolet" => (148, 0, 211),
+        "floralwhite" => (255, 250, 240),
+        "ghostwhite" => (248, 248, 255),
+        "lavenderblush" => (255, 240, 245),
+        "lemonchiffon" => (255, 250, 205),
+        "lightcyan" => (224, 255, 255),
+        "lightgoldenrodyellow" => (250, 250, 210),
+        "lightpink" => (255, 182, 193),
+        "lightseashell" => (255, 245, 238) ,
+        "lightskyblue" => (135, 206, 250),
+        "lightslategray" | "lightslategrey" => (119, 136, 153),
+        "lightsteelblue" => (176, 196, 222),
+        "limegreen" => (50, 205, 50),
+        "mediumpurple" => (147, 112, 219),
+        "mediumslateblue" => (123, 104, 238),
+        "mediumspringgreen" => (0, 250, 154),
+        "mediumturquoise" => (72, 209, 204),
+        "mistyrose" => (255, 228, 225),
+        "moccasin" => (255, 228, 181),
+        "navajowhite" => (255, 222, 173),
+        "oldlace" => (253, 245, 230),
+        "orangered" => (255, 69, 0),
+        "papayawhip" => (255, 239, 213),
+        "peachpuff" => (255, 218, 185),
+        "peru" => (205, 133, 63),
+        "powderblue" => (176, 224, 230),
+        "rosybrown" => (188, 143, 143),
+        "saddlebrown" => (139, 69, 19),
+        "sandybrown" => (244, 164, 96),
+        "thistle" => (216, 191, 216),
+        "transparent" => return None,
+        _ => return None,
+    })
+}
+
 /// Extract a text color from a tag's `style="...color:..."` attribute.
-/// Supports #rgb/#rrggbb and rgb(r,g,b); named colors are not resolved.
+/// Supports #rgb/#rrggbb, rgb(r,g,b) and the CSS named colors.
 fn html_style_color(tag: &str) -> Option<(u8, u8, u8)> {
     let t = tag.to_ascii_lowercase();
     let s = t.split("style").nth(1)?;
@@ -47,6 +187,11 @@ fn html_style_color(tag: &str) -> Option<(u8, u8, u8)> {
         let k = kv.next()?.trim();
         let v = kv.next()?.trim();
         if k == "color" {
+            // the value runs to the closing quote of the style attribute
+            let v = v.split(['"', '\'']).next().unwrap_or("").trim();
+            if let Some(c) = named_color(v) {
+                return Some(c);
+            }
             if let Some(h) = v.strip_prefix('#') {
                 let h = h.trim_end_matches(|c: char| !c.is_ascii_hexdigit());
                 let (r, g, b) = match h.len() {
@@ -957,16 +1102,38 @@ impl<'a> ParserState<'a> {
                 }
                 blank.lines = split_lines(src, blank.range.clone());
                 // a link reference definition line (`[label]: url`) is consumed
-                // by pulldown and lands here as a gap: conceal the whole line
-                if line_is_link_def(src, cursor, le_nl) {
+                // by pulldown and lands here as a gap: conceal the whole line.
+                // Test AFTER any quote/list prefix so `> [q]: url` is concealed
+                // too, and also conceal a title-only continuation line.
+                let content_start = prefix.range.end;
+                let mut next_cursor = le;
+                if line_is_link_def(src, content_start, le_nl) {
                     blank.markers.push(MarkerRange {
                         range: cursor..le_nl,
                         construct: cursor..le_nl,
                         kind: MarkerKind::LinkDef,
                     });
+                    // CommonMark: the optional title may sit on the next line
+                    let nle = line_end_of(src, le);
+                    let nle_nl = if nle > le && src.as_bytes()[nle - 1] == b'\n' { nle - 1 } else { nle };
+                    if line_is_link_def_title(src, le, nle_nl) {
+                        blocks.push(Block {
+                            range: le..nle,
+                            kind: BlockKind::Blank,
+                            containers: blank.containers.clone(),
+                            lines: split_lines(src, le..nle),
+                            inlines: Vec::new(),
+                            markers: vec![MarkerRange {
+                                range: le..nle_nl,
+                                construct: le..nle_nl,
+                                kind: MarkerKind::LinkDef,
+                            }],
+                        });
+                        next_cursor = nle;
+                    }
                 }
                 blocks.push(blank);
-                cursor = le;
+                cursor = next_cursor;
             }
             b.range = start..end.max(start);
             b.lines = split_lines(src, b.range.clone());

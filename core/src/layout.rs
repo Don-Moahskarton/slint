@@ -1053,8 +1053,12 @@ fn build_block_layout(
             }
             // HTML entity (`&amp;`, `&#169;`, `&#xA9;`): decode into a single
             // display char; all entity bytes map to that display position.
-            // Code blocks are exempt — entities there are literal text.
-            if bytes[i] == b'&' && !matches!(block.kind, BlockKind::CodeBlock { .. }) {
+            // Code blocks AND code spans are exempt — entities are literal there.
+            let in_code_span = block
+                .markers
+                .iter()
+                .any(|m| m.kind == MarkerKind::Code && m.construct.start < i && i < m.construct.end);
+            if bytes[i] == b'&' && !in_code_span && !matches!(block.kind, BlockKind::CodeBlock { .. }) {
                 if let Some((decoded, elen)) = crate::model::decode_entity(src, i, bend) {
                     // disp_to_src is indexed by DISPLAY BYTE: push one entry per
                     // emitted byte (the decoded char may itself be multibyte)

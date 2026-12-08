@@ -798,3 +798,89 @@ fn tab_after_list_marker_is_prefix_not_content() {
     let conceal = all_conceal_ranges(b, src);
     assert_eq!(conceal, vec![0..3], "whole '- \t' prefix concealed: {conceal:?}");
 }
+
+#[test]
+fn backtick_run_with_backtick_in_info_is_not_a_fence() {
+    // CommonMark: a backtick fence's info string may not contain a backtick —
+    // "````x````" and "``` `x`" are paragraphs with code spans, not fences
+    for src in ["````x````\n", "``` `x`\n", "```` ````\n"] {
+        let doc = parse(src);
+        assert!(
+            matches!(doc.blocks[0].kind, BlockKind::Paragraph),
+            "not a code block: {src:?} -> {:?}", doc.blocks[0].kind
+        );
+        // the code span content is visible
+        let c = all_conceal_ranges(&doc.blocks[0], src);
+        assert!(c.iter().all(|r| !(r.start == 0 && r.end >= src.len() - 1)), "whole line not concealed: {c:?}");
+    }
+    // a real fence still works
+    let doc = parse("```rust\nx\n```\n");
+    assert!(matches!(doc.blocks[0].kind, BlockKind::CodeBlock { .. }));
+}
+
+#[test]
+fn html_block_conceals_only_real_tags() {
+    // raw text with `<` that is not a tag must stay visible inside HTML blocks
+    let src = "<script>\nvar a = 1 < 2 && *b*;\nif (a<b) x();\n</script>\n";
+    let doc = parse(src);
+    let b = &doc.blocks[0];
+    assert!(matches!(b.kind, BlockKind::Html));
+    let c = all_conceal_ranges(b, src);
+    // "var a = 1 " and "if (a" are visible: no conceal range covers them
+    let va = src.find("var a = 1").unwrap();
+    assert!(!c.iter().any(|r| r.start <= va && va + 5 < r.end), "text after < concealed: {c:?}");
+    let ifx = src.find("if (a").unwrap();
+    assert!(!c.iter().any(|r| r.start <= ifx && ifx + 4 < r.end), "'if (a' concealed: {c:?}");
+    // but the real tags are concealed
+    let script = src.find("<script>").unwrap();
+    assert!(c.iter().any(|r| r.start == script && r.end == script + 8), "open tag concealed: {c:?}");
+}
+
+#[test]
+fn entities_stay_literal_inside_code_spans() {
+    use slint_markdown_core::layout::{FontSpec, LayoutEngine};
+    let src = "`&amp;` and &amp;\n";
+    let doc = parse(src);
+    let mut eng = LayoutEngine::new();
+    let font = FontSpec::sans(14.0);
+    eng.with_block(src, &doc, 0, 400.0, &font, None, |bl| {
+        // code span shows literal &amp;, text shows decoded &
+        assert!(bl.display_text.contains("&amp;"), "code keeps entity literal: {:?}", bl.display_text);
+        let amp = src.find("&amp;\n").unwrap();
+        assert!(bl.display_text.contains('&'), "text decodes entity: {:?}", bl.display_text);
+        let _ = amp;
+    });
+}
+
+#[test]
+fn link_def_in_quote_and_title_on_next_line_are_concealed() {
+    let src = "[x]: https://x.org\n  \"the title\"\n\nuse [x]\n\n> [q]: https://q.org\n> see [q]\n";
+    let doc = parse(src);
+    for b in &doc.blocks {
+        let c = all_conceal_ranges(b, src);
+        let bt = &src[b.range.clone()];
+        if bt.contains("the title") || bt.contains("[q]:") {
+            // whole line concealed -> no visible runs
+            let le = b.range.end.min(src.len());
+            let mut covered = b.range.start;
+            for r in &c {
+                if r.end <= b.range.start || r.start >= le { continue; }
+                covered = covered.max(r.end);
+            }
+            assert!(covered >= le - 1 || c.is_empty() && bt.trim().is_empty(), "def line fully concealed: {bt:?} {c:?}");
+            assert!(c.iter().any(|r| r.start <= b.range.start), "conceal from line start: {c:?}");
+        }
+    }
+}
+
+#[test]
+fn named_css_colors_in_span_style() {
+    use slint_markdown_core::parse::parse;
+    // red via name, green via hex — both must style the run
+    let src = "<span style=\"color:red\">r</span> <span style=\"color:#00c000\">g</span>\n";
+    let doc = parse(src);
+    let b = &doc.blocks[0];
+    let colors: Vec<_> = b.inlines.iter().filter_map(|sp| sp.style.color).collect();
+    assert!(colors.contains(&(255, 0, 0)), "named red resolved: {colors:?}");
+    assert!(colors.contains(&(0, 192, 0)), "hex green resolved: {colors:?}");
+}

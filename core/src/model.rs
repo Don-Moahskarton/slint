@@ -151,6 +151,34 @@ pub fn line_is_link_def(src: &str, start: usize, end_no_nl: usize) -> bool {
     i < end_no_nl
 }
 
+/// True when the line `start..end_no_nl` is ONLY a link-def title: a quoted
+/// string (`"..."`, `'...'`) or parenthesized (`(...)`), optionally indented.
+/// CommonMark allows the title of `[label]: url "title"` to move to this line.
+pub fn line_is_link_def_title(src: &str, start: usize, end_no_nl: usize) -> bool {
+    let b = src.as_bytes();
+    let mut i = start;
+    let mut spaces = 0;
+    while i < end_no_nl && b[i] == b' ' && spaces < 3 {
+        i += 1;
+        spaces += 1;
+    }
+    if i >= end_no_nl {
+        return false;
+    }
+    let open = b[i];
+    let close = match open {
+        b'"' => b'"',
+        b'\'' => b'\'',
+        b'(' => b')',
+        _ => return false,
+    };
+    let mut j = end_no_nl;
+    while j > i && (b[j - 1] == b' ' || b[j - 1] == b'\t' || b[j - 1] == b'\r') {
+        j -= 1;
+    }
+    j > i + 1 && b[j - 1] == close
+}
+
 /// Content start of a footnote-definition line: past the whole `[^label]: `
 /// prefix. The label itself renders (as a jump-back link), but the caret
 /// must not land inside it — typing there would corrupt the label.
@@ -230,6 +258,12 @@ pub fn scan_line_prefix(src: &str, line_start: usize, line_end: usize) -> LinePr
                 let mut info_end = end;
                 while info_end > info_start && (bytes[info_end - 1] == b'\n' || bytes[info_end - 1] == b'\r' || bytes[info_end - 1] == b' ') {
                     info_end -= 1;
+                }
+                // CommonMark: the info string of a BACKTICK fence may not
+                // contain a backtick — "``` `x`" is a paragraph with a code
+                // span, not a fence. Tilde fences allow any info string.
+                if fence_char == b'`' && src[info_start..info_end].contains('`') {
+                    break;
                 }
                 let lang = src[info_start..info_end].trim().to_string();
                 tokens.push(PrefixToken::Fence { range: run_start..info_end, lang });
@@ -939,15 +973,21 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
             let b = src.as_bytes();
             let mut i = m.range.start;
             while i < m.range.end {
-                if b[i] == b'<' {
-                    let mut j = i + 1;
-                    while j < m.range.end && b[j] != b'>' && !is_nl(b[j]) {
-                        j += 1;
-                    }
-                    if j < m.range.end {
-                        out.push(i..j + 1);
-                        i = j + 1;
-                        continue;
+                if b[i] == b'<' && i + 1 < m.range.end {
+                    // only a real tag start counts: `<` + letter, `/`, `!`, `?`.
+                    // `< 2 && *b*;` in a <script> block is raw text, not a tag
+                    let nx = b[i + 1];
+                    let tag_start = nx.is_ascii_alphabetic() || nx == b'/' || nx == b'!' || nx == b'?';
+                    if tag_start {
+                        let mut j = i + 1;
+                        while j < m.range.end && b[j] != b'>' && !is_nl(b[j]) {
+                            j += 1;
+                        }
+                        if j < m.range.end {
+                            out.push(i..j + 1);
+                            i = j + 1;
+                            continue;
+                        }
                     }
                 }
                 i += 1;
