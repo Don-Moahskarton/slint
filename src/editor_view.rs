@@ -1550,7 +1550,7 @@ impl Controller {
                     let box_w = font.size * 0.9;
                     let bx = mx - box_w - 3.0;
                     let by = my + (mh - box_w) / 2.0;
-                    if x >= bx - 4.0 && x <= mx && y >= by - 3.0 && y <= by + box_w + 3.0 {
+                    if x >= bx - 4.0 && x <= mx + 2.0 && y >= by - 3.0 && y <= by + box_w + 3.0 {
                         return Some(mrange.start);
                     }
                 }
