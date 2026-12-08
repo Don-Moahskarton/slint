@@ -644,6 +644,14 @@ fn split_inline_markers(src: &str, block: &Block, at: usize) -> (String, String)
 
 /// Structure-aware Enter (docs/plan.md §3: structure-aware Enter for
 /// lists/quotes/tables/fences).
+/// Newlines needed at `at` to create a paragraph break (exactly one blank
+/// line between the halves): 2 normally, but only 1 when a newline already
+/// follows the split point (caret at a line end) — otherwise unmerged blank
+/// blocks would render two gaps for one Enter.
+fn para_break_nl(src: &str, at: usize) -> &'static str {
+    if src.as_bytes().get(at) == Some(&b'\n') { "\n" } else { "\n\n" }
+}
+
 pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     delete_selection(doc, sel, ctx);
     let caret = sel.head;
@@ -786,8 +794,9 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                         // Enter at the very start of a setext title: break off
                         // an empty paragraph above the heading — never emit a
                         // stray one-character underline
-                        doc.insert(at, &format!("{close_ins}\n\n{open_ins}"));
-                        sel.collapse(at + close_ins.len() + 2 + open_ins.len());
+                        let nl = para_break_nl(&ctx.src, at);
+                        doc.insert(at, &format!("{close_ins}{nl}{open_ins}"));
+                        sel.collapse(at + close_ins.len() + nl.len() + open_ins.len());
                         ctx.refresh(doc);
                         return;
                     }
@@ -806,10 +815,10 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 }
             } else if caret >= le {
                 // Enter at the END of a heading ends it: the new line is a
-                // PARAGRAPH — a paragraph break needs a blank line, so insert
-                // two newlines (the renderer collapses runs of blank lines)
-                doc.insert(at, &format!("{close_ins}\n\n{open_ins}"));
-                sel.collapse(at + close_ins.len() + 2 + open_ins.len());
+                // PARAGRAPH — a paragraph break needs exactly one blank line
+                let nl = para_break_nl(&ctx.src, at);
+                doc.insert(at, &format!("{close_ins}{nl}{open_ins}"));
+                sel.collapse(at + close_ins.len() + nl.len() + open_ins.len());
             } else {
                 // Enter in the MIDDLE (or at the start) of a heading splits it
                 // into TWO headings of the same level (Typora behavior)
@@ -951,11 +960,10 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 sel.collapse(at + 1);
             } else {
                 // plain paragraph content: Enter starts a NEW PARAGRAPH,
-                // which in Markdown source is a blank line — insert two
-                // newlines so the rendered view shows a paragraph break,
-                // not a soft continuation
-                doc.insert(at, &format!("{close_ins}\n\n{open_ins}"));
-                sel.collapse(at + close_ins.len() + 2 + open_ins.len());
+                // which in Markdown source is exactly one blank line
+                let nl = para_break_nl(&ctx.src, at);
+                doc.insert(at, &format!("{close_ins}{nl}{open_ins}"));
+                sel.collapse(at + close_ins.len() + nl.len() + open_ins.len());
             }
         }
     }

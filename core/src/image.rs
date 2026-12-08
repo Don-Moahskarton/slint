@@ -49,6 +49,9 @@ pub fn split_size_suffix(raw: &str) -> (&str, Option<(f32, f32)>) {
 pub fn image_box_size_sized(url: &str, explicit: Option<(f32, f32)>, max_w: f32, max_h: f32) -> (f32, f32) {
     if let Some((ew, eh)) = explicit {
         if ew > 0.0 && eh > 0.0 {
+            // explicit size: honored exactly — shrunk only when it exceeds
+            // the layout bounds, never enlarged (the raised max_h in the
+            // layout is what lets a resize drag grow past the old 6-line cap)
             let scale = (max_w / ew).min(max_h / eh).min(1.0);
             return (ew * scale, eh * scale);
         }

@@ -731,7 +731,7 @@ fn build_block_layout(
                     })
                     .and_then(|r| crate::image::split_size_suffix(r).1)
                 };
-                let max_h = font.size * 1.35 * 6.0;
+                let max_h = font.size * 1.35 * 40.0;
                 let (w, h) = crate::image::image_box_size_sized(&url, explicit, width.max(10.0), max_h);
                 img_constructs.push((construct.clone(), url, w, h));
             }
@@ -750,7 +750,7 @@ fn build_block_layout(
                         (None, Some(h)) => Some((0.0, h)),
                         _ => suffix,
                     };
-                    let max_h = font.size * 1.35 * 6.0;
+                    let max_h = font.size * 1.35 * 40.0;
                     let (bw, bh) = crate::image::image_box_size_sized(u, explicit, width.max(10.0), max_h);
                     img_constructs.push((m.range.clone(), u.to_string(), bw, bh));
                 }

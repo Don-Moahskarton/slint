@@ -1414,17 +1414,39 @@ fn enter_in_paragraph_makes_real_paragraph_break() {
     // caret at end of "first para": Enter -> blank line -> new paragraph
     ed.sel = Selection::caret(10);
     ed.newline();
-    assert_eq!(ed.source(), "first para\n\n\nsecond line soft\n");
-    // caret lands on the middle blank line (the new empty paragraph)
-    assert_eq!(ed.sel.head, 12);
+    // exactly ONE blank line (the existing newline counts as the line end)
+    assert_eq!(ed.source(), "first para\n\nsecond line soft\n");
+    // caret lands on the new empty paragraph line (the blank line)
+    assert_eq!(ed.sel.head, 11);
 }
 
 #[test]
-fn consecutive_blank_lines_collapse_to_one_gap() {
+fn consecutive_blank_lines_stay_separate_blocks() {
+    // WYSIWYG parity (Word/Typora): each Enter on an empty line must visibly
+    // add another empty line, so blank lines are NOT merged into one block.
     let p = slint_markdown_core::parse::parse("a\n\n\n\nb\n");
     let blanks = p.blocks.iter().filter(|b| matches!(b.kind, slint_markdown_core::model::BlockKind::Blank)).count();
-    assert_eq!(blanks, 1, "runs of blank lines merge into one block");
-    assert_eq!(p.blocks.len(), 3); // para, blank, para
+    assert_eq!(blanks, 3, "each blank line is its own block: {:?}", p.blocks.iter().map(|b| b.range.clone()).collect::<Vec<_>>());
+    assert_eq!(p.blocks.len(), 5); // para, blank x3, para
+
+    // pressing Enter repeatedly at the end of a paragraph keeps adding lines
+    let mut ed = Editor::new("hello\n");
+    ed.sel = Selection::caret(5);
+    ed.newline();
+    assert_eq!(ed.source(), "hello\n\n"); // one blank line, not two
+    assert_eq!(ed.sel.head, 6);
+    ed.newline();
+    assert_eq!(ed.source(), "hello\n\n\n"); // second Enter adds a second line
+    assert_eq!(ed.sel.head, 7);
+    ed.newline();
+    assert_eq!(ed.source(), "hello\n\n\n\n");
+    assert_eq!(ed.sel.head, 8);
+    // and the caret block index advances each time (visible new line)
+    let p2 = slint_markdown_core::parse::parse(&ed.source());
+    let bi = p2.block_index_for_offset(ed.sel.head);
+    assert_eq!(bi, 3, "caret on the last blank block");
+    while ed.undo() {}
+    assert_eq!(ed.source(), "hello\n");
 }
 
 #[test]

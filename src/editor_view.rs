@@ -1702,8 +1702,12 @@ impl Controller {
                         is_img && m.construct.start <= src_off && src_off <= m.construct.end
                     })
                     .map(|m| m.construct.clone());
+                // the handle only engages when this image is already selected
+                // (a click on an unselected image selects it instead)
                 if let Some(cr) = cr {
-                    return Some((cr, im.w, im.h));
+                    if self.ed.sel.start() == cr.start && self.ed.sel.end() == cr.end {
+                        return Some((cr, im.w, im.h));
+                    }
                 }
             }
             None

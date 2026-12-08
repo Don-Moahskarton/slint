@@ -400,3 +400,29 @@ fn vertical_movement_advances_monotonically_across_blocks() {
     }
     assert_eq!(*trace2.last().unwrap(), 0);
 }
+
+#[test]
+fn image_explicit_size_can_grow_past_six_line_cap() {
+    // regression: the layout used to clamp image boxes to 6 text lines
+    // (~113px at 14pt), so the resize handle could not grow an image past
+    // that. Explicit sizes are now honored up to 40 lines.
+    let src = "x <img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAYAAABr5z2BAAAAGElEQVR4nGM4ISf3nxLMMGrAqAFyw8IAAFUgglAG7nCgAAAAAElFTkSuQmCC\" width=\"346\" height=\"260\"> y\n";
+    let parsed = parse(src);
+    let mut eng = LayoutEngine::new();
+    let font = FontSpec::sans(14.0);
+    let pi = parsed.blocks.iter().position(|b| b.range.start == 0).unwrap();
+    eng.with_block(src, &parsed, pi, 894.0, &font, None, |bl| {
+        assert_eq!(bl.image_boxes.len(), 1);
+        let im = &bl.image_boxes[0];
+        assert!((im.w - 346.0).abs() < 1.0, "width honored: {}", im.w);
+        assert!((im.h - 260.0).abs() < 1.0, "height honored (past the old 6-line cap of ~113px): {}", im.h);
+    });
+    // and a huge explicit size still shrinks to the layout bounds
+    let src2 = "x <img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAMCAYAAABr5z2BAAAAGElEQVR4nGM4ISf3nxLMMGrAqAFyw8IAAFUgglAG7nCgAAAAAElFTkSuQmCC\" width=\"5000\" height=\"4000\"> y\n";
+    let parsed2 = parse(src2);
+    eng.with_block(src2, &parsed2, pi, 894.0, &font, None, |bl| {
+        let im = &bl.image_boxes[0];
+        assert!(im.w <= 894.0 + 0.5, "width clamped to block: {}", im.w);
+        assert!(im.h <= 14.0 * 1.35 * 40.0 + 0.5, "height clamped to 40 lines: {}", im.h);
+    });
+}

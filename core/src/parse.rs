@@ -1024,27 +1024,11 @@ impl<'a> ParserState<'a> {
                 markers: Vec::new(),
             });
         }
-        // Markdown renders any run of blank lines as a single paragraph gap:
-        // merge consecutive Blank blocks that have the same containers
-        // (e.g. plain blanks, or blank lines inside the same quote)
-        {
-            let mut merged: Vec<Block> = Vec::with_capacity(blocks.len());
-            for b in blocks {
-                if matches!(b.kind, BlockKind::Blank)
-                    && matches!(merged.last().map(|p| &p.kind), Some(BlockKind::Blank))
-                    && merged.last().unwrap().containers == b.containers
-                {
-                    let last = merged.last_mut().unwrap();
-                    last.range.end = b.range.end;
-                    last.lines.extend(b.lines);
-                    last.markers.extend(b.markers);
-                    last.inlines.extend(b.inlines);
-                } else {
-                    merged.push(b);
-                }
-            }
-            blocks = merged;
-        }
+        // NOTE: consecutive Blank blocks are deliberately NOT merged.
+        // Semantically Markdown collapses a run of blank lines into one
+        // paragraph gap, but in a WYSIWYG editor each Enter on an empty line
+        // must visibly create another empty line (Word/Typora behavior), so
+        // every blank source line stays its own block with its own gap.
         // footnote definitions render in a section at the END of the
         // document (Typora/web-editor behavior), not at their source position
         if blocks.iter().any(|b| matches!(b.kind, BlockKind::FootnoteDef { .. })) {
