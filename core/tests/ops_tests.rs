@@ -579,7 +579,14 @@ fn table_tab_navigates_cells() {
     let src2 = "para\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
     let a2 = src2.find("a |").unwrap();
     let (_, sel5) = run(src2, a2, |e| e.table_tab(true));
-    assert_eq!(sel5.head, "para\n\n".len(), "caret exits to the end of the paragraph above");
+    // caret exits to the end of the paragraph above — NOT to the blank
+    // separator's end (== table start), which would render inside the table
+    assert_eq!(sel5.head, "para\n".len(), "caret exits to the end of the paragraph above");
+    // two blank lines above the table: still the paragraph, never the table
+    let src3 = "para\n\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+    let a3 = src3.find("a |").unwrap();
+    let (_, sel6) = run(src3, a3, |e| e.table_tab(true));
+    assert_eq!(sel6.head, "para\n".len());
     // tab past last cell appends a row
     let (s5, _) = run(src, src.find("2").unwrap(), |e| e.table_tab(false));
     assert_eq!(s5.lines().count(), 4);

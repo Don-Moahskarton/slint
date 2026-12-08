@@ -3328,8 +3328,21 @@ pub fn table_move_cell(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: 
         // caret to the end of the previous block, or the table's start when
         // the table is the first block
         if bi > 0 {
-            let prev = &ctx.parsed.blocks[bi - 1];
-            sel.collapse(prev.range.end);
+            // Walk back over blank separator blocks: a blank block's end
+            // equals the table's start, and landing exactly on that offset
+            // would render the caret inside the first cell instead of the
+            // preceding content block.
+            let mut j = bi - 1;
+            while j > 0 {
+                let p = &ctx.parsed.blocks[j];
+                if !ctx.src[p.range.start..p.range.end].trim().is_empty() {
+                    break;
+                }
+                j -= 1;
+            }
+            let prev = &ctx.parsed.blocks[j];
+            let target = prev.range.end.min(block.range.start.saturating_sub(1).max(prev.range.start));
+            sel.collapse(target);
         } else {
             sel.collapse(block.range.start);
         }
