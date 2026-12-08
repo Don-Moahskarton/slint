@@ -114,15 +114,53 @@ impl BlockLayout {
         self.to_src(cursor.index(), block_start)
     }
 
-    /// Visual line index containing display offset `disp`.
+    /// Visual line index containing display offset `disp`. A caret at the
+    /// START of a visual line belongs to that line, not the previous one
+    /// (line ranges are contiguous: line i's end == line i+1's start), so the
+    /// test is half-open; only the very end of the layout falls through to the
+    /// last line.
     pub fn line_index_of_disp(&self, disp: usize) -> usize {
+        let nlines = self.layout.lines().count();
         for (i, line) in self.layout.lines().enumerate() {
             let r = line.text_range();
-            if disp >= r.start && disp <= r.end {
+            if disp >= r.start && disp < r.end {
                 return i;
             }
         }
-        self.layout.len().saturating_sub(1)
+        if disp >= self.layout.len() {
+            return nlines.saturating_sub(1);
+        }
+        // fell between lines (shouldn't happen): last line starting at or before disp
+        self.layout
+            .lines()
+            .enumerate()
+            .rev()
+            .find(|(_, l)| l.text_range().start <= disp)
+            .map(|(i, _)| i)
+            .unwrap_or(0)
+    }
+
+    /// Number of visual lines in this block layout.
+    pub fn line_count(&self) -> usize {
+        self.layout.lines().count()
+    }
+
+    /// Snap a block-relative SOURCE offset that lies inside (or at the
+    /// trailing/leading edge of) a concealed run to the visible side:
+    /// `forward` picks the run's end (first visible byte after a prefix,
+    /// used by Home and down-moves), otherwise the run's start (last visible
+    /// byte before a trailing concealed run, used by End and up-moves).
+    pub fn snap_src_visible(&self, rel: usize, forward: bool) -> usize {
+        for r in &self.conceal {
+            if forward {
+                if r.start <= rel && rel < r.end {
+                    return r.end;
+                }
+            } else if r.start < rel && rel <= r.end {
+                return r.start;
+            }
+        }
+        rel
     }
 }
 
@@ -1055,19 +1093,22 @@ pub fn move_vertical(
     let disp = bl.to_disp(off, bstart);
     let cur = Cursor::from_byte_index(&bl.layout, disp, parley::Affinity::Downstream);
     let bb = cur.geometry(&bl.layout, bl.width);
-    let x = ((bb.x0 + bb.x1) / 2.0) as f32;
+    // bb.x0 is the caret's x; bb.x1 is NOT the caret's right edge (parley
+    // returns an extended box), so the midpoint would skew the target column
+    let x = bb.x0 as f32;
     let line_idx = bl.line_index_of_disp(disp);
 
+    let nlines = bl.line_count();
     let target: Option<(usize, usize)> = if dir_up {
         if line_idx > 0 {
             Some((bi, line_idx - 1))
         } else if bi > 0 {
             let prev = layouts[bi - 1];
-            Some((bi - 1, prev.layout.len().saturating_sub(1).max(0)))
+            Some((bi - 1, prev.line_count().saturating_sub(1)))
         } else {
             None
         }
-    } else if line_idx + 1 < bl.layout.len() {
+    } else if line_idx + 1 < nlines {
         Some((bi, line_idx + 1))
     } else if bi + 1 < layouts.len() {
         Some((bi + 1, 0))
@@ -1076,9 +1117,17 @@ pub fn move_vertical(
     };
 
     let Some((tbi, tline)) = target else {
-        // at document edge: go to start/end of doc
+        // at document edge: go to start/end of doc (snapped to the first
+        // visible byte at the top, so e.g. a leading "# " is skipped)
         if dir_up {
-            sel.collapse(0);
+            let bl0 = layouts[0];
+            let mut rel = 0;
+            for r in &bl0.conceal {
+                if r.start <= rel && rel < r.end {
+                    rel = r.end;
+                }
+            }
+            sel.collapse(blocks[0].range.start + rel);
         } else {
             sel.collapse(src.len());
         }
@@ -1091,14 +1140,18 @@ pub fn move_vertical(
     };
 
     let tl = layouts[tbi];
-    let new_off = if tl.layout.len() == 0 {
+    let new_off = if tl.line_count() == 0 || tl.layout.len() == 0 {
         // empty block (e.g. blank line): caret goes to its start
         blocks[tbi].range.start
     } else {
         let Some(tm) = tl.layout.get(tline).map(|l| l.metrics().clone()) else { return };
         let y_local = (tm.block_min_coord + tm.block_max_coord) / 2.0;
         let hit = Cursor::from_point(&tl.layout, x, y_local);
-        tl.to_src(hit.index(), blocks[tbi].range.start)
+        // never land inside a concealed run (table pipes, fence backticks,
+        // list markers): snap to the visible edge past it
+        let off = tl.to_src(hit.index(), blocks[tbi].range.start);
+        let rel = off.saturating_sub(blocks[tbi].range.start);
+        blocks[tbi].range.start + tl.snap_src_visible(rel, true)
     };
     sel.head = new_off;
     if !select {
@@ -1107,7 +1160,7 @@ pub fn move_vertical(
 }
 
 /// Move to the start of the visual line containing the caret.
-pub fn move_visual_line_start(layouts: &[&BlockLayout], blocks: &[Block], sel: &mut Selection, select: bool) {
+pub fn move_visual_line_start(layouts: &[&BlockLayout], blocks: &[Block], src: &str, sel: &mut Selection, select: bool) {
     let off = sel.head;
     let bi = blocks.iter().position(|b| b.contains_caret(off)).unwrap_or(blocks.len() - 1);
     let bl = layouts[bi];
@@ -1115,7 +1168,20 @@ pub fn move_visual_line_start(layouts: &[&BlockLayout], blocks: &[Block], sel: &
     let line_idx = bl.line_index_of_disp(disp);
     let Some(line) = bl.layout.get(line_idx) else { return };
     let start_disp = line.text_range().start;
-    let new_off = bl.to_src(start_disp, blocks[bi].range.start);
+    // skip a concealed line prefix (heading #s, list marker, quote >,
+    // footnote `[^label]: `, table leading pipe): Home lands on the first
+    // visible byte of the visual line
+    let off0 = bl.to_src(start_disp, blocks[bi].range.start);
+    let rel0 = off0.saturating_sub(blocks[bi].range.start);
+    let mut new_off = blocks[bi].range.start + bl.snap_src_visible(rel0, true);
+    // footnote definition: Home lands past the whole `[^label]: ` prefix
+    // (the label renders but is not typeable)
+    if line_idx == 0 {
+        let line = blocks[bi].lines.first().cloned().unwrap_or(blocks[bi].range.clone());
+        if let Some(cs) = crate::model::footnote_def_content_start(src, &blocks[bi], &line) {
+            new_off = new_off.max(cs);
+        }
+    }
     sel.head = new_off;
     if !select {
         sel.anchor = new_off;
@@ -1136,7 +1202,11 @@ pub fn move_visual_line_end(layouts: &[&BlockLayout], blocks: &[Block], sel: &mu
     if end_disp > tr.start && bl.display_text.as_bytes().get(end_disp - 1) == Some(&b'\n') {
         end_disp -= 1;
     }
-    let new_off = bl.to_src(end_disp, blocks[bi].range.start);
+    // a concealed run at the line end (table trailing pipe, fence backticks)
+    // is skipped: End lands on the last visible byte
+    let off1 = bl.to_src(end_disp, blocks[bi].range.start);
+    let rel1 = off1.saturating_sub(blocks[bi].range.start);
+    let new_off = blocks[bi].range.start + bl.snap_src_visible(rel1, false);
     sel.head = new_off;
     if !select {
         sel.anchor = new_off;

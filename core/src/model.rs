@@ -151,6 +151,36 @@ pub fn line_is_link_def(src: &str, start: usize, end_no_nl: usize) -> bool {
     i < end_no_nl
 }
 
+/// Content start of a footnote-definition line: past the whole `[^label]: `
+/// prefix. The label itself renders (as a jump-back link), but the caret
+/// must not land inside it — typing there would corrupt the label.
+pub fn footnote_def_content_start(src: &str, block: &Block, line: &ByteRange) -> Option<usize> {
+    if !matches!(block.kind, BlockKind::FootnoteDef { .. }) {
+        return None;
+    }
+    let b = src.as_bytes();
+    let mut le = line.end.min(src.len());
+    if le > line.start && b[le - 1] == b'\n' {
+        le -= 1;
+        if le > line.start && b[le - 1] == b'\r' {
+            le -= 1;
+        }
+    }
+    let mut end = line.start;
+    for m in &block.markers {
+        if m.kind == MarkerKind::Footnote && m.range.start >= line.start && m.range.end <= le + 1 {
+            end = end.max(m.range.end);
+        }
+    }
+    if end <= line.start {
+        return None;
+    }
+    while end < le && matches!(b.get(end), Some(b' ') | Some(b'\t')) {
+        end += 1;
+    }
+    Some(end)
+}
+
 pub fn scan_line_prefix(src: &str, line_start: usize, line_end: usize) -> LinePrefix {
     let bytes = src.as_bytes();
     let end = line_end.min(src.len());

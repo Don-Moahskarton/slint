@@ -43,6 +43,14 @@ pub struct Editor {
 
 impl Editor {
     pub fn new(text: &str) -> Self {
+        // normalize CRLF / lone CR to LF once, so doc and ctx always agree
+        let normalized;
+        let text = if text.contains('\r') {
+            normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+            normalized.as_str()
+        } else {
+            text
+        };
         let mut doc = Doc::new(text);
         doc.recorder = None;
         Self {
@@ -216,7 +224,7 @@ impl Editor {
         self.apply(None, |d, s, c| ops::move_line_end(d, s, c, select));
     }
     pub fn move_doc_start(&mut self, select: bool) {
-        self.apply(None, |_, s, _| ops::move_doc_start(s, select));
+        self.apply(None, |d, s, c| ops::move_doc_start(d, s, c, select));
     }
     pub fn move_doc_end(&mut self, select: bool) {
         self.apply(None, |d, s, _| ops::move_doc_end(d, s, select));

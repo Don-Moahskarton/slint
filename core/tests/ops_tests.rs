@@ -884,9 +884,10 @@ fn select_word_is_whitespace_delimited() {
     // caret on the space right after "hello": selects "hello" (left word)
     let (_s, sel3) = run("hello world", 5, |e| e.select_word());
     assert_eq!(sel3, Selection::range(0, 5));
-    // punctuation is part of the run (whitespace-delimited, not alnum)
+    // trailing punctuation is trimmed (web-editor double-click selects the
+    // word, not "foo,")
     let (_s, sel4) = run("foo, bar", 1, |e| e.select_word());
-    assert_eq!(sel4, Selection::range(0, 4));
+    assert_eq!(sel4, Selection::range(0, 3));
 }
 
 #[test]
@@ -902,15 +903,16 @@ fn cycle_heading_levels() {
 
 #[test]
 fn caret_skips_concealed_markers() {
-    // "# Title": left from end of "Title" walks T-i-t-l-e then jumps OVER "# "
-    // to offset 0 in one more press (never lands inside the concealed "# ")
+    // "# Title": left from end of "Title" walks T-i-t-l-e then stops at the
+    // first visible byte (2) — at the document start the caret never moves
+    // into the concealed "# " (typing there would corrupt the heading)
     let src = "# Title\n";
     let mut ed = Editor::new(src);
     ed.sel = Selection::caret(7); // end of "Title"
     for _ in 0..5 { ed.move_left(false); }
     assert_eq!(ed.sel.head, 2, "after 5 lefts from 7, caret at content start (2), not inside '# '");
     ed.move_left(false);
-    assert_eq!(ed.sel.head, 0, "next left skips the concealed '# ' entirely");
+    assert_eq!(ed.sel.head, 2, "at doc start left stays on the first visible byte, never inside '# '");
     // right from 0 lands at 2 (skips "# ")
     ed.sel = Selection::caret(0);
     ed.move_right(false);
@@ -1940,7 +1942,9 @@ fn enter_continues_html_and_footnote_blocks_with_single_newline() {
     let (s, _) = run("<div>\nx\n</div>\n", 6, |e| e.newline());
     assert_eq!(s, "<div>\n\nx\n</div>\n", "single \n continuation inside the html block");
     let (s, _) = run("[^1]: note text\n", 6, |e| e.newline());
-    assert_eq!(s, "[^1]: \nnote text\n");
+    // the new line is indented 4 spaces so it stays part of the definition
+    // (CommonMark continuation) instead of detaching into a stray paragraph
+    assert_eq!(s, "[^1]: \n    note text\n");
 }
 
 #[test]
@@ -2222,4 +2226,104 @@ fn enter_on_rule_line_lands_on_fresh_line_after_rule() {
     assert_eq!(ed3.source(), "para\n\n---\n");
     while ed3.undo() {}
     assert_eq!(ed3.source(), src3);
+}
+
+#[test]
+fn doc_start_snaps_to_first_visible_byte() {
+    // Ctrl+Home / Ctrl+Left / Up at the document start must land on the
+    // first VISIBLE byte, never inside a concealed "# "
+    let mut ed = Editor::new("# Hi\n");
+    ed.sel = Selection::caret(3);
+    ed.move_doc_start(false);
+    assert_eq!(ed.sel.head, 2, "doc start = first visible byte past '# '");
+    ed.move_left(false);
+    assert_eq!(ed.sel.head, 2, "left at doc start stays on first visible byte");
+    let mut ed2 = Editor::new("# Hi\n");
+    ed2.sel = Selection::caret(2);
+    ed2.move_word_left(false);
+    assert_eq!(ed2.sel.head, 2, "ctrl+left at doc start stays visible");
+    ed2.type_char('X');
+    assert_eq!(ed2.source(), "# XHi\n", "typing never inserts before the '#'");
+}
+
+#[test]
+fn crlf_and_cr_normalize_on_load() {
+    let ed = Editor::new("a\r\nb\rc\n");
+    assert_eq!(ed.source(), "a\nb\nc\n");
+}
+
+#[test]
+fn left_from_table_row_start_goes_to_prev_visible_line_end() {
+    let src = "| h |\n|---|\n| a |\n\npara\n";
+    // Alice-row equivalent: start of "| a |" line
+    let row = src.find("| a |").unwrap();
+    let (_, sel) = run(src, row, |e| e.move_left(false));
+    // must land at the end of the header row (before its trailing pipe),
+    // never inside the concealed delimiter row
+    let h_end = src.find("| a |").unwrap() - 1; // the '\n' after header row... compute properly below
+    let _ = h_end;
+    assert_eq!(sel.head, 5, "left from row start -> end of header row (before its newline), got {}", sel.head);
+}
+
+#[test]
+fn shift_left_extends_across_inline_markers() {
+    // "aa `bb` cc": shift+left from after the closing backtick must keep
+    // moving left across the concealed marker instead of stalling
+    let src = "aa `bb` cc\n";
+    let close = src.find("` cc").unwrap(); // caret right after closing backtick
+    let mut ed = Editor::new(src);
+    ed.sel = Selection::caret(close);
+    for _ in 0..3 {
+        ed.move_left(true);
+    }
+    assert!(ed.sel.head < close - 2, "shift+left crossed the marker: head {}", ed.sel.head);
+    assert!(ed.sel.head <= 3, "never inside the backticks: head {}", ed.sel.head);
+}
+
+#[test]
+fn select_word_trims_punctuation_and_concealed_inside() {
+    let (_s, sel) = run("end. next", 1, |e| e.select_word());
+    assert_eq!(sel, Selection::range(0, 3), "trailing '.' trimmed");
+    let (_s, sel) = run("see foot[^1] here\n\n[^1]: def\n", 4, |e| e.select_word());
+    let s = "see foot[^1] here\n\n[^1]: def\n";
+    assert_eq!(&s[sel.start()..sel.end()], "foot", "concealed [^ inside token cuts the selection");
+    // URL stays whole
+    let (_s, sel) = run("go https://x.example.org now", 10, |e| e.select_word());
+    assert_eq!(&"go https://x.example.org now"[sel.start()..sel.end()], "https://x.example.org");
+}
+
+#[test]
+fn select_word_on_image_selects_construct() {
+    let src = "a ![alt text](shots/red.png) b\n";
+    let alt = src.find("alt text").unwrap() + 2;
+    let (_s, sel) = run(src, alt, |e| e.select_word());
+    assert_eq!(&src[sel.start()..sel.end()], "![alt text](shots/red.png)");
+}
+
+#[test]
+fn tab_nests_quote_level_not_spaces() {
+    let (s, _) = run("> quote\n", 4, |e| e.indent(false));
+    assert_eq!(s, "> > quote\n");
+}
+
+#[test]
+fn tab_on_nested_list_adds_exactly_one_level() {
+    let (s, _) = run("  - deep\n", 6, |e| e.indent(false));
+    assert_eq!(s, "    - deep\n", "indent 2 + one level = 4, got {s:?}");
+    let (s2, _) = run("- top\n", 3, |e| e.indent(false));
+    assert_eq!(s2, "  - top\n");
+}
+
+#[test]
+fn enter_in_footnote_def_indents_continuation() {
+    let (s, _) = run("[^1]: note text\n", 6, |e| e.newline());
+    assert_eq!(s, "[^1]: \n    note text\n");
+}
+
+#[test]
+fn enter_on_empty_line_inside_fence_not_above_close_keeps_fence() {
+    let src = "```\na\n\nb\n```\n";
+    let empty = src.find("\n\n").unwrap() + 1; // the empty line
+    let (s, _) = run(src, empty, |e| e.newline());
+    assert_eq!(s, "```\na\n\n\nb\n```\n", "fence must not close mid-block: {s:?}");
 }

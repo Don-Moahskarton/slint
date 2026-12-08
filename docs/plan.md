@@ -180,6 +180,32 @@ caret's own line, so raw Markdown is never visible.
    no-op; checked task items strike their text; ragged table rows truncate
    to the delimiter width; goto-line label clamps; GFM email autolinks
    (mailto:) on load and on space; brackets auto-pair before word chars.
+   Round 3: caret movement never lands in concealed bytes at all —
+   doc-start (Ctrl+Home/Ctrl+Left/Up at offset 0) snaps to the first
+   VISIBLE byte; `prev_visible` walks out of whole concealed LINE runs
+   (table delimiter rows, fence lines) to the previous line's end; Home
+   skips concealed line prefixes incl. the whole `[^label]: ` of a
+   footnote def; End skips a trailing concealed run (table pipe);
+   `line_index_of_disp` is half-open so a caret at a visual line start
+   belongs to that line; vertical moves use the caret's true x (parley
+   cursor geometry x0, not the midpoint of its extended box) and real
+   line counts, so Up/Down on wrapped lines are exact inverses with the
+   column preserved; Shift+Left extends across inline markers (line-start
+   markers still stop at content start); Tab nests by marker width
+   WITHOUT the existing indent (no double-indent) and nests quotes with
+   `> ` instead of spaces; Enter on an empty line inside a fence only
+   closes the fence when directly above the closing fence; Enter in a
+   footnote def indents the continuation 4 spaces (CommonMark) instead
+   of detaching it; double-click selects the image construct when on an
+   image, cuts the selection at concealed markers inside the token
+   (`footnote[^1` -> `footnote`), and trims trailing punctuation
+   (`end.` -> `end`) while keeping URLs whole; quadruple-click selects
+   the block's visible content (prefix trimmed) and is no longer
+   clobbered by Slint's re-fired `double-clicked`; clicking below the
+   last block puts the caret at the document end; loading a file
+   normalizes CRLF/CR to LF at `Editor::new` (paste already did); and
+   pasting/dropping a URL over a selection wraps it as `[text](url)` on
+   ALL paste paths (Ctrl+V, context-menu Paste, text drop).
 
 ### Editing semantics worth knowing (all in `core/src/ops.rs`, unit-tested)
 

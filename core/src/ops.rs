@@ -138,35 +138,57 @@ fn conceal_at(ctx: &OpCtx, off: usize) -> Vec<ByteRange> {
 }
 
 /// Previous offset whose byte is visible: one grapheme left, but if that
-/// grapheme is concealed, jump to the start of its concealed run.
+/// grapheme is concealed, jump to the start of its concealed run. When the
+/// run starts at a line start (heading `## `, list marker, quote `> `, a
+/// whole concealed line like a table delimiter row or a fence), the visible
+/// position "before" it is the end of the previous line — keep walking left
+/// until a non-concealed offset is found. At the very start of the document
+/// the first visible byte (the end of a doc-start concealed run) is used.
 fn prev_visible(doc: &Doc, ctx: &OpCtx, off: usize) -> usize {
-    let ranges = conceal_at(ctx, off);
-    let q = doc.text.prev_grapheme_boundary(off);
-    if q >= off {
-        return off; // off == 0
+    let mut cur = doc.text.prev_grapheme_boundary(off);
+    if cur >= off {
+        // off == 0: snap to the first visible byte when the document starts
+        // with a concealed prefix (e.g. "# ")
+        let ranges = conceal_at(ctx, 0);
+        if let Some(r) = ranges.iter().find(|r| r.start == 0) {
+            return r.end.min(doc.text.len());
+        }
+        return off;
     }
-    if byte_hidden(&ranges, q) {
-        if let Some(r) = ranges.iter().find(|r| r.start <= q && q < r.end) {
-            // A concealed run at the very start of the line (e.g. "## ") would
-            // strand the caret at the line start (visually identical to the
-            // content start) — continue to the previous line's end instead.
-            let (bi, block) = ctx.block_at(off);
-            let li = block.line_index_at(off);
-            if r.start == block.lines.get(li).map(|l| l.start).unwrap_or(r.start) {
-                if li > 0 {
-                    let prev = &block.lines[li - 1];
-                    return line_end_no_nl(&ctx.src, prev);
-                }
-                if bi > 0 {
-                    let pb = &ctx.parsed.blocks[bi - 1];
-                    return line_end_no_nl(&ctx.src, &pb.range.clone());
-                }
-                return 0;
+    let mut guard = 0;
+    loop {
+        guard += 1;
+        if guard > 1024 {
+            return cur;
+        }
+        let ranges = conceal_at(ctx, cur);
+        let Some(r) = ranges.iter().find(|r| r.start <= cur && cur < r.end) else {
+            return cur;
+        };
+        if cur > r.start {
+            cur = r.start; // jump to the run's left (visible) edge and re-examine
+            continue;
+        }
+        // cur == r.start: a concealed run beginning exactly here. If it starts
+        // a line, the previous visible position is the previous line's end.
+        let (bi, block) = ctx.block_at(cur);
+        match block.lines.iter().position(|l| l.start == cur) {
+            Some(0) if bi > 0 => {
+                let pb = &ctx.parsed.blocks[bi - 1];
+                cur = line_end_no_nl(&ctx.src, &pb.range.clone());
             }
-            return r.start;
+            Some(0) => {
+                // document start: at/after the run's end the caret stays on
+                // the first visible byte; inside the run (unreachable via
+                // keyboard) it falls back to the run's left edge
+                return if off >= r.end { r.end } else { r.start };
+            }
+            Some(li) => {
+                cur = line_end_no_nl(&ctx.src, &block.lines[li - 1]);
+            }
+            None => return cur,
         }
     }
-    q
 }
 
 /// Next offset whose byte is visible: one grapheme right, but if that
@@ -201,15 +223,26 @@ pub fn move_left(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) 
     let from = sel.head;
     let mut h = prev_visible(doc, ctx, from);
     if select {
-        // extending a selection leftwards must not swallow a concealed run
-        // into the range: stop at the run's END (its visible side) when the
-        // previous grapheme lands inside it
+        // extending a selection leftwards across a concealed INLINE marker:
+        // land on the run's START so the selection keeps extending past the
+        // invisible marker instead of stalling at its right edge. A run at a
+        // LINE start (heading #s, list marker, ...) is left to prev_visible,
+        // which stops at the marker's right edge (content start)
         let q = doc.text.prev_grapheme_boundary(from);
         if q < from {
             let ranges = conceal_at(ctx, q);
             if let Some(r) = ranges.iter().find(|r| r.start <= q && q < r.end) {
-                if r.end <= from {
-                    h = r.end;
+                let (_, blk) = ctx.block_at(r.start);
+                let at_line_start = blk.lines.iter().any(|l| l.start == r.start);
+                if at_line_start {
+                    // line-start marker (heading/list/quote): stop at its
+                    // right edge (content start) — crossing it would put the
+                    // concealed marker bytes into the selection
+                    if r.end <= from {
+                        h = r.end;
+                    }
+                } else if r.start < from {
+                    h = h.min(r.start);
                 }
             }
         }
@@ -284,7 +317,19 @@ pub fn move_line_start(_doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select:
     let (_, block) = ctx.block_at(off);
     let li = block.line_index_at(off);
     let line = block.lines.get(li).cloned().unwrap_or(block.range.clone());
-    let target = line.start;
+    // skip a concealed line prefix (heading #s, list marker, quote >,
+    // footnote-def `[^label]: `, table leading pipe): Home lands on the first
+    // visible byte of the line
+    let mut target = line.start;
+    let ranges = conceal_at(ctx, target);
+    if let Some(r) = ranges.iter().find(|r| r.start <= target && target < r.end) {
+        target = r.end;
+    }
+    // footnote definition: Home lands past the whole `[^label]: ` prefix
+    // (the label renders but is not typeable)
+    if let Some(cs) = footnote_def_content_start(&ctx.src, block, &line) {
+        target = target.max(cs);
+    }
     sel.head = target;
     if !select {
         sel.anchor = target;
@@ -303,8 +348,14 @@ pub fn move_line_end(_doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: b
     }
 }
 
-pub fn move_doc_start(sel: &mut Selection, select: bool) {
-    let at = 0;
+pub fn move_doc_start(doc: &Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
+    // snap to the first VISIBLE byte: a document starting with a concealed
+    // prefix (e.g. "# ") must not strand the caret inside the marker
+    let mut at = 0;
+    let ranges = conceal_at(ctx, 0);
+    if let Some(r) = ranges.iter().find(|r| r.start == 0) {
+        at = r.end.min(doc.text.len());
+    }
     sel.head = at;
     if !select { sel.anchor = at; }
 }
@@ -326,6 +377,18 @@ pub fn select_word(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx) {
     // exactly the visible word ("**native**" -> "native", not "**native**")
     if let Some(w) = doc.text.ws_word_range_at(sel.head) {
         let (_, block) = ctx.block_at(w.start);
+        // double-click on a rendered image selects the whole image construct
+        // (its alt text is concealed — selecting it would select invisible bytes)
+        let img = block.markers.iter().find(|m| {
+            let is_img = m.kind == MarkerKind::Image
+                || (m.kind == MarkerKind::Html
+                    && crate::image::parse_img_tag(&ctx.src[m.range.clone()]).is_some());
+            is_img && m.construct.start <= w.start && w.end <= m.construct.end
+        });
+        if let Some(m) = img {
+            *sel = Selection::range(m.construct.start, m.construct.end);
+            return;
+        }
         let concealed = all_conceal_ranges(&block, &ctx.src);
         let mut s = w.start;
         let mut e = w.end;
@@ -334,6 +397,22 @@ pub fn select_word(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx) {
         }
         while let Some(r) = concealed.iter().find(|r| r.start < e && e <= r.end) {
             e = r.start;
+        }
+        // a concealed marker strictly INSIDE the token (e.g. the `[^` of a
+        // footnote ref glued to the previous word: "footnote[^1") cuts the
+        // selection at the marker — never select invisible bytes
+        if let Some(r) = concealed.iter().find(|r| r.start > s && r.end < e) {
+            e = r.start;
+        }
+        // trim trailing punctuation ("end." -> "end"); internal punctuation
+        // (URLs like https://x.org) is kept because the last char is a word char
+        while e > s {
+            let p = doc.text.prev_grapheme_boundary(e);
+            let c = &ctx.src[p..e];
+            if c.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
+                break;
+            }
+            e = p;
         }
         if s < e {
             *sel = Selection::range(s, e);
@@ -356,7 +435,11 @@ pub fn select_block(_doc: &Doc, sel: &mut Selection, ctx: &OpCtx) {
     while e > r.start && matches!(b.get(e - 1), Some(b'\n') | Some(b'\r')) {
         e -= 1;
     }
-    *sel = Selection::range(r.start, e);
+    // exclude the concealed prefix of the first line (heading #s, list
+    // marker, quote >): the selection covers the block's visible content
+    let le0 = line_end_no_nl(&ctx.src, &block.lines.first().cloned().unwrap_or(r.clone()));
+    let s = scan_line_prefix(&ctx.src, r.start, le0).content_start().max(r.start);
+    *sel = Selection::range(s, e);
 }
 
 pub fn select_line(_doc: &Doc, sel: &mut Selection, ctx: &OpCtx) {
@@ -698,11 +781,11 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                     doc.insert(after, "\n");
                     sel.collapse(after + 1);
                 } else {
-                    // close the fence right after the current (empty) line,
-                    // then a blank line so the next block is a paragraph
-                    doc.insert(le, "```\n");
-                    doc.insert(le + 4, "\n");
-                    sel.collapse(le + 5);
+                    // an empty line elsewhere inside the fence is just a
+                    // blank code line — closing the fence here would push
+                    // the following code lines out of the block
+                    doc.insert(at, "\n");
+                    sel.collapse(at + 1);
                 }
                 ctx.refresh(doc);
                 return;
@@ -827,9 +910,16 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 sel.collapse(at + close_ins.len() + 1 + marker.len() + open_ins.len());
             }
         }
-        BlockKind::Html | BlockKind::FootnoteDef { .. } => {
-            // raw HTML blocks and footnote definitions are multi-line blocks:
-            // Enter continues them with a single newline (web-editor behavior)
+        BlockKind::FootnoteDef { .. } => {
+            // Enter inside a footnote definition: the new line is indented 4
+            // spaces so it stays a continuation of the definition
+            // (CommonMark) instead of detaching into a stray paragraph
+            doc.insert(at, &format!("{close_ins}\n    {open_ins}"));
+            sel.collapse(at + close_ins.len() + 5 + open_ins.len());
+        }
+        BlockKind::Html => {
+            // raw HTML blocks are multi-line blocks: Enter continues them
+            // with a single newline (web-editor behavior)
             doc.insert(at, &format!("{close_ins}\n{open_ins}"));
             sel.collapse(at + close_ins.len() + 1 + open_ins.len());
         }
@@ -2344,23 +2434,31 @@ pub fn indent_lines(doc: &mut Doc, sel: &mut Selection, outdent: bool, ctx: &mut
                 sel.anchor = shift_offset(sel.anchor, &[(qr.start, qr.len(), 0)]);
                 sel.head = shift_offset(sel.head, &[(qr.start, qr.len(), 0)]);
             }
-        } else {
-            // Tab on a list item nests it one level: the indent must be at
-            // least the marker width ("1. " needs 3, "10. " needs 4, "- [ ] "
-            // needs 6) or CommonMark keeps it a sibling and renumbering breaks
-            let width = match prefix.list_marker() {
-                Some((mr, _, task)) => {
-                    let mut w = mr.end - line.start;
-                    if let Some(t) = task {
-                        w = w.max(t.end - line.start);
-                    }
-                    w.max(2)
-                }
-                _ => 2,
-            };
+        } else if let Some((mr, _, task)) = prefix.list_marker() {
+            // Tab on a list item nests it one level: the added indent must be
+            // at least the marker width ("1. " needs 3, "10. " needs 4,
+            // "- [ ] " needs 6) or CommonMark keeps it a sibling and
+            // renumbering breaks. The marker width is measured WITHOUT the
+            // existing indent, so an already-indented item gains exactly one
+            // level instead of re-adding its own indent.
+            let mut width = mr.end - mr.start;
+            if let Some(t) = task {
+                width = width.max(t.end - mr.start);
+            }
+            let width = width.max(2);
             doc.insert(line.start, &" ".repeat(width));
             sel.anchor = shift_offset(sel.anchor, &[(line.start, 0, width)]);
             sel.head = shift_offset(sel.head, &[(line.start, 0, width)]);
+        } else if let Some(qr) = prefix.quotes().next().cloned() {
+            // Tab on a quote line nests one quote level: insert "> " before
+            // the existing quote marker (not spaces, which would not nest)
+            doc.insert(qr.start, "> ");
+            sel.anchor = shift_offset(sel.anchor, &[(qr.start, 0, 2)]);
+            sel.head = shift_offset(sel.head, &[(qr.start, 0, 2)]);
+        } else {
+            doc.insert(line.start, "  ");
+            sel.anchor = shift_offset(sel.anchor, &[(line.start, 0, 2)]);
+            sel.head = shift_offset(sel.head, &[(line.start, 0, 2)]);
         }
     }
     ctx.refresh(doc);

@@ -355,8 +355,10 @@ fn apply_recorded(ed: &mut Editor, rop: &RecordedOp) {
 fn run_seed(seed: u64, trace: &mut Vec<String>, ops: &mut Vec<RecordedOp>) {
     let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
     let doc = random_doc(&mut rng);
-    let original = doc.clone();
     let mut ed = Editor::new(&doc);
+    // Editor::new normalizes CRLF/lone-CR to LF; the undo-all invariant is
+    // against the normalized document the editor actually holds
+    let original = ed.source();
     let n_ops = 30 + rng.below(30);
     for i in 0..n_ops {
         // arbitrary selection, snapped to char boundaries; anchor/head may be

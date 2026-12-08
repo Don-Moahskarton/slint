@@ -15,6 +15,15 @@ pub struct Document {
 
 impl Document {
     pub fn new(text: &str) -> Self {
+        // Normalize line endings at the boundary: a CRLF (or lone-CR) file
+        // loads as LF so editing never strands a stray `\r` mid-line
+        let normalized;
+        let text = if text.contains('\r') {
+            normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+            normalized.as_str()
+        } else {
+            text
+        };
         Self { rope: Rope::from_str(text) }
     }
 

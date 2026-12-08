@@ -1086,32 +1086,7 @@ impl Controller {
                         // web-editor parity: pasting a URL over a selection
                         // turns the selection into a link (unless already in
                         // a link/code construct)
-                        let trimmed = text.trim();
-                        let is_url = trimmed.starts_with("http://")
-                            || trimmed.starts_with("https://")
-                            || trimmed.starts_with("www.");
-                        let has_sel = self.ed.sel.start() != self.ed.sel.end();
-                        if is_url && has_sel && !shift {
-                            let url = if trimmed.starts_with("www.") {
-                                format!("https://{trimmed}")
-                            } else {
-                                trimmed.to_string()
-                            };
-                            // pasting a URL over exactly a link's text retargets
-                            // that link (keeps the text) instead of unwrapping it
-                            let s = self.ed.sel.start();
-                            let e = self.ed.sel.end();
-                            let retarget = self.ed.link_at_offset(s).and_then(|(_, construct, text, _)| {
-                                if text.start == s && text.end == e {
-                                    Some(construct)
-                                } else {
-                                    None
-                                }
-                            });
-                            match retarget {
-                                Some(construct) => self.ed.set_link_url(&construct, &url),
-                                None => self.ed.toggle_link(&url),
-                            }
+                        if !shift && self.paste_url_over_selection(&text) {
                             self.reproject(ui);
                             ui.invoke_editor_focus();
                             return EventResult::Accept;
@@ -1235,7 +1210,7 @@ impl Controller {
             let mut sel = self.ed.sel;
             let wf = |b: &Block| block_layout_w(width, b);
             self.eng.with_all(&src, &parsed, &font, Some(caret), &wf, |layouts| {
-                slint_markdown_core::layout::move_visual_line_start(&layouts, &parsed.blocks, &mut sel, shift);
+                slint_markdown_core::layout::move_visual_line_start(&layouts, &parsed.blocks, &src, &mut sel, shift);
             });
             self.ed.sel = sel;
         } else if is(Key::End) {
@@ -1848,8 +1823,24 @@ impl Controller {
             }
         }
         // clicking empty space below/after the content places the caret at
-        // the end of the document
-        let off = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
+        // the end of the document (not projected onto the last line)
+        let doc_end = self.ed.source().len();
+        let below = {
+            let src = self.ed.source();
+            let parsed = self.ed.ctx.parsed.clone();
+            let font = self.font.clone();
+            let wf = |b: &Block| block_layout_w(self.content_width, b);
+            self.eng.with_all(&src, &parsed, &font, Some(self.ed.sel.head), &wf, |layouts| {
+                let mut acc = PAD_TOP;
+                for (i, block) in parsed.blocks.iter().enumerate() {
+                    let (top, bottom) = block_spacing(&block.kind, &font);
+                    let h = layouts.get(i).map(|l| l.height).unwrap_or(0.0);
+                    acc += top + h + bottom;
+                }
+                cy > acc
+            })
+        };
+        let off = if below { doc_end } else { self.hit_at(cx, cy).unwrap_or(doc_end) };
         // Shift+Click extends the selection from the anchor (web-editor
         // behavior); it never triggers word-select, footnote jumps or
         // drag-to-move
@@ -1906,7 +1897,10 @@ impl Controller {
         let hit = self.hit_at(cx, cy).unwrap_or_else(|| self.ed.source().len());
         // dropping onto an active selection REPLACES it (web-editor behavior)
         let mut off = hit;
+        let mut replaced: Option<String> = None;
         if self.ed.sel.start() != self.ed.sel.end() && hit >= self.ed.sel.start() && hit <= self.ed.sel.end() {
+            let s = self.ed.source();
+            replaced = Some(s[self.ed.sel.start()..self.ed.sel.end()].to_string());
             off = self.ed.sel.start();
             self.ed.backspace(); // deletes the selection, collapses the caret
         }
@@ -1990,7 +1984,20 @@ impl Controller {
                             .to_string();
                         self.ed.sel = Selection::caret(off);
                         self.ed.insert_image(&name, &u);
+                    } else if let Some(sel_text) = replaced {
+                        // dropping a URL onto a selection wraps the selected
+                        // text as the link text (same as pasting a URL over
+                        // a selection)
+                        let lt = sel_text.trim();
+                        if !lt.is_empty() && !lt.contains('\n') {
+                            self.ed.sel = Selection::caret(off);
+                            self.ed.insert_text(&format!("[{lt}]({u})"));
+                        } else {
+                            self.ed.sel = Selection::caret(off);
+                            self.ed.insert_text(&format!("[{trimmed}]({u})"));
+                        }
                     } else {
+                        self.ed.sel = Selection::caret(off);
                         self.ed.insert_text(&format!("[{trimmed}]({u})"));
                     }
                 } else {
@@ -2002,8 +2009,54 @@ impl Controller {
         }
     }
 
+    /// Web-editor parity: if `text` is a bare URL and there is an active
+    /// selection, turn the selection into a link instead of inserting the
+    /// URL (pasting a URL over exactly a link's text retargets that link).
+    /// Returns true when the paste was handled this way.
+    pub fn paste_url_over_selection(&mut self, text: &str) -> bool {
+        let trimmed = text.trim();
+        let is_url = trimmed.starts_with("http://")
+            || trimmed.starts_with("https://")
+            || trimmed.starts_with("www.");
+        if !is_url || self.ed.sel.start() == self.ed.sel.end() {
+            return false;
+        }
+        let url = if trimmed.starts_with("www.") {
+            format!("https://{trimmed}")
+        } else {
+            trimmed.to_string()
+        };
+        let s = self.ed.sel.start();
+        let e = self.ed.sel.end();
+        let retarget = self.ed.link_at_offset(s).and_then(|(_, construct, text, _)| {
+            if text.start == s && text.end == e {
+                Some(construct)
+            } else {
+                None
+            }
+        });
+        match retarget {
+            Some(construct) => self.ed.set_link_url(&construct, &url),
+            None => self.ed.toggle_link(&url),
+        }
+        true
+    }
+
     /// Double-click at content-absolute (cx, cy): place caret, select word.
+    /// The TouchArea's `double-clicked` fires on every EVEN click; the press
+    /// handler already ran word/line/block selection for click counts 2/3/4,
+    /// so only the genuine double-click (count == 2) selects the word here —
+    /// otherwise the word selection would clobber the quadruple-click block
+    /// selection.
     pub fn double_click_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
+        let count = self.last_press.map(|(_, _, _, n)| n).unwrap_or(0);
+        if count >= 3 {
+            // 4th+ click of a multi-click sequence: the press handler already
+            // did line/block selection — don't clobber it with word select
+            self.reproject(ui);
+            ui.invoke_editor_focus();
+            return;
+        }
         if let Some(off) = self.hit_at(cx, cy) {
             self.ed.sel = Selection::caret(off);
         }
@@ -2653,7 +2706,9 @@ impl Controller {
             "paste" => {
                 if let Some(t) = clipboard_get(ui) {
                     if !t.is_empty() {
-                        self.ed.insert_text(&t);
+                        if !self.paste_url_over_selection(&t) {
+                            self.ed.insert_text(&t);
+                        }
                         self.reproject(ui);
                     }
                 }
