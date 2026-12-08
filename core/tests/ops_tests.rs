@@ -2588,3 +2588,66 @@ fn caret_rests_at_empty_marker_line_end() {
     ed.insert_text("X");
     assert_eq!(ed.source(), "- X\n");
 }
+
+// ---- round-9 fixes (v114): hard breaks, callout tags, footnote order,
+//      setext delete, fence clamp ----
+
+#[test]
+fn typing_inside_hard_break_zone_inserts_before_spaces() {
+    // the two trailing spaces (4..6) are the hard break; typing at 4, 5 or 6
+    // (zone / line end) must land BEFORE them, keeping the break intact
+    let src = "para  \nnext\n";
+    for at in [4usize, 5, 6] {
+        let (s, _) = run(src, at, |e| e.insert_text("X"));
+        assert_eq!(s, "paraX  \nnext\n", "typing at {at} must keep the hard break");
+    }
+}
+
+#[test]
+fn backspace_in_hard_break_zone_does_not_delete_spaces() {
+    let src = "para  \nnext\n";
+    let (s, sel) = run(src, 6, |e| e.backspace());
+    assert_eq!(s, src, "concealed break bytes are not deleted");
+    assert!(sel.head <= 4, "caret skips past the zone: {sel:?}");
+}
+
+#[test]
+fn enter_in_hard_break_zone_does_not_orphan_spaces() {
+    let src = "para  \nnext\n";
+    let (s, _) = run(src, 5, |e| e.newline());
+    assert!(s.starts_with("para  \n"), "spaces stay on the first line: {s:?}");
+}
+
+#[test]
+fn typing_inside_callout_tag_snaps_past_tag() {
+    let src = "> [!NOTE]\n> body\n";
+    let tag = src.find("N").unwrap(); // inside [!NOTE]
+    let (s, _) = run(src, tag, |e| e.insert_text("X"));
+    assert_eq!(s, "> [!NOTE]X\n> body\n", "typed char lands after the tag: {s:?}");
+}
+
+#[test]
+fn delete_at_setext_title_end_does_not_merge_underline() {
+    let src = "Title\n=====\n\npara\n";
+    let (s, _) = run(src, 5, |e| e.delete_forward());
+    assert_eq!(s, src, "delete at the title end must not eat the underline");
+}
+
+#[test]
+fn left_at_footnote_def_start_stays_put() {
+    // the footnote def sits at source offset 0 but renders at the document
+    // end — Left at its content start must not jump to the source-order end
+    let src = "[^a]: def line\n\npara\n";
+    let cs = src.find("def").unwrap();
+    let (s, sel) = run(src, cs, |e| e.move_left(false));
+    assert_eq!(s, src);
+    assert_eq!(sel.head, cs, "caret stays at the def content start: {sel:?}");
+}
+
+#[test]
+fn left_from_first_fence_line_stays_at_content() {
+    let src = "```rust\ncode\n```\n";
+    let (s, sel) = run(src, 8, |e| e.move_left(false));
+    assert_eq!(s, src);
+    assert_eq!(sel.head, 8, "no visible position before the fence: {sel:?}");
+}

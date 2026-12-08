@@ -175,6 +175,40 @@ fn table_line_cells(ctx: &OpCtx, block: &Block, line: &ByteRange) -> Vec<ByteRan
     out
 }
 
+/// The trailing hard-break zone of a line (two+ spaces/tabs or a backslash
+/// right before the newline) in a non-code, non-table block. Those bytes are
+/// invisible in the render (they ARE the line break) and must never hold the
+/// caret or receive typed text — typing between the two spaces would silently
+/// downgrade the hard break to a soft one.
+fn hard_break_zone(ctx: &OpCtx, block: &Block, line: &ByteRange) -> Option<ByteRange> {
+    if !matches!(
+        block.kind,
+        BlockKind::Paragraph | BlockKind::Heading { .. } | BlockKind::ListItem { .. } | BlockKind::Html | BlockKind::FootnoteDef { .. }
+    ) {
+        return None;
+    }
+    let le = line_end_no_nl(&ctx.src, line);
+    let b = ctx.src.as_bytes();
+    if le <= line.start || le > ctx.src.len() {
+        return None;
+    }
+    // the newline itself must be present (a hard break needs a line break)
+    if !matches!(b.get(le), Some(b'\n') | Some(b'\r')) {
+        return None;
+    }
+    let mut s = le;
+    while s > line.start && matches!(b.get(s - 1), Some(b' ') | Some(b'\t')) {
+        s -= 1;
+    }
+    if le - s >= 2 {
+        return Some(s..le);
+    }
+    if s > line.start && b.get(s - 1) == Some(&b'\\') {
+        return Some(s - 1..le);
+    }
+    None
+}
+
 /// True when every byte of the line's content is concealed (fence lines, the
 /// table delimiter row, a setext underline): the line has no caret position.
 fn line_fully_concealed(ctx: &OpCtx, block: &Block, line: &ByteRange) -> bool {
@@ -220,43 +254,76 @@ fn run_is_structural(ctx: &OpCtx, block: &Block, r: &ByteRange) -> bool {
             }
             r.end - r.start == 1 && ctx.src.as_bytes().get(r.start) == Some(&b'|')
         }
-        _ => match detect_callout(&ctx.src, block) {
-            Some((_, tag)) => tag.start <= r.start && r.end <= tag.end,
-            None => false,
-        },
+        _ => {
+            // callout tag: the conceal range may be MERGED with the line's
+            // quote prefix (`> [!NOTE]` conceals as one 35..46 run), so test
+            // overlap, not containment
+            if let Some((_, tag)) = detect_callout(&ctx.src, block) {
+                if r.start < tag.end && tag.start < r.end {
+                    return true;
+                }
+            }
+            // hard-break trailing spaces/backslash: structural, crossed whole
+            let li = block.line_index_at(r.start);
+            if let Some(line) = block.lines.get(li) {
+                if let Some(hz) = hard_break_zone(ctx, block, line) {
+                    if r.start < hz.end && hz.start < r.end {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
     }
+}
+
+/// The block immediately before `off` in SOURCE order. Footnote-def blocks
+/// are moved to the end of the block vector, so vector-index neighbors are
+/// not necessarily source neighbors.
+fn prev_block_src<'a>(ctx: &'a OpCtx, off: usize) -> Option<&'a Block> {
+    ctx.parsed
+        .blocks
+        .iter()
+        .filter(|b| b.range.end <= off)
+        .max_by_key(|b| b.range.end)
+}
+
+/// The block immediately after `off` in SOURCE order (see prev_block_src).
+fn next_block_src<'a>(ctx: &'a OpCtx, off: usize) -> Option<&'a Block> {
+    ctx.parsed
+        .blocks
+        .iter()
+        .filter(|b| b.range.start >= off)
+        .min_by_key(|b| b.range.start)
 }
 
 /// The visible position at the end of the line before `block.lines[li]`
 /// (or before the block when li == 0).
-fn prev_line_end(ctx: &OpCtx, bi: usize, block: &Block, li: usize) -> usize {
+fn prev_line_end(doc: &Doc, ctx: &OpCtx, _bi: usize, block: &Block, li: usize) -> usize {
     let len = ctx.src.len();
     if li > 0 {
         line_end_no_nl(&ctx.src, &block.lines[li - 1])
-    } else if bi > 0 {
-        let pb = &ctx.parsed.blocks[bi - 1];
+    } else if let Some(pb) = prev_block_src(ctx, block.range.start) {
         pb.lines
             .last()
             .map(|l| line_end_no_nl(&ctx.src, l))
             .unwrap_or(pb.range.end)
             .min(len)
     } else {
-        let ranges = all_conceal_ranges(block, &ctx.src);
-        if let Some(r) = ranges.iter().find(|r| r.start == 0) {
-            return r.end.min(len);
-        }
-        0
+        // document start: clamp to the first VISIBLE position (the block may
+        // sit at source offset 0 while being a footnote def rendered at the
+        // end — "no previous block" must be judged in source order)
+        next_visible(doc, ctx, 0).min(len)
     }
 }
 
 /// The start of the line after `block.lines[li]` (or of the next block).
-fn next_line_start(ctx: &OpCtx, bi: usize, block: &Block, li: usize) -> usize {
+fn next_line_start(ctx: &OpCtx, _bi: usize, block: &Block, li: usize) -> usize {
     let len = ctx.src.len();
     if let Some(l) = block.lines.get(li + 1) {
         return l.start.min(len);
     }
-    if bi + 1 < ctx.parsed.blocks.len() {
-        let nb = &ctx.parsed.blocks[bi + 1];
+    if let Some(nb) = next_block_src(ctx, block.range.end) {
         if let Some(l) = nb.lines.first() {
             return l.start.min(len);
         }
@@ -300,7 +367,7 @@ fn prev_visible(doc: &Doc, ctx: &OpCtx, off: usize) -> usize {
                     // the zone's left edge, past it to its right edge
                     return if off >= zone_end { zone_end.min(len) } else { line.start };
                 }
-                return prev_line_end(ctx, bi, &block, li);
+                return prev_line_end(doc, ctx, bi, &block, li);
             }
         }
         // table rows: only cell contents are caret positions
@@ -315,16 +382,19 @@ fn prev_visible(doc: &Doc, ctx: &OpCtx, off: usize) -> usize {
                         return c.end.min(len);
                     }
                 }
-                return prev_line_end(ctx, bi, &block, li);
+                return prev_line_end(doc, ctx, bi, &block, li);
             }
         }
         // fully concealed line (fence, delimiter, setext underline)
         if line_fully_concealed(ctx, &block, &line) {
             if bi == 0 && li == 0 {
                 let le = line_end_no_nl(&ctx.src, &line);
-                return if off >= le { le.min(len) } else { line.start };
+                // clamping to `le` would rest the caret INSIDE the concealed
+                // line (invisible caret); clamp to the first visible position
+                // after it instead (which is where the caret came from)
+                return if off >= le { next_visible(doc, ctx, le).min(len) } else { line.start };
             }
-            return prev_line_end(ctx, bi, &block, li);
+            return prev_line_end(doc, ctx, bi, &block, li);
         }
         let ranges = all_conceal_ranges(&block, &ctx.src);
         if let Some(r) = ranges.iter().find(|r| r.start <= cur && cur < r.end) {
@@ -481,6 +551,16 @@ pub fn snap_edit_point(ctx: &OpCtx, off: usize) -> usize {
             cur = next_line_start(ctx, bi, &block, li);
             continue;
         }
+        // a caret inside (or at the end of) a hard break's trailing spaces
+        // snaps BACKWARD, before the zone: inserting at the zone's end would
+        // land between the spaces and the newline and silently downgrade the
+        // hard break to a soft one — this must win over the generic
+        // structural-run handling below (which snaps forward)
+        if let Some(hz) = hard_break_zone(ctx, &block, &line) {
+            if cur > hz.start && cur <= hz.end {
+                return hz.start.min(len);
+            }
+        }
         let ranges = all_conceal_ranges(&block, &ctx.src);
         if let Some(r) = ranges.iter().find(|r| r.start <= cur && cur < r.end) {
             if run_is_structural(ctx, &block, r) {
@@ -630,7 +710,7 @@ pub fn move_line_start(_doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select:
     }
 }
 
-pub fn move_line_end(_doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
+pub fn move_line_end(doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: bool) {
     let off = sel.head;
     let (bi, block) = ctx.block_at(off);
     let li = block.line_index_at(off);
@@ -645,7 +725,7 @@ pub fn move_line_end(_doc: &mut Doc, sel: &mut Selection, ctx: &OpCtx, select: b
         }
     }
     if line_fully_concealed(ctx, &block, &line) {
-        target = prev_line_end(ctx, bi, &block, li);
+        target = prev_line_end(doc, ctx, bi, &block, li);
     }
     sel.head = target;
     if !select {
@@ -1086,7 +1166,14 @@ pub fn insert_newline(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     // if the caret is inside the prefix (before content), split at the content
     // start instead — otherwise the newline lands inside the marker and the
     // copied prefix duplicates onto the original line
-    let at = caret.max(content_start);
+    let mut at = caret.max(content_start);
+    // a caret inside a hard break's trailing spaces must not split them apart
+    // (that would orphan the marker onto its own line) — break after the zone
+    if let Some(hz) = hard_break_zone(ctx, &block, &line) {
+        if at >= hz.start && at < le {
+            at = le;
+        }
+    }
 
     // If the split point lies inside inline constructs (bold/link/...), the
     // delimiters must be balanced on both halves or the unbalanced markers
@@ -1750,12 +1837,22 @@ pub fn delete_forward(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
                 // half-open match: line ranges include the trailing newline,
                 // so an inclusive `ns <= l.end` would match the PREVIOUS line
                 // at a boundary and scan_line_prefix would see start > end
-                let nline_end = nblock
+                let nline = nblock
                     .lines
                     .iter()
                     .find(|l| ns >= l.start && ns < l.end)
+                    .cloned();
+                let nline_end = nline
+                    .as_ref()
                     .map(|l| line_end_no_nl(&ctx.src, l))
                     .unwrap_or(ns);
+                // never merge into a fully concealed line (a setext underline
+                // would fuse into the title text and destroy the heading)
+                if let Some(nl) = &nline {
+                    if line_fully_concealed(ctx, &nblock, nl) {
+                        return;
+                    }
+                }
                 let prefix = scan_line_prefix(&ctx.src, ns, nline_end);
                 if prefix.tokens.iter().any(|t| matches!(t, PrefixToken::Fence { .. })) {
                     return;

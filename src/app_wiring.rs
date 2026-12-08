@@ -818,9 +818,24 @@ fn do_save(app: &AppWindow, c: &mut crate::editor_view::Controller, save_path: &
     }
 }
 
+/// Parse the `spell-ignore` bench.conf value (comma-separated user-dictionary
+/// words; commas can't appear inside a word by construction).
+fn parse_spell_ignore(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(|w| w.trim())
+        .filter(|w| !w.is_empty() && w.chars().count() <= 64)
+        .map(|w| w.to_string())
+        .collect()
+}
+
+/// Format the user dictionary as the `spell-ignore` bench.conf value.
+fn format_spell_ignore(words: &[String]) -> String {
+    words.join(",")
+}
+
 /// Optional UI-state persistence: `bench.conf` (key = value, like theme.conf)
-/// stores dark / page-mode / font-size (zoom) so the bench restores its look
-/// across launches.
+/// stores dark / page-mode / font-size (zoom) / spell-ignore (user dictionary)
+/// so the bench restores its look across launches.
 fn load_bench_conf(app: &AppWindow, controller: &Rc<RefCell<Controller>>) {
     let Ok(text) = std::fs::read_to_string("bench.conf") else {
         return;
@@ -828,6 +843,7 @@ fn load_bench_conf(app: &AppWindow, controller: &Rc<RefCell<Controller>>) {
     let mut dark: Option<bool> = None;
     let mut page_mode: Option<u8> = None;
     let mut font_size: Option<f32> = None;
+    let mut spell_ignore: Option<Vec<String>> = None;
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -838,6 +854,7 @@ fn load_bench_conf(app: &AppWindow, controller: &Rc<RefCell<Controller>>) {
             "dark" => dark = v.trim().parse().ok(),
             "page-mode" => page_mode = v.trim().parse().ok(),
             "font-size" => font_size = v.trim().trim_end_matches("px").trim().parse().ok(),
+            "spell-ignore" => spell_ignore = Some(parse_spell_ignore(v)),
             _ => {}
         }
     }
@@ -852,22 +869,47 @@ fn load_bench_conf(app: &AppWindow, controller: &Rc<RefCell<Controller>>) {
         c.font.size = px.clamp(9.0, 34.0);
         c.font.line_height = c.font.size * 1.35;
     }
+    if let Some(ws) = spell_ignore {
+        c.spell_ignored = ws;
+    }
     c.reproject(app);
     println!("[bench.conf] restored UI state");
 }
 
-/// Persist the current UI state (theme preset, page width, zoom) to
-/// `bench.conf`. Called on window close.
+/// Persist the current UI state (theme preset, page width, zoom, user
+/// dictionary) to `bench.conf`. Called on window close.
 fn save_bench_conf(app: &AppWindow, controller: &Rc<RefCell<Controller>>) {
     let c = controller.borrow();
     let text = format!(
-        "# Slint-markdown bench UI state (auto-saved on close)\ndark = {}\npage-mode = {}\nfont-size = {:.1}\n",
+        "# Slint-markdown bench UI state (auto-saved on close)\ndark = {}\npage-mode = {}\nfont-size = {:.1}\nspell-ignore = {}\n",
         app.get_dark(),
         c.page_mode,
-        c.font.size
+        c.font.size,
+        format_spell_ignore(&c.spell_ignored)
     );
     if let Err(e) = std::fs::write("bench.conf", text) {
         eprintln!("[bench.conf] failed to save: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spell_ignore_conf_roundtrip() {
+        let words = vec!["wordd".to_string(), "anothe".to_string(), "don't".to_string()];
+        let line = format_spell_ignore(&words);
+        assert_eq!(line, "wordd,anothe,don't");
+        assert_eq!(parse_spell_ignore(&line), words);
+    }
+
+    #[test]
+    fn spell_ignore_conf_skips_junk() {
+        assert_eq!(parse_spell_ignore(""), Vec::<String>::new());
+        assert_eq!(parse_spell_ignore(" , ,"), Vec::<String>::new());
+        let long = "x".repeat(100);
+        assert_eq!(parse_spell_ignore(&format!("ok,{long}")), vec!["ok".to_string()]);
     }
 }
 

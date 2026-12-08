@@ -1064,6 +1064,9 @@ impl<'a> ParserState<'a> {
             } else {
                 line_end_of(src, b.range.end.saturating_sub(1)).max(b.range.end.min(len))
             };
+            // whether this block fully owns its source range (no overlap with
+            // the previous block) — quote-depth splitting is only safe then
+            let owns_range = start >= cursor;
             if start < cursor {
                 // overlap with the previous block — happens when a list item
                 // (whose raw range spans the whole item) contains a structural
@@ -1211,6 +1214,75 @@ impl<'a> ParserState<'a> {
                             });
                         }
                     }
+                }
+            }
+            // A block inside quote containers can span lines of DIFFERENT
+            // quote depth (pulldown lazily continues the paragraph across a
+            // depth drop: "> > > c\n> d" is one block with 3 quote
+            // containers). Split at every line whose own `>` count differs
+            // from the block's depth (but not at lazy lines with zero `>`,
+            // which legitimately stay at the enclosing depth) so each part
+            // renders at its own nesting level.
+            let qd = b.containers.iter().filter(|c| matches!(c, Container::Quote)).count();
+            if owns_range && qd > 0 && b.lines.len() > 1 && b.range.start < b.range.end && matches!(b.kind, BlockKind::Paragraph | BlockKind::Heading { .. } | BlockKind::ListItem { .. }) {
+                let mut split_at: Vec<usize> = Vec::new(); // line indices that start a new part
+                for (li, l) in b.lines.iter().enumerate().skip(1) {
+                    let le = if l.end > l.start && src.as_bytes()[l.end - 1] == b'\n' { l.end - 1 } else { l.end };
+                    let prefix = scan_line_prefix(src, l.start, le);
+                    let q = prefix.tokens.iter().filter(|t| matches!(t, PrefixToken::Quote(_))).count();
+                    if q > 0 && q != qd {
+                        split_at.push(li);
+                    }
+                }
+                if !split_at.is_empty() {
+                    let quote_depth_of = |l: &Range<usize>| -> usize {
+                        let le = if l.end > l.start && src.as_bytes()[l.end - 1] == b'\n' { l.end - 1 } else { l.end };
+                        scan_line_prefix(src, l.start, le).tokens.iter().filter(|t| matches!(t, PrefixToken::Quote(_))).count()
+                    };
+                    let mut parts: Vec<Block> = Vec::new();
+                    let mut li0 = 0usize;
+                    for &li1 in split_at.iter().chain(std::iter::once(&b.lines.len())) {
+                        let mut p = Block {
+                            range: b.lines[li0].start..b.lines[li1 - 1].end.max(b.lines[li0].start),
+                            kind: b.kind.clone(),
+                            containers: b.containers.clone(),
+                            lines: b.lines[li0..li1].to_vec(),
+                            inlines: Vec::new(),
+                            markers: Vec::new(),
+                        };
+                        if li0 > 0 {
+                            // the part's own quote depth comes from its first line
+                            let q = quote_depth_of(&p.lines[0]);
+                            p.containers.retain(|c| !matches!(c, Container::Quote));
+                            for _ in 0..q {
+                                p.containers.push(Container::Quote);
+                            }
+                        }
+                        parts.push(p);
+                        li0 = li1;
+                    }
+                    // partition inline spans/markers into their part by range
+                    for sp in &b.inlines {
+                        for p in parts.iter_mut() {
+                            if sp.range.start >= p.range.start && sp.range.end <= p.range.end {
+                                p.inlines.push(sp.clone());
+                                break;
+                            }
+                        }
+                    }
+                    for m in &b.markers {
+                        for p in parts.iter_mut() {
+                            if m.range.start >= p.range.start && m.range.end <= p.range.end {
+                                p.markers.push(m.clone());
+                                break;
+                            }
+                        }
+                    }
+                    for p in parts {
+                        cursor = p.range.end.max(cursor);
+                        blocks.push(p);
+                    }
+                    continue;
                 }
             }
             cursor = b.range.end.max(cursor);

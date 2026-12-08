@@ -884,3 +884,37 @@ fn named_css_colors_in_span_style() {
     assert!(colors.contains(&(255, 0, 0)), "named red resolved: {colors:?}");
     assert!(colors.contains(&(0, 192, 0)), "hex green resolved: {colors:?}");
 }
+
+#[test]
+fn quote_depth_drop_splits_block() {
+    // pulldown lazily continues the paragraph across a depth drop, giving one
+    // block with 3 quote containers spanning both lines — the model must split
+    // it so "> d" renders at depth 1
+    let src = "> a\n> > b\n> > > c\n> d\n";
+    let p = parse(src);
+    let qd: Vec<usize> = p
+        .blocks
+        .iter()
+        .map(|b| b.containers.iter().filter(|c| matches!(c, Container::Quote)).count())
+        .collect();
+    assert_eq!(qd, vec![1, 2, 3, 1], "quote depth per block: {qd:?}");
+    let d = p.blocks.iter().find(|b| b.range.start == 18).expect("the `> d` line");
+    assert_eq!(d.containers.iter().filter(|c| matches!(c, Container::Quote)).count(), 1);
+}
+
+#[test]
+fn hard_break_spaces_are_concealed_in_prose() {
+    let src = "para  \nnext\n";
+    let p = parse(src);
+    let ranges = all_conceal_ranges(&p.blocks[0], src);
+    assert!(ranges.iter().any(|r| r.start == 4 && r.end == 6), "trailing 2 spaces concealed: {ranges:?}");
+    // but a blank line of spaces stays fully editable
+    let src2 = "a\n\n  \nb\n";
+    let p2 = parse(src2);
+    for b in &p2.blocks {
+        if b.kind == BlockKind::Blank {
+            let r = all_conceal_ranges(b, src2);
+            assert!(r.is_empty(), "blank line spaces not concealed: {r:?}");
+        }
+    }
+}

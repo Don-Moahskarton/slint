@@ -50,9 +50,11 @@ it a view-layer-only addition:
   in `src/editor_view.rs::reproject()` only when `doc.version` changes
   (conceal/code/image ranges skipped), painted as `MdDeco` kind "squiggle"
   (zigzag `Path` in `ui/widgets/markdown_editor.slint`); the context menu in
-  `ctx_open_at` prepends "Replace with …" suggestions + "Ignore word"
-  (`ctx_action` handles `spellrep:N` / `spellignore`). Drive commands
-  `spell` / `spellsuggest` / `spellfake` (injected ranges for headless
+  `ctx_open_at` prepends "Replace with …" suggestions + "Add to dictionary"
+  (`ctx_action` handles `spellrep:N` / `spellignore`). "Add to dictionary"
+  persists the word to `bench.conf` (`spell-ignore = ...`) across launches
+  (round 9). Drive commands `spell` / `spellsuggest` / `spellfake` /
+  `spellignored` / `spellignoreword` (injected ranges/words for headless
   testing) in `src/bin/drive.rs`.
 
 macOS would use `NSSpellChecker` via `objc2`/`objc2-foundation` (not in the

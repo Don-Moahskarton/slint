@@ -845,6 +845,37 @@ pub fn conceal_ranges(block: &Block, src: &str, _caret: Option<usize>) -> Vec<By
         out.push(tag);
     }
 
+    // A hard break's trailing bytes (two+ spaces/tabs or a backslash right
+    // before the newline) are invisible in the render — they ARE the line
+    // break — and structural: the caret never rests between them (typing
+    // there would silently downgrade the hard break to a soft one). Only
+    // prose blocks: a blank line of spaces stays a normal editable line.
+    if matches!(
+        block.kind,
+        BlockKind::Paragraph | BlockKind::Heading { .. } | BlockKind::ListItem { .. } | BlockKind::Html | BlockKind::FootnoteDef { .. }
+    ) {
+        let b = src.as_bytes();
+        for line in &block.lines {
+            let line_end = if line.end > line.start && matches!(b.get(line.end - 1), Some(b'\n') | Some(b'\r')) {
+                line.end - 1
+            } else {
+                line.end
+            };
+            if !matches!(b.get(line_end), Some(b'\n') | Some(b'\r')) {
+                continue;
+            }
+            let mut s = line_end;
+            while s > line.start && matches!(b.get(s - 1), Some(b' ') | Some(b'\t')) {
+                s -= 1;
+            }
+            if line_end - s >= 2 {
+                out.push(s..line_end);
+            } else if s > line.start && b.get(s - 1) == Some(&b'\\') {
+                out.push(s - 1..line_end);
+            }
+        }
+    }
+
     // Special block kinds: fences, rule marker, table delimiter. The fence
     // conceal ranges extend over the adjacent newline so the concealed fence
     // lines leave no empty visual line inside the code block.

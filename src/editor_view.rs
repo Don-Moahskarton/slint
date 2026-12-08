@@ -196,8 +196,9 @@ pub struct Controller {
     /// the doc version changes); painted as squiggle decos
     pub spell_ranges: Vec<std::ops::Range<usize>>,
     spell_version: u64,
-    /// session-ignored words ("Ignore" in the ctx menu)
-    spell_ignored: Vec<String>,
+    /// user-ignored words ("Add to dictionary" in the ctx menu); persisted to
+    /// bench.conf across launches by app_wiring
+    pub spell_ignored: Vec<String>,
     /// pending ctx-menu spell replacements: (source range, replacement text)
     spell_menu: Vec<(std::ops::Range<usize>, String)>,
     /// Ctrl+G mode: the find bar is a "go to line" input (query = line number)
@@ -2776,7 +2777,7 @@ impl Controller {
                         })
                         .collect();
                     if !head.is_empty() {
-                        head.push(item("Ignore word", "spellignore", true));
+                        head.push(item("Add to dictionary", "spellignore", true));
                         head.push(sep());
                         items.splice(0..0, head);
                     }
@@ -2838,12 +2839,19 @@ impl Controller {
                 return;
             }
             "spellignore" => {
-                // session-ignore the misspelled word under the caret
+                // add the misspelled word under the caret to the user
+                // dictionary (persisted via bench.conf, like web editors)
                 let off = self.ed.sel.head;
                 if let Some(r) = self.spell_ranges.iter().find(|r| r.start <= off && off <= r.end).cloned() {
                     let src = self.ed.source();
                     if let Some(w) = src.get(r.clone()).map(|t| t.to_string()) {
-                        self.spell_ignored.push(w);
+                        if !w.contains(',') && w.chars().count() <= 64 && !self.spell_ignored.contains(&w) {
+                            self.spell_ignored.push(w);
+                            // keep the dictionary bounded
+                            if self.spell_ignored.len() > 500 {
+                                self.spell_ignored.remove(0);
+                            }
+                        }
                         self.spell_ranges.retain(|x| *x != r);
                     }
                 }

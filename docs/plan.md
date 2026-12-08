@@ -493,3 +493,60 @@ New this round:
 Verified: 272 unit tests; drive suite re-run; squiggle paint verified via
 injected ranges (`shots/zz17-squiggle.png`); quote-Enter and table-exit
 probes (`shots/zz17-q2.drive`, `zz17-tabexit.drive`).
+
+## 14. Round-9 (v113/v114): persistent user dictionary + table-exit fix
+
+- **"Add to dictionary" persists across launches.** The ctx-menu entry on a
+  misspelled word (was "Ignore word", session-only) is now "Add to
+  dictionary": the word lands in `Controller::spell_ignored`, is written to
+  `bench.conf` as `spell-ignore = word1,word2,...` on window close
+  (`save_bench_conf`) and restored on launch (`load_bench_conf`), capped at
+  500 entries, deduped, comma-free. Drive hooks: `spellignored` /
+  `spellignoreword <word>`; conf parse/format round-trip is unit-tested in
+  `app_wiring.rs`.
+- **Shift+Tab out of a table no longer lands inside the table.** With a
+  blank separator line above the table, `table_move_cell` used
+  `blocks[bi-1].range.end`, which equals the table block's start — the
+  caret then rendered inside the first cell. It now walks back over blank
+  blocks and clamps the target strictly before the table start (unit test
+  updated; the old expectation encoded the bug).
+
+Verified: `cargo test --workspace` all green; drive probes
+`shots/zz18s.drive` (dictionary add/dedupe), `shots/zz17v-tablexit.drive`
+(caret on the blank line above the table, table block inactive).
+
+Round-18 audit fixes (sub-agent render/edit/perf passes, `shots/zz18*`):
+
+- **Quote depth drops render at the right level.** pulldown lazily continues
+  a paragraph across a quote-depth drop (`> > > c\n> d` becomes ONE block
+  with 3 quote containers), so `> d` rendered at depth 3. `parse::finish` now
+  splits such blocks at every line whose own `>` count differs from the
+  block's depth (lazy zero-`>` lines stay), each part getting its own
+  container depth (guarded to blocks that fully own their source range, so
+  degenerate fuzz blocks are untouched — the 2000-seed fuzz hunt stays green).
+- **Hard-break bytes are structural.** The two+ trailing spaces (or `\`
+  before the newline) of a prose line are now concealed and `run_is_structural`:
+  typing/Enter inside the zone snaps BEFORE it (`paraX  \n`, break intact),
+  Backspace skips without deleting, Enter doesn't orphan the spaces onto
+  their own line. Blank lines of spaces stay editable.
+- **Callout tag is structural even when merged with the quote prefix.**
+  `run_is_structural` now tests overlap with the `[!TAG]` range (the merged
+  `> [!NOTE]` conceal run starts before the tag, so containment failed) —
+  typing inside `[!NOTE]` lands after the tag.
+- **Source-order block neighbors.** Footnote defs are moved to the end of the
+  block vector; `prev_line_end`/`next_line_start` now find neighbors by source
+  range, so Left at a footnote def's content start no longer jumps to the
+  document end.
+- **Delete at a setext title's end is a no-op** (never merges the `====`
+  underline into the title). **Left from a first fence line clamps to the
+  first content position** instead of resting inside the concealed fence.
+- Perf audit: 225 KB / 6000-line docs load < 0.8 s with ~15–36 ms keystrokes
+  and deep scroll works; only the pathological 4 MB single-line doc is slow
+  (~30 s load, ~20 s/keystroke — parley shapes the whole line per edit;
+  documented limit).
+
+Non-bugs confirmed during triage (web-editor standard behavior, kept):
+Delete at a line end merging the next line's marker away (ProseMirror join),
+Backspace at a construct's content start un-formatting it (heading →
+paragraph, list → paragraph, quote → unquote, indented code → outdent),
+`\` rendering as one backslash (fixture had four).

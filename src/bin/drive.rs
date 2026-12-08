@@ -956,6 +956,26 @@ fn main() {
                     println!("spell {}..{} {:?}", r.start, r.end, &src[r.start..r.end]);
                 }
             }
+            "spellignored" => {
+                let c = controller.borrow();
+                println!("ignored {:?}", c.spell_ignored);
+            }
+            "spellignoreword" => {
+                // test hook: same effect as the ctx-menu "Add to dictionary"
+                let mut c = controller.borrow_mut();
+                let w = parts[1..].join(" ");
+                if !w.is_empty() && !c.spell_ignored.contains(&w) {
+                    c.spell_ignored.push(w.clone());
+                }
+                let src = c.ed.source();
+                c.spell_ranges.retain(|r| src.get(r.clone()).map_or(true, |t| t != w));
+                drop(c);
+                let app2 = app.clone_strong();
+                controller.borrow_mut().reproject(&app2);
+                headless::pump();
+                let c = controller.borrow();
+                println!("ignored {:?}", c.spell_ignored);
+            }
             "spellsuggest" => {
                 let word = parts[1..].join(" ");
                 #[cfg(windows)]
