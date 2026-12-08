@@ -219,6 +219,10 @@ caret's own line, so raw Markdown is never visible.
   bottom-right corner resizes it live — the construct is rewritten to
   `<img src alt width height>` (the only size carrier the offline renderer
   honors; `![alt](url =WxH)` is not parsed by pulldown). One undo step.
+  Both directions work without a size cap (the layout raises max_h so a
+  drag can grow past the old ~6-line cap), and clicking a resized `<img>`
+  image re-selects it (the hit test matches `<img>` Html markers, not just
+  `![..](..)` Image markers), so the handle stays reachable after growing.
 - Ctrl+V with a bitmap on the clipboard embeds it as a PNG data: URI
   (arboard in the interactive app via the new `clipboard-read-image`
   callback; unwired/empty in the headless harness). Ctrl+Shift+V stays

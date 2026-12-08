@@ -1707,9 +1707,10 @@ impl Controller {
                         .markers
                         .iter()
                         .find(|m| {
-                            m.kind == slint_markdown_core::model::MarkerKind::Image
-                                && m.construct.start <= src_off
-                                && src_off <= m.construct.end
+                            let is_img = m.kind == slint_markdown_core::model::MarkerKind::Image
+                                || (m.kind == slint_markdown_core::model::MarkerKind::Html
+                                    && slint_markdown_core::image::parse_img_tag(&src[m.range.clone()]).is_some());
+                            is_img && m.construct.start <= src_off && src_off <= m.construct.end
                         })
                         .map(|m| m.construct.clone());
                 }
