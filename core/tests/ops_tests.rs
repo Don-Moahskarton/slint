@@ -2623,7 +2623,7 @@ fn typing_inside_callout_tag_snaps_past_tag() {
     let src = "> [!NOTE]\n> body\n";
     let tag = src.find("N").unwrap(); // inside [!NOTE]
     let (s, _) = run(src, tag, |e| e.insert_text("X"));
-    assert_eq!(s, "> [!NOTE]X\n> body\n", "typed char lands after the tag: {s:?}");
+    assert_eq!(s, "> [!NOTE]\n> Xbody\n", "typed char lands on the body line, tag intact: {s:?}");
 }
 
 #[test]
@@ -2650,4 +2650,15 @@ fn left_from_first_fence_line_stays_at_content() {
     let (s, sel) = run(src, 8, |e| e.move_left(false));
     assert_eq!(s, src);
     assert_eq!(sel.head, 8, "no visible position before the fence: {sel:?}");
+}
+
+#[test]
+fn typing_after_callout_tag_lands_on_body_line() {
+    // the tag line of a callout has no editable position after [!TAG]:
+    // typing there would expose the raw tag (the line would stop being a
+    // callout) — the insert must go to the body line
+    let src = "> [!NOTE]\n> body\n";
+    let after_tag = src.find(']').unwrap() + 1; // right after ]
+    let (s, _) = run(src, after_tag, |e| e.insert_text("X"));
+    assert_eq!(s, "> [!NOTE]\n> Xbody\n", "X lands on the callout body: {s:?}");
 }

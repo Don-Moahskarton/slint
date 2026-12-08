@@ -1257,6 +1257,26 @@ impl<'a> ParserState<'a> {
                             for _ in 0..q {
                                 p.containers.push(Container::Quote);
                             }
+                            // a ListItem kind cloned from the original block
+                            // carries the ORIGINAL first line's marker, which
+                            // may lie before this part's range (underflow in
+                            // layout hashing) — rescan from the part's first
+                            // line, or degrade to a plain paragraph
+                            if matches!(p.kind, BlockKind::ListItem { .. }) {
+                                let fl = p.lines[0].clone();
+                                let fle = if fl.end > fl.start && src.as_bytes()[fl.end - 1] == b'\n' { fl.end - 1 } else { fl.end };
+                                let prefix = scan_line_prefix(src, fl.start, fle);
+                                match prefix.list_marker() {
+                                    Some((mrange, kind, task)) => {
+                                        let mut mrange = mrange.clone();
+                                        if let Some(t) = task {
+                                            mrange.end = mrange.end.max(t.end);
+                                        }
+                                        p.kind = BlockKind::ListItem { kind: kind.clone(), marker: mrange, index: 1 };
+                                    }
+                                    None => p.kind = BlockKind::Paragraph,
+                                }
+                            }
                         }
                         parts.push(p);
                         li0 = li1;

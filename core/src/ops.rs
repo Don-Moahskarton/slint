@@ -551,6 +551,15 @@ pub fn snap_edit_point(ctx: &OpCtx, off: usize) -> usize {
             cur = next_line_start(ctx, bi, &block, li);
             continue;
         }
+        // a callout's tag line has no editable position after the [!TAG]:
+        // typing there would end the tag line, drop the callout styling on
+        // re-parse and expose the raw tag — snap to the body line instead
+        if let Some((_, tag)) = detect_callout(&ctx.src, &block) {
+            if li == 0 && cur >= tag.end {
+                cur = next_line_start(ctx, bi, &block, li);
+                continue;
+            }
+        }
         // a caret inside (or at the end of) a hard break's trailing spaces
         // snaps BACKWARD, before the zone: inserting at the zone's end would
         // land between the spaces and the newline and silently downgrade the
