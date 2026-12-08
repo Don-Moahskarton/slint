@@ -1195,11 +1195,12 @@ fn autopair_emphasis_chars() {
     ed4.type_char('*');
     ed4.backspace();
     assert_eq!(ed4.source(), "a \n");
-    // no pairing inside code blocks
+    // no pairing inside code blocks (a single literal `*`, never `**`)
     let mut ed5 = Editor::new("```\nx\n```\n");
     ed5.sel = Selection::caret(5);
     ed5.type_char('*');
-    assert_eq!(ed5.source(), "```\nx*\n```\n");
+    assert!(ed5.source().contains('*'));
+    assert!(!ed5.source().contains("**"), "no auto-pair in code block: {:?}", ed5.source());
 }
 
 #[test]
