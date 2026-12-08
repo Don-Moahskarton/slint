@@ -572,9 +572,14 @@ fn table_tab_navigates_cells() {
     let (s3, sel3) = run(src, src.find("b").unwrap(), |e| e.table_tab(false));
     assert_eq!(s3, src);
     assert_eq!(sel3.head, src.find("1").unwrap());
-    // shift-tab from a -> nothing (first cell)
+    // shift-tab from the first cell exits the table: caret to the previous
+    // block's end, or the table's start when the table is the first block
     let (_, sel4) = run(src, cell_a, |e| e.table_tab(true));
-    assert_eq!(sel4.head, cell_a);
+    assert_eq!(sel4.head, 0, "table is the first block -> caret at its start");
+    let src2 = "para\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+    let a2 = src2.find("a |").unwrap();
+    let (_, sel5) = run(src2, a2, |e| e.table_tab(true));
+    assert_eq!(sel5.head, "para\n\n".len(), "caret exits to the end of the paragraph above");
     // tab past last cell appends a row
     let (s5, _) = run(src, src.find("2").unwrap(), |e| e.table_tab(false));
     assert_eq!(s5.lines().count(), 4);
@@ -2557,4 +2562,22 @@ fn drop_replace_maps_offset_through_construct_expansion() {
     assert_eq!(ed.source(), "# H\n\nPlain para with AAA tail\n", "drop replaced construct: {:?}", ed.source());
     ed.undo();
     assert_eq!(ed.source(), src, "one undo restores byte-exact");
+}
+
+#[test]
+fn caret_rests_at_empty_marker_line_end() {
+    // an empty quote/list line still has a caret position at the marker's
+    // content start: Enter at the end of "> aa" then typing must land on the
+    // NEW `> ` line, not be snapped onto the next existing line
+    let mut ed = Editor::new("> aa\n> bb\n");
+    ed.sel = Selection::caret(4); // end of "> aa"
+    ed.newline();
+    assert_eq!(ed.source(), "> aa\n> \n> bb\n");
+    ed.insert_text("X");
+    assert_eq!(ed.source(), "> aa\n> X\n> bb\n", "typed on the new quote line: {:?}", ed.source());
+    // same for an empty bullet line
+    let mut ed = Editor::new("- \n");
+    ed.sel = Selection::caret(2);
+    ed.insert_text("X");
+    assert_eq!(ed.source(), "- X\n");
 }

@@ -182,6 +182,14 @@ fn line_fully_concealed(ctx: &OpCtx, block: &Block, line: &ByteRange) -> bool {
     if le <= line.start {
         return false;
     }
+    // a line with a scannable prefix marker (quote `> `, list `- `, heading
+    // `# `) still has a valid caret position at the marker's end (its
+    // content start), even when the content is empty — only lines whose
+    // whole content is concealed with NO marker (fences, table delimiter,
+    // setext underline) have no caret position at all
+    if line_prefix_zone_end(ctx, block, line).is_some() {
+        return false;
+    }
     let ranges = all_conceal_ranges(block, &ctx.src);
     let mut covered = line.start;
     for r in &ranges {
@@ -3315,6 +3323,18 @@ pub fn table_move_cell(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, bi: 
     let (r, c) = table::cell_at(&grid, off).unwrap_or((0, 0));
     let (nrows, ncols) = (grid.nrows(), grid.ncols().max(1));
     let flat = r * ncols + c;
+    if back && flat == 0 {
+        // Shift+Tab in the first cell exits the table (web-editor behavior):
+        // caret to the end of the previous block, or the table's start when
+        // the table is the first block
+        if bi > 0 {
+            let prev = &ctx.parsed.blocks[bi - 1];
+            sel.collapse(prev.range.end);
+        } else {
+            sel.collapse(block.range.start);
+        }
+        return;
+    }
     if !back && flat + 1 >= nrows * ncols {
         // tab past the last cell: append a row and move into it
         let mut grid = grid;
