@@ -562,3 +562,17 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   Verified: `- a\n\n- b\n\n- c\n` steps 32.2px vs tight 24.6px; Enter inside
   a loose item keeps the blank separators and the following items loose.
   Unit test `loose_list_items_flagged_and_spaced`.
+
+## 16. Round-11 (v116): giant-block paint windowing
+
+- `layout::paint_runs_styled` takes an optional block-relative y window
+  (lines are y-ordered, so the scan skips/breaks early); `paint_block`
+  receives it from `reproject` only when a block is taller than ~10
+  viewports, and filters image boxes by the same window. A 4 MB single-line
+  document (one block, ~31k wrapped lines) previously turned every line into
+  a paint run; now only the visible window is painted. Measured (release
+  drive): 4 MB single-line load+keystroke ~2.2 s total, 1 MB ~0.8 s; normal
+  225 KB multi-paragraph docs unchanged (<0.8 s load, 15–36 ms keystrokes).
+  The earlier "~30 s" figure was a debug-build artifact.
+- Verified implicitly by the full drive suite (blocks output for normal docs
+  is unchanged — the window only engages for >10-viewport blocks).

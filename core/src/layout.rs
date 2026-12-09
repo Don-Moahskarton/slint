@@ -402,7 +402,7 @@ impl LayoutEngine {
         for row in &grid.rows {
             for (ci, cell) in row.iter().enumerate() {
                 let l = self.cell_layout(src, block, &cell.content, 100000.0, font);
-                let w = paint_runs_styled(&l, &synth_cell_block(block, &cell.content))
+                let w = paint_runs_styled(&l, &synth_cell_block(block, &cell.content), None)
                     .iter()
                     .map(|r| r.x + r.w)
                     .fold(0.0, f32::max)
@@ -437,7 +437,7 @@ impl LayoutEngine {
                 // the cell keeps its unbounded height — which already accounts
                 // for inline image boxes (parley grows the line for them)
                 let l0 = self.cell_layout(src, block, &cell.content, 100000.0, font);
-                let w0 = paint_runs_styled(&l0, &synth_cell_block(block, &cell.content))
+                let w0 = paint_runs_styled(&l0, &synth_cell_block(block, &cell.content), None)
                     .iter()
                     .map(|r| r.x + r.w)
                     .fold(0.0, f32::max)
@@ -622,8 +622,10 @@ pub fn paint_runs(bl: &BlockLayout) -> Vec<RunGeom> {
 }
 
 /// Like `paint_runs`, but resolves each run's style from the block's inline
-/// spans (via the source map).
-pub fn paint_runs_styled(bl: &BlockLayout, block: &Block) -> Vec<RunGeom> {
+/// spans (via the source map). `window` optionally restricts painting to a
+/// block-relative y range (for giant blocks, so only the visible lines are
+/// turned into paint runs); lines are y-ordered, so the scan stops early.
+pub fn paint_runs_styled(bl: &BlockLayout, block: &Block, window: Option<(f32, f32)>) -> Vec<RunGeom> {
     let mut out = Vec::new();
     let bstart = block.range.start;
     // parley's `line.items()` splits runs into glyph runs at STYLE boundaries,
@@ -640,6 +642,14 @@ pub fn paint_runs_styled(bl: &BlockLayout, block: &Block) -> Vec<RunGeom> {
         let lm = line.metrics();
         let y = lm.block_min_coord;
         let h = lm.block_max_coord - lm.block_min_coord;
+        if let Some((y0, y1)) = window {
+            if y + h < y0 {
+                continue;
+            }
+            if y > y1 {
+                break; // lines are y-ordered
+            }
+        }
         // iterate positioned items: inline image boxes are interleaved, and
         // each glyph run's `offset()` already accounts for boxes before it
         for item in line.items() {

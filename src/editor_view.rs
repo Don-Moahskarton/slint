@@ -540,7 +540,10 @@ impl Controller {
                 };
                 let spell_ranges = &self.spell_ranges;
                 self.eng.with_block(&src, &parsed, i, layout_w, &font, Some(caret), |bl| {
-                    let mut paint = paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel, table_metrics[i].as_ref(), self.img_resize_preview, band_h, cur_callout);
+                    // giant blocks (taller than ~10 viewports): paint only
+                    // the visible line window, not the whole block
+                    let win = if h0 > vp_h0 * 10.0 { Some((vis_lo - block_y, vis_hi - block_y)) } else { None };
+                    let mut paint = paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel, table_metrics[i].as_ref(), self.img_resize_preview, band_h, cur_callout, win);
                     // wavy underlines for misspellings intersecting this block
                     for r in spell_ranges.iter() {
                         let a = r.start.max(block.range.start);
@@ -3228,7 +3231,7 @@ fn measure_table(
     for row in &grid.rows {
         for (ci, cell) in row.iter().enumerate() {
             let (w, img_w) = eng.with_cell(src, block, &cell.content, 100000.0, font, |cbl, cb| {
-                let tw = paint_runs_styled(cbl, cb).iter().map(|r| r.x + r.w).fold(0.0, f32::max);
+                let tw = paint_runs_styled(cbl, cb, None).iter().map(|r| r.x + r.w).fold(0.0, f32::max);
                 let iw = cbl.image_boxes.iter().map(|im| im.w).fold(0.0, f32::max);
                 (tw, iw)
             });
@@ -3301,7 +3304,7 @@ fn layout_table_cells(
                     let cw = col_w.get(ci).copied().unwrap_or(80.0) - pad;
                     let synth = slint_markdown_core::layout::synth_cell_block(block, &cell.content);
                     let layout = eng.cell_layout(src, block, &cell.content, cw, font);
-                    let disp_w = paint_runs_styled(&layout, &synth).iter().map(|r| r.x + r.w).fold(0.0, f32::max);
+                    let disp_w = paint_runs_styled(&layout, &synth, None).iter().map(|r| r.x + r.w).fold(0.0, f32::max);
                     CellLayout { content: cell.content.clone(), synth, layout, disp_w }
                 })
                 .collect()
@@ -3421,11 +3424,19 @@ fn paint_block(
     img_preview: Option<(usize, u32, u32)>,
     callout_band_h: Option<f32>,
     callout_kind: Option<slint_markdown_core::model::CalloutKind>,
+    // block-relative y window to paint (giant blocks: only the visible lines
+    // become paint runs, instead of the whole 30k-line block)
+    win: Option<(f32, f32)>,
 ) -> BlockPaint {
     let bstart = block.range.start;
     let mut runs: Vec<MdRun> = Vec::new();
     let mut images: Vec<MdImage> = Vec::new();
     for im in &bl.image_boxes {
+        if let Some((y0, y1)) = win {
+            if im.y + im.h < y0 || im.y > y1 {
+                continue;
+            }
+        }
         if let Some(img) = slint_image_for(&im.url) {
             // the image's source construct: map the box's display offset back
             // to source and find the Image marker (or <img> tag) covering it
@@ -3462,7 +3473,7 @@ fn paint_block(
             });
         }
     }
-    for r in paint_runs_styled(bl, block) {
+    for r in paint_runs_styled(bl, block, win) {
         let st = &r.style;
         let color = if let Some((r, g, b)) = st.color {
             slint::Brush::from(slint::Color::from_rgb_u8(r, g, b))
@@ -3728,7 +3739,7 @@ fn paint_block(
                         let cd = row_cells.and_then(|rc| rc.get(ci));
                         let (cruns, cell_disp_w): (Vec<slint_markdown_core::layout::RunGeom>, f32) = match cd {
                             Some(cd) => {
-                                let rs = paint_runs_styled(&cd.layout, &cd.synth);
+                                let rs = paint_runs_styled(&cd.layout, &cd.synth, None);
                                 (rs, cd.disp_w)
                             }
                             None => (Vec::new(), 0.0),

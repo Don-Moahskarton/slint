@@ -293,7 +293,7 @@ fn run_styles_do_not_bleed_across_concealed_prefix() {
     let mut eng = LayoutEngine::new();
     let font = FontSpec::sans(14.0);
     let runs = eng.with_block(src, &parsed, 0, 894.0, &font, None, |bl| {
-        paint_runs_styled(bl, &parsed.blocks[0])
+        paint_runs_styled(bl, &parsed.blocks[0], None)
     });
     let find = |t: &str| runs.iter().find(|r| r.text == t).unwrap_or_else(|| panic!("no run {t:?}: {:?}", runs.iter().map(|r| r.text.clone()).collect::<Vec<_>>()));
     assert!(!find("see").style.bold && find("see").style.link.is_none() && find("see").style.footnote.is_none());
