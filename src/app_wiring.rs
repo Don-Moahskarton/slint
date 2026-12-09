@@ -520,12 +520,16 @@ pub fn wire(
             if let Ok(c) = c.try_borrow() {
                 let dark = app3.get_dark();
                 let src = c.ed.source();
-                let html = slint_markdown_core::html::render_html_ext(&src, dark);
                 let target = save_path2
                     .borrow()
                     .clone()
                     .map(|p| p.with_extension("html"))
                     .unwrap_or_else(|| std::path::PathBuf::from("document.html"));
+                let title = target
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "Markdown".to_string());
+                let html = slint_markdown_core::html::render_html_titled(&src, dark, &title);
                 match std::fs::write(&target, &html) {
                     Ok(()) => println!("[export-html] {} bytes -> {}", html.len(), target.display()),
                     Err(e) => eprintln!("[export-html] failed to write {}: {e}", target.display()),

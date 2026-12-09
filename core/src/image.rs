@@ -186,8 +186,9 @@ pub fn parse_img_tag(tag: &str) -> Option<(String, Option<f32>, Option<f32>)> {
     src.map(|s| (s, w, h))
 }
 
-/// First bytes of the image behind `url` (local file or data: URI), capped.
-pub fn image_bytes(url: &str) -> Option<Vec<u8>> {
+/// Whole image behind `url` (local file or data: URI), uncapped — used when
+/// embedding images (HTML export, clipboard paste).
+pub fn image_bytes_full(url: &str) -> Option<Vec<u8>> {
     if let Some(rest) = url.strip_prefix("data:") {
         let comma = rest.find(',')?;
         let (meta, payload) = rest.split_at(comma);
@@ -198,19 +199,31 @@ pub fn image_bytes(url: &str) -> Option<Vec<u8>> {
         if meta.contains(";base64") {
             return Some(base64_decode(payload));
         }
-        return Some(payload.as_bytes().to_vec()); // URL-encoded; close enough for sniffing
+        return Some(payload.as_bytes().to_vec());
     }
-    let path = url.strip_prefix("file://").unwrap_or(url);
-    let path = if path.len() > 2 && path.starts_with('/') && path.as_bytes()[2] == b':' {
-        &path[1..]
-    } else {
-        path
-    };
+    let path = local_path_of(url)?;
     let mut f = std::fs::File::open(path).ok()?;
     use std::io::Read;
-    let mut buf = Vec::with_capacity(64 * 1024);
-    f.by_ref().take(256 * 1024).read_to_end(&mut buf).ok()?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).ok()?;
     Some(buf)
+}
+
+/// Normalize a url to a local filesystem path (strips `file://` and the
+/// leading slash of `/C:/...` drive paths).
+fn local_path_of(url: &str) -> Option<&str> {
+    let path = url.strip_prefix("file://").unwrap_or(url);
+    if path.len() > 2 && path.starts_with('/') && path.as_bytes()[2] == b':' {
+        Some(&path[1..])
+    } else {
+        Some(path)
+    }
+}
+
+/// First bytes of the image behind `url` (local file or data: URI), capped.
+pub fn image_bytes(url: &str) -> Option<Vec<u8>> {
+    let bytes = image_bytes_full(url)?;
+    Some(bytes.into_iter().take(256 * 1024).collect())
 }
 
 /// Standard base64 encoding (used to embed dragged image data as a data: URI).

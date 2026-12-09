@@ -730,3 +730,14 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   ops_tests.rs. After the fix all 30000 seeds pass (sel in-bounds on char
   boundaries, re-parse partitions the source, undo-all byte-exact).
   290 workspace tests pass.
+
+## 31. Round-26 (v136): standalone HTML export (embedded images, real title)
+
+- `render_html_ext` now post-processes the pulldown HTML and rewrites
+  `<img src="LOCAL">` to a base64 data: URI when the file loads (full read
+  via new `image::image_bytes_full`; href percent-decoding for paths with
+  spaces; remote/data: urls untouched), so the export is truly standalone.
+  New `render_html_titled` sets the document title from the exported file
+  stem. Unit test covers embed/percent-decode/remote/data/missing cases.
+  Drive-verified: dark export of demo.md contains h1/table/checkboxes/
+  embedded png/footnotes/code/blockquote/hr. 291 workspace tests pass.
