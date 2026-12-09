@@ -120,7 +120,7 @@ Slint-markdown/
 ├── core/                   slint-markdown-core — Slint-free editor core + unit tests
 │   ├── Cargo.toml
 │   ├── src/                doc/undo/model/parse/ops/table/layout/html/image/sanitize
-│   └── tests/              parse/ops/fuzz/layout tests (274 tests)
+│   └── tests/              parse/ops/fuzz/layout tests (275 tests)
 ├── build.rs                compiles ui/*.slint at build time (slint-build)
 ├── src/
 │   ├── main.rs             entry point
@@ -168,7 +168,7 @@ cd /c/LocalStorage/Slint-markdown
 bash build.sh          # cargo build  (first run installs the toolchain)
 bash build.sh run      # cargo run — opens the bench window
 bash build.sh check    # cargo check --workspace
-bash build.sh test     # cargo test --workspace (288 tests across the workspace, incl. a 2000-seed adversarial fuzz)
+bash build.sh test     # cargo test --workspace (289 tests across the workspace, incl. a 2000-seed adversarial fuzz)
 ```
 
 The bench resolves **Slint 1.19.1** (see `Cargo.lock`).
