@@ -305,24 +305,6 @@ fn image_to_data_uri(img: &slint::Image) -> Option<String> {
     Some(format!("data:image/png;base64,{}", slint_markdown_core::image::base64_encode(&out)))
 }
 
-/// Open a URL in the system browser (Ctrl+Click on a link). Windows: go
-/// through `cmd /C start` with the URL quoted as the second argument.
-fn open_url(url: &str) {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return;
-    }
-    if std::env::var_os("SLINT_MD_NO_BROWSER").is_some() {
-        println!("[open-url] {url}");
-        return;
-    }
-    let url = url.to_string();
-    std::thread::spawn(move || {
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", &url])
-            .spawn();
-    });
-}
-
 fn len(v: f32) -> Coord {
     v as Coord
 }
@@ -2027,17 +2009,6 @@ impl Controller {
                 return;
             }
         }
-        // Ctrl+Click on a link/image follows it (web-editor behavior): the
-        // host opens the URL, the caret does not move
-        if ctrl && !shift && click_count == 1 {
-            let off = self.hit_at(cx, cy).unwrap_or(usize::MAX);
-            if let Some((_, cr, _, url)) = self.ed.link_at_offset(off) {
-                if off >= cr.start && off <= cr.end && !url.is_empty() {
-                    ui.invoke_editor_open_url_requested(slint::SharedString::from(url.as_str()));
-                    return;
-                }
-            }
-        }
         // grabbing an image's bottom-right handle starts a resize drag
         // (applied once on release, one undo step)
         if !shift && !ctrl && click_count == 1 {
@@ -2118,12 +2089,12 @@ impl Controller {
                 return;
             }
         }
-        // Ctrl+Click on a link opens it in the system browser (web-editor
-        // behavior); on a footnote ref, plain click already jumps below
-        if ctrl {
+        // Ctrl+Click on a link/image follows it (web-editor behavior): the
+        // host opens the URL through the public callback, the caret stays
+        if ctrl && !shift {
             if let Some((_, _, _, url)) = self.ed.link_at_offset(off) {
                 if !url.is_empty() {
-                    open_url(&url);
+                    ui.invoke_editor_open_url_requested(slint::SharedString::from(url.as_str()));
                     self.reproject(ui);
                     return;
                 }
