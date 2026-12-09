@@ -2,6 +2,10 @@
 # Changelog
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+ - Rust: Added `Window::clipboard_text()` and `Window::set_clipboard_text()` to read and write the system clipboard from the public `Window` API.
+
 ## [1.19.1] - 2026-11-24
 
  - AI plugins: Codex shows an interactive preview of your Slint UI inline, which you can open fullscreen.
