@@ -89,6 +89,7 @@ export component AppWindow inherits Window {
     callback editor-save-requested();
     callback editor-export-html-requested();
     callback editor-open-requested(path: string);
+    callback editor-open-url-requested(url: string);
     callback editor-clipboard-write(text: string);
     callback editor-clipboard-read() -> string;
     callback editor-clipboard-read-image() -> string;
@@ -151,6 +152,7 @@ export component AppWindow inherits Window {
         save-requested() => { root.editor-save-requested(); }
         export-html-requested() => { root.editor-export-html-requested(); }
         open-requested(p) => { root.editor-open-requested(p); }
+        open-url-requested(u) => { root.editor-open-url-requested(u); }
         clipboard-write(t) => { root.editor-clipboard-write(t); }
         clipboard-read() => { return root.editor-clipboard-read(); }
         clipboard-read-image() => { return root.editor-clipboard-read-image(); }

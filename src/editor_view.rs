@@ -2027,6 +2027,17 @@ impl Controller {
                 return;
             }
         }
+        // Ctrl+Click on a link/image follows it (web-editor behavior): the
+        // host opens the URL, the caret does not move
+        if ctrl && !shift && click_count == 1 {
+            let off = self.hit_at(cx, cy).unwrap_or(usize::MAX);
+            if let Some((_, cr, _, url)) = self.ed.link_at_offset(off) {
+                if off >= cr.start && off <= cr.end && !url.is_empty() {
+                    ui.invoke_editor_open_url_requested(slint::SharedString::from(url.as_str()));
+                    return;
+                }
+            }
+        }
         // grabbing an image's bottom-right handle starts a resize drag
         // (applied once on release, one undo step)
         if !shift && !ctrl && click_count == 1 {

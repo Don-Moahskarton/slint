@@ -688,3 +688,15 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   `<...>` form at every construct-building site; plain urls are unchanged.
   Verified that the `<...>` form also parses inside table cells with raw
   pipes. Regression tests in `ops_tests.rs`; 288 tests pass.
+
+## 27. Round-22 (v131): Ctrl+Click follows links/images
+
+- Ctrl+Click on a rendered link or image now fires a new public widget
+  callback `open-url-requested(url)` (host-provided, like the clipboard
+  callbacks — no private API); the caret does not move. The bench
+  implements it in `app_wiring.rs`: http/https/mailto go to the system
+  browser via `cmd /c start`, other urls resolve against the document's
+  folder. Verified via the drive harness `ctrlpress` command
+  (`[open-url] https://example.com/docs` fired, selection unchanged).
+  Drive suite at v130: PASS=1065 FAIL=57, failures byte-identical to the
+  triaged known-stale set. 288 tests pass.

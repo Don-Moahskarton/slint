@@ -299,6 +299,7 @@ export component MarkdownEditor inherits Rectangle {
     callback save-requested();
     callback export-html-requested();
     callback open-requested(path: string);   // drop a .md file -> open as document
+    callback open-url-requested(url: string); // Ctrl+Click a link/image -> host opens it
     // clipboard is host-provided (the widget itself uses no private API):
     // the embedding app implements these; the bench wires them to the
     // platform clipboard in src/app_wiring.rs

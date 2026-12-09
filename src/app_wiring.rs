@@ -412,6 +412,36 @@ pub fn wire(
         });
     }
     {
+        let save_path_o2 = save_path.clone();
+        app.on_editor_open_url_requested(move |url| {
+            let u = url.to_string();
+            println!("[open-url] {u}");
+            if crate::headless::is_headless() {
+                return;
+            }
+            // web links go to the browser; anything else is treated as a
+            // file path, resolved against the document's folder when relative
+            let target = if u.starts_with("http://") || u.starts_with("https://") || u.starts_with("mailto:") {
+                u.clone()
+            } else {
+                let p = std::path::PathBuf::from(&u);
+                if p.is_absolute() {
+                    u.clone()
+                } else {
+                    let base = save_path_o2
+                        .borrow()
+                        .as_ref()
+                        .and_then(|sp| sp.parent().map(|d| d.to_path_buf()))
+                        .unwrap_or_else(|| std::path::PathBuf::from("."));
+                    base.join(&p).to_string_lossy().into_owned()
+                }
+            };
+            let _ = std::process::Command::new("cmd")
+                .args(["/c", "start", "", &target])
+                .spawn();
+        });
+    }
+    {
         let app2 = app.clone_strong();
         let save_path_o = save_path.clone();
         app.on_editor_open_requested(move |path| {
