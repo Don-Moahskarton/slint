@@ -177,6 +177,7 @@ pub struct Controller {
     ctx_visible: bool,
     /// current hover tooltip text ("" = none)
     hover_tip: String,
+    hover_img_url: String,
     /// link construct the user dismissed the popup for (hidden until the
     /// caret leaves and re-enters a link)
     link_dismissed: Option<std::ops::Range<usize>>,
@@ -357,6 +358,7 @@ impl Controller {
             img_resize_preview: None,
             ctx_visible: false,
             hover_tip: String::new(),
+            hover_img_url: String::new(),
             pal: Palette::light(),
             link_dismissed: None,
             overlay_is_disp: false,
@@ -1771,8 +1773,9 @@ impl Controller {
             ui.set_editor_hover_interactive(interactive);
         }
         // hover tooltip (web-editor style): URL for links/images, hint for
-        // footnote refs and task checkboxes
-        let tip = self.hover_tip_at(cx, cy);
+        // footnote refs and task checkboxes; hovering an image also shows a
+        // thumbnail preview in the tooltip
+        let (tip, img_url) = self.hover_tip_at(cx, cy);
         let changed = tip != self.hover_tip;
         self.hover_tip = tip;
         if changed {
@@ -1780,29 +1783,41 @@ impl Controller {
             ui.set_editor_hover_tip_x(len(cx));
             ui.set_editor_hover_tip_y(len(cy));
         }
+        // thumbnail preview while hovering an image
+        let img_url = img_url.unwrap_or_default();
+        if img_url != self.hover_img_url {
+            self.hover_img_url = img_url.clone();
+            let img = if img_url.is_empty() { None } else { slint_image_for(&img_url) };
+            ui.set_editor_hover_img(img.unwrap_or_default());
+        }
     }
 
-    fn hover_tip_at(&mut self, cx: f32, cy: f32) -> String {
+    /// Hover tooltip text plus, when hovering an image construct, its url
+    /// (for the thumbnail preview).
+    fn hover_tip_at(&mut self, cx: f32, cy: f32) -> (String, Option<String>) {
         if self.task_checkbox_hit(cx, cy).is_some() {
-            return "Toggle task".to_string();
+            return ("Toggle task".to_string(), None);
         }
-        let Some(off) = self.hit_at(cx, cy) else { return String::new() };
+        let Some(off) = self.hit_at(cx, cy) else { return (String::new(), None) };
         if let Some((kind, _, _, url)) = self.ed.link_at_offset(off) {
             if !url.is_empty() {
                 return match kind {
-                    slint_markdown_core::model::MarkerKind::Image => format!("Image: {url}  (Ctrl+Click to open)"),
-                    _ => format!("{url}  (Ctrl+Click to open)"),
+                    slint_markdown_core::model::MarkerKind::Image => (
+                        format!("Image: {url}  (Ctrl+Click to open)"),
+                        Some(url),
+                    ),
+                    _ => (format!("{url}  (Ctrl+Click to open)"), None),
                 };
             }
-            return "Edit link".to_string();
+            return ("Edit link".to_string(), None);
         }
         if self.ed.footnote_def_target(off).is_some() {
             return match self.ed.footnote_def_text(off) {
-                Some(t) if !t.is_empty() => format!("Jump to footnote — {t}"),
-                _ => "Jump to footnote".to_string(),
+                Some(t) if !t.is_empty() => (format!("Jump to footnote — {t}"), None),
+                _ => ("Jump to footnote".to_string(), None),
             };
         }
-        String::new()
+        (String::new(), None)
     }
 
     /// If content-absolute (cx, cy) is over a rendered image box, return the

@@ -709,3 +709,13 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   screen readers) are fixed with `accessible-role: none` on those nested
   inputs, keeping labels on the popup inputs. `cargo build` is now
   warning-free; 288 tests pass.
+
+## 29. Round-24 (v134): image thumbnail in the hover tooltip
+
+- Hovering a rendered image now shows a thumbnail preview (126x80,
+  contain-fit) above the "Image: url (Ctrl+Click to open)" caption in the
+  hover tooltip, via a new `hover-img: image` property on the widget
+  (host-driven from `hover_at`, loaded with the existing
+  `slint_image_for`). Link/footnote/checkbox tooltips stay text-only.
+  Drive-verified with screenshots (zz133-hoverimg/hoverlink). Build
+  warning-free; 288 tests pass.

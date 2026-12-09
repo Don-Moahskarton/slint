@@ -56,7 +56,7 @@ them:
 - **Ctrl+Click** a link to open it in the system browser.
 - **Hover affordance**: the pointer turns into a hand over interactive
   elements (links, footnote refs, task checkboxes, images) and a tooltip
-  shows the link/image URL (with a Ctrl+Click hint), "Jump to footnote",
+  shows the link URL (with a Ctrl+Click hint) or an image **thumbnail preview** plus its path, "Jump to footnote",
   or "Toggle task".
 - **Images**: `![alt](path)` renders inline (also inside headings/lists/quotes), raw `<img src width height>` HTML renders as an image box too, and remote URLs degrade to styled alt text (offline). Drag & drop an image file anywhere in the window to insert it at the drop point; dropping an image *URL* (e.g. from a browser) inserts an image construct; in the desktop app the **img** toolbar button / Ctrl+Shift+I opens a native file picker (cancel falls back to the URL popup where you can type/paste the path); **Ctrl+V with a bitmap on the clipboard embeds it as a PNG data URI**. Click an image to select its construct (a resize grip appears at its bottom-right corner — drag to resize, stored as `<img width height>`, one undo step; Delete removes the construct). Hovering a footnote reference shows its definition text in the tooltip.
 - **Scrollbar** (draggable thumb, click-to-page, auto-hides when content fits) and **zoom** (Ctrl+= / Ctrl+- / Ctrl+Shift+0, Ctrl+wheel, toolbar A- / A+ / A0).

@@ -229,6 +229,8 @@ export component MarkdownEditor inherits Rectangle {
     in-out property <string> hover-tip: "";
     in-out property <length> hover-tip-x: 0px;
     in-out property <length> hover-tip-y: 0px;
+    // thumbnail shown in the hover tooltip while hovering an image (empty = text-only tip)
+    in-out property <image> hover-img;
     // chrome (toolbar/find-bar) button tooltip: text + toolbar-relative x
     in-out property <string> chrome-tip: "";
     in-out property <length> chrome-tip-x: 0px;
@@ -947,18 +949,25 @@ export component MarkdownEditor inherits Rectangle {
 
     // hover tooltip (screen-fixed, above content, below the context menu)
     if root.hover-tip != "" && root.chrome-tip == "": Rectangle {
+        property <bool> has-img: root.hover-img.width > 0;
         x: min(root.hover-tip-x + 14px, root.width - self.width - 4px);
         y: min(max(viewport.y + root.hover-tip-y - root.viewport-y + 20px, 0px), root.height - self.height - 4px);
-        width: tip-txt.width + 14px;
-        height: 22px;
+        width: max(tip-txt.width + 14px, self.has-img ? 134px : 0px);
+        height: 22px + (self.has-img ? 84px : 0px);
         background: root.theme.tooltip-bg;
         border-color: root.theme.toolbar-border;
         border-width: 1px;
         border-radius: 4px;
         drop-shadow-blur: 5px;
         drop-shadow-color: #00000033;
+        if self.has-img: Image {
+            x: (parent.width - self.width) / 2; y: 4px;
+            width: 126px; height: 80px;
+            source: root.hover-img;
+            image-fit: contain;
+        }
         tip-txt := Text {
-            x: 7px; y: parent.height / 2 - self.height / 2;
+            x: 7px; y: parent.height - self.height - 4px;
             text: root.hover-tip;
             font-size: 11px;
             color: root.theme.tooltip-text;
