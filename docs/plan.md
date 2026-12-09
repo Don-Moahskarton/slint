@@ -576,3 +576,22 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   The earlier "~30 s" figure was a debug-build artifact.
 - Verified implicitly by the full drive suite (blocks output for normal docs
   is unchanged — the window only engages for >10-viewport blocks).
+
+## 17. Round-12 (v118): UI-chrome fixes + validation pass
+
+- **Checkbox rapid double-click toggles back**: the toggle branch in
+  `press_at_mods` no longer requires `click_count == 1` — every physical
+  click on the box toggles (verified: press,press,press → [x] → [ ] → [x]).
+- **Context menu can no longer overflow the window**: height is capped to
+  `root.height - 8px` and the items live in a `Flickable`, so the 35-item
+  table menu at 920×660 scrolls instead of clipping its bottom items; the
+  y-position still flips up near the window bottom.
+- **"Add to dictionary" always offered on a squiggled word**, even when the
+  spell factory is unavailable and zero suggestions were produced.
+- Validation (sub-agent passes, `shots/zz21p-*`, `zz21u-*`, `zz20e-*`):
+  paste/drop into table cells (pipes escaped, row stays one line), headings,
+  code fences (literal), quotes, URL-over-selection autolink-wrap, image
+  file drop, link-def paste — all invariants held, no defects. Link popup
+  (set/remove/esc), find & replace + goto, hover tooltips, theme/page modes —
+  no defects. 24-op end-to-end session: single-surface rule held at every
+  stage, undo byte-exact. Docs accuracy pass fixed 8 stale claims.
