@@ -20,7 +20,7 @@ Yes — two levels, both already exercised:
   for the full key list. Parsing lives in `src/app_wiring.rs`
   (`apply_theme_conf_file`) and is pure bench-side host code — an
   integrator would do the same against the widget's public properties.
-  Colors accept `#rgb/#rrggbb/#rrggbbaa` and the 16 CSS base names.
+  Colors accept `#rgb/#rrggbb/#rrggbbaa` and the 12 CSS base names.
 
 Because every style decision flows through `MdTheme` + the two font
 properties, a new theme (e.g. a high-contrast or branded theme) is a data

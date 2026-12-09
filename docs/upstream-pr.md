@@ -27,7 +27,7 @@ This repo maps 1:1 onto that layout:
 |---|---|
 | `ui/widgets/markdown_editor.slint` | `examples/markdown_editor/ui/markdown_editor.slint` (verbatim — pure Slint language, no private API) |
 | `src/editor_view.rs` | `examples/markdown_editor/src/editor_view.rs` (verbatim, minus the 3 private imports listed below) |
-| `core/` | `internal/markdown/` (crate `i-slint-markdown`; deps: pulldown-cmark 0.13, parley 0.12, ropey, unicode-segmentation, png) |
+| `core/` | `internal/markdown/` (crate `i-slint-markdown`; deps: pulldown-cmark 0.13, parley 0.12, ropey, unicode-segmentation) |
 | `src/app_wiring.rs` (host parts) | `examples/markdown_editor/src/main.rs` |
 | `src/headless.rs`, `src/bin/*`, `shots/`, `docs/` | NOT part of the PR (bench harness) |
 
@@ -45,7 +45,7 @@ This repo maps 1:1 onto that layout:
 
 ## Bug found in slint 1.19.1 while testing (candidate upstream issue)
 
-- `i-slint-renderer-software-1.19.1/draw_functions.rs:1571`: the
+- `i-slint-renderer-software-1.19.1/draw_functions.rs:1572-1574`: the
   `PremultipliedRgbaColor::blend` for texture lines computes
   `(self.red as u16 * a / 255) as u8 + color.red` — the final `as u8 + …` is a
   **u8 addition that overflows** when a semi-transparent source pixel blends

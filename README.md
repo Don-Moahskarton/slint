@@ -42,7 +42,7 @@ them:
   active-band highlight; a transparent `TextInput` overlay on that block
   inherits the platform input stack (keys, IME, clipboard) while the widget
   paints its own caret and selection.
-- **Find & replace** (Ctrl+F, Ctrl+H): in-document search with match
+- **Find & replace** (Ctrl+F, Ctrl+Shift+H): in-document search with match
   highlights, next/previous stepping, replace-one and replace-all; matches
   inside concealed markup are skipped. **Match-case (Aa)** and **whole-word
   (ab)** toggles in the bar (also host-settable via `find-case`/`find-word`).
@@ -119,14 +119,15 @@ Slint-markdown/
 ├── Cargo.toml              workspace root: the bench crate (deps: slint, core, parley, ...)
 ├── core/                   slint-markdown-core — Slint-free editor core + unit tests
 │   ├── Cargo.toml
-│   ├── src/                doc/undo/model/parse/ops/table/layout/sanitize
-│   └── tests/              parse/ops/fuzz/layout tests (212 tests)
+│   ├── src/                doc/undo/model/parse/ops/table/layout/html/image/sanitize
+│   └── tests/              parse/ops/fuzz/layout tests (272 tests)
 ├── build.rs                compiles ui/*.slint at build time (slint-build)
 ├── src/
 │   ├── main.rs             entry point
 │   ├── lib.rs              modules: app_wiring, editor_view, headless
 │   ├── app_wiring.rs       AppWindow <-> Controller wiring
 │   ├── editor_view.rs      controller: project core model -> widget props, input routing
+│   ├── spell.rs            Windows system spellchecker (WinRT) + squiggles
 │   ├── headless.rs         headless software-renderer platform + PNG render
 │   └── bin/                screenshot.rs, drive.rs, pixprobe.rs (dev harness)
 ├── ui/
@@ -167,7 +168,7 @@ cd /c/LocalStorage/Slint-markdown
 bash build.sh          # cargo build  (first run installs the toolchain)
 bash build.sh run      # cargo run — opens the bench window
 bash build.sh check    # cargo check --workspace
-bash build.sh test     # cargo test --workspace (235 tests across the workspace, incl. a 2000-seed adversarial fuzz)
+bash build.sh test     # cargo test --workspace (286 tests across the workspace, incl. a 2000-seed adversarial fuzz)
 ```
 
 The bench resolves **Slint 1.19.1** (see `Cargo.lock`).

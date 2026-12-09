@@ -294,7 +294,7 @@ caret's own line, so raw Markdown is never visible.
   block document must stay within debug-build bounds; `layout_tests.rs`).
 - The bench app itself (`bash build.sh run`) is the interactive harness for
   manual exploration.
-- View-level fuzz campaigns: `shots/zz3/zz5/zz6/zz8/zz9-*.drive` (~450
+- View-level fuzz campaigns: `shots/zz3/zz5/zz6/zz8/zz9-*.drive` (~327
   scripted sessions over randomized op mixes) all exit 0 with no panics and
   undo-all byte-exact on sampled runs.
 
@@ -453,7 +453,7 @@ paragraph break), Tab/Shift+Tab cell navigation (Tab in the last cell adds
 a row), Ctrl+arrows word moves never land in concealed markers, Home/End
 are visual-line, Ctrl+A+Ctrl+B+undo, paste of multi-paragraph Markdown and
 soft-break single newlines, footnote-ref click jump, Ctrl+Shift+K/D line
-ops, context menus on tables (35 items) and images (Remove image).
+ops, context menus on tables (~29 items) and images (Remove image).
 
 New this round:
 
