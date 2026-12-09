@@ -639,3 +639,12 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   (selection-only, so the undo stack is not polluted) + a
   `visual_line_bounds` helper. Verified: dblclick "quick" + drag to "fox"
   → sel "quick brown fox"; triple-click + drag to line 2 → whole lines.
+
+## 23. Round-18 (v124): vector list bullets + final visual pass
+
+- Gutter bullets are now filled vector dots (new MdDeco kind "dot", circle
+  path filled with the bullet color) instead of the `•` font glyph; ordered
+  numbers stay text (`1.`). Pixel-verified in light+dark.
+- Final full-page beauty review (rich doc at 1280×900, light/dark/scrolled):
+  no defects — all constructs concealed and styled, table alignments, callout
+  bands, fence labels, footnote section, scrollbar thumb, toolbar icons.

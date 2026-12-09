@@ -3708,7 +3708,24 @@ fn paint_block(
                     })
                     .unwrap_or(false);
                 let label = match &kind {
-                    ListKind::Bullet => "•".to_string(),
+                    ListKind::Bullet => {
+                        // vector dot in the gutter (no font glyph)
+                        let dot_w = font.size * 0.42;
+                        decos.push(MdDeco {
+                            kind: SharedString::from("dot"),
+                            x: len(block_x + mx - dot_w - 4.0),
+                            y: len(block_y + my + (mh - dot_w) / 2.0),
+                            width: len(dot_w),
+                            height: len(dot_w),
+                            text: SharedString::from("M8 3 a5 5 0 1 0 0.001 0 Z"),
+                            color: pal.bullet.clone(),
+                            bg: Brush::default(),
+                            font_size: len(font.size),
+                            font_weight: 400,
+                            mono: false,
+                        });
+                        String::new()
+                    }
                     ListKind::Ordered { .. } => {
                         // use the number written in the source marker
                         let digits: String = src[mrange.clone()].chars().take_while(|c| c.is_ascii_digit()).collect();

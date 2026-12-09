@@ -665,6 +665,14 @@ export component MarkdownEditor inherits Rectangle {
                         font-size: d.font-size; font-weight: d.font-weight;
                         font-family: d.mono ? root.mono-font-family : root.font-family;
                     }
+                    // filled gutter dots (list bullets; path commands in Rust)
+                    for d in b.decos: Path {
+                        visible: d.kind == "dot";
+                        x: d.x; y: d.y; width: d.width; height: d.height;
+                        commands: d.text;
+                        fill: d.color;
+                        stroke: transparent;
+                    }
                     // spellcheck wavy underlines + task-checkbox check marks
                     // (path commands precomputed in Rust)
                     for d in b.decos: Path {
