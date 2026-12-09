@@ -1,0 +1,40 @@
+# Copyright © 2026 Don-Moahskarton
+# SPDX-License-Identifier: MIT
+
+# Workspace for the Markdown widget library and its gallery.
+#
+# The gallery is a minimal viewer used for manual testing during development,
+# following the ui-libraries/material precedent. It lives in its own workspace
+# so it does not slow down rust-analyzer / cargo for the library crate.
+[workspace]
+members = ['examples/gallery']
+
+resolver = "3"
+
+[workspace.package]
+authors = ["Don-Moahskarton"]
+edition = "2024"
+license = "GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0"
+version = "1.20.0"
+
+[package]
+name = "slint-markdown-widgets"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+build = "build.rs"
+description = "A WYSIWYG Markdown editor widget for Slint (MarkdownEditor), backed by the i-slint-markdown core crate"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+slint = { path = "../../api/rs/slint", features = ["unstable-fontique-013"] }
+i-slint-markdown = { path = "../../internal/markdown" }
+parley = "0.13"
+png = "0.18"
+
+[build-dependencies]
+slint-build = { path = "../../api/rs/build" }

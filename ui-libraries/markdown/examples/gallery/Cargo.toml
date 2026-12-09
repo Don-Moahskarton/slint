@@ -1,0 +1,20 @@
+# Copyright © 2026 Don-Moahskarton
+# SPDX-License-Identifier: MIT
+
+[package]
+name = "markdown-gallery"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+publish = false
+license.workspace = true
+
+[[bin]]
+path = "src/main.rs"
+name = "markdown-gallery"
+
+[dependencies]
+slint = { path = "../../../../api/rs/slint", features = ["unstable-fontique-013"] }
+slint-markdown-widgets = { path = "../.." }
+i-slint-markdown = { path = "../../../../internal/markdown" }
+parley = "0.13"
