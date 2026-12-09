@@ -720,3 +720,29 @@ fn zz_minimize() {
     eprintln!("MIN panic seeds: {:?}", panic_seeds.iter().take(6).collect::<Vec<_>>());
     eprintln!("zz_minimize done");
 }
+
+// ---------------------------------------------------------------------------
+// Regressions
+// ---------------------------------------------------------------------------
+
+/// 20000-seed scratch fuzz, seed 2189: a quote-nested list whose parent block
+/// was already split into per-depth parts, followed by the raw nested
+/// container block (line start BEFORE the previous part's start), made the
+/// overlap-trim invert the previous part's range (48..29), breaking the
+/// source partition. parse() must stay contiguous and in source order.
+#[test]
+fn zz_regression_quote_nested_list_partition() {
+    let src = "> -  \n> - [ ]    |    |    |\n>   > - [ ]    |  \n>   >    >    |    |    |\n1.*\n";
+    assert!(parse_contiguous(src), "not contiguous: {src:?}");
+    assert!(parse_in_order(src), "not in source order: {src:?}");
+    let p = parse(src);
+    for b in &p.blocks {
+        assert!(b.range.end <= src.len());
+        assert!(
+            b.range.start < b.range.end
+                || matches!(b.kind, slint_markdown_core::model::BlockKind::Blank),
+            "empty non-blank block {:?}",
+            b.range
+        );
+    }
+}

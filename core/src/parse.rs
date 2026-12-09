@@ -1077,7 +1077,7 @@ impl<'a> ParserState<'a> {
             };
             // whether this block fully owns its source range (no overlap with
             // the previous block) — quote-depth splitting is only safe then
-            let owns_range = start >= cursor;
+            let mut start = start;
             if start < cursor {
                 // overlap with the previous block — happens when a list item
                 // (whose raw range spans the whole item) contains a structural
@@ -1085,14 +1085,25 @@ impl<'a> ParserState<'a> {
                 // trim the previous block to end at this block's line start
                 if b.range.start < cursor {
                     if let Some(prev) = blocks.last_mut() {
-                        if prev.range.end > start {
+                        // only trim when it actually shortens prev from the
+                        // right; if this block's line start lies BEFORE prev's
+                        // own start (nested container emitted after its parent
+                        // was already split), trimming would invert prev's range
+                        if prev.range.end > start && start >= prev.range.start {
                             prev.range.end = start;
                             prev.lines = split_lines(src, prev.range.clone());
                             cursor = start;
                         }
                     }
                 }
+                // if the overlap could not be resolved by trimming, clamp this
+                // block to the still-uncovered region so the blocks keep
+                // partitioning the source contiguously
+                if start < cursor {
+                    start = cursor;
+                }
             }
+            let owns_range = start >= cursor;
             // fill gap with blank-line blocks
             while cursor < start {
                 let le = line_end_of(src, cursor);
@@ -1150,6 +1161,11 @@ impl<'a> ParserState<'a> {
                 cursor = next_cursor;
             }
             b.range = start..end.max(start);
+            // a block clamped away entirely by the overlap resolution above
+            // covers nothing — drop it instead of pushing an empty range
+            if b.range.start >= b.range.end && !matches!(b.kind, BlockKind::Blank) {
+                continue;
+            }
             b.lines = split_lines(src, b.range.clone());
             // scan list-item marker from the first line
             if matches!(b.kind, BlockKind::ListItem { .. }) {
