@@ -660,3 +660,12 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   verified in light+dark at 1100×850: no raw markers, no tofu.
 - Full drive suite re-run against v124 HEAD: PASS=1057 FAIL=57, failures
   byte-identical to the triaged known-stale set.
+
+## 25. Round-20 (v127): accessibility (screen-reader) properties
+
+- The document viewport is `accessible-role: text-input` with a label and
+  description; every toolbar button is an accessible `button` labelled by its
+  tooltip; ctx-menu items and table overlay buttons are labelled buttons; the
+  find/replace inputs have accessible labels. This is the surface a screen
+  reader gets on Windows (UI Automation) — noted in docs/upstream-pr.md as a
+  PR-quality point. Build clean (no warnings), 286 tests pass.

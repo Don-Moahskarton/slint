@@ -84,3 +84,9 @@ Bench-only harness (`src/headless.rs`, `src/bin/{drive,screenshot,pixprobe}.rs`,
 those stay in this repo; the example uses std dialogs or none. Math,
 remote image fetch, print, spellcheck remain documented non-goals
 (docs/plan.md §8).
+
+## Accessibility
+
+The widget exposes `accessible-role`/`accessible-label` throughout (document
+viewport = text-input, toolbar/context/overlay buttons labelled), which maps
+to UI Automation on Windows — a screen reader can operate the editor.
