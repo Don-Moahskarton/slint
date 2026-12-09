@@ -2006,8 +2006,10 @@ impl Controller {
         self.last_press = Some((now, cx, cy, click_count));
 
         // task checkbox in the gutter? (plain click only — Shift+click there
-        // extends the selection like anywhere else, never toggles the box)
-        if !shift && !ctrl && click_count == 1 {
+        // extends the selection like anywhere else, never toggles the box).
+        // Every physical click toggles, even a fast second one (click_count
+        // 2): a double-click on the box must toggle twice, not word-select.
+        if !shift && !ctrl {
             if let Some(off) = self.task_checkbox_hit(cx, cy) {
                 self.ed.sel = Selection::caret(off);
                 self.ed.toggle_task_check();
@@ -2779,11 +2781,11 @@ impl Controller {
                             item(&format!("Replace with \u{201c}{s}\u{201d}"), &format!("spellrep:{i}"), true)
                         })
                         .collect();
-                    if !head.is_empty() {
-                        head.push(item("Add to dictionary", "spellignore", true));
-                        head.push(sep());
-                        items.splice(0..0, head);
-                    }
+                    // "Add to dictionary" shows even when the checker is
+                    // unavailable and produced zero suggestions
+                    head.push(item("Add to dictionary", "spellignore", true));
+                    head.push(sep());
+                    items.splice(0..0, head);
                 }
             }
         }

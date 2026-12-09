@@ -905,14 +905,16 @@ export component MarkdownEditor inherits Rectangle {
     }
 
     // right-click context menu (screen-fixed, on top of everything)
-    if root.ctx-visible: Rectangle {
+    if root.ctx-visible: ctx-menu := Rectangle {
         property <length> item-h: 26px;
+        property <length> full-h: root.ctx-items.length * self.item-h;
         x: min(max(root.ctx-x, 0px), max(root.width - self.width - 4px, 0px));
         // clamp into the window on BOTH sides: a menu taller than the window
-        // must stay fully visible (top at 0), never start above the window
+        // is capped to the window height and scrolls (Flickable below), so its
+        // bottom items stay reachable
         y: min(max(viewport.y + root.ctx-y - root.viewport-y, 0px), max(root.height - self.height - 4px, 0px));
         width: 190px;
-        height: root.ctx-items.length * item-h;
+        height: min(self.full-h, root.height - 8px);
         background: root.theme.toolbar-bg;
         border-color: root.theme.toolbar-border;
         border-width: 1px;
@@ -920,24 +922,30 @@ export component MarkdownEditor inherits Rectangle {
         drop-shadow-blur: 8px;
         drop-shadow-color: #00000044;
         clip: true;
-        for item[idx] in root.ctx-items: Rectangle {
-            y: idx * parent.item-h;
-            x: 0; width: parent.width; height: parent.item-h;
-            background: item-ta.has-hover && item.enabled && !item.separator ? root.theme.toolbar-hover : transparent;
-            if !item.separator: Text {
-                x: 10px; y: parent.height / 2 - self.height / 2;
-                text: item.text;
-                font-size: 12px;
-                color: item.enabled ? root.theme.toolbar-text : root.theme.muted;
-            }
-            if item.separator: Rectangle {
-                x: 6px; y: parent.height / 2 - 0.5px;
-                width: parent.width - 12px; height: 1px;
-                background: root.theme.toolbar-border;
-            }
-            item-ta := TouchArea {
-                enabled: item.enabled && !item.separator;
-                clicked => { root.ctx-action(item.action); }
+        Flickable {
+            x: 0; y: 0;
+            width: parent.width; height: parent.height;
+            content-width: parent.width;
+            content-height: ctx-menu.full-h;
+            for item[idx] in root.ctx-items: Rectangle {
+                y: idx * ctx-menu.item-h;
+                x: 0; width: ctx-menu.width; height: ctx-menu.item-h;
+                background: item-ta.has-hover && item.enabled && !item.separator ? root.theme.toolbar-hover : transparent;
+                if !item.separator: Text {
+                    x: 10px; y: parent.height / 2 - self.height / 2;
+                    text: item.text;
+                    font-size: 12px;
+                    color: item.enabled ? root.theme.toolbar-text : root.theme.muted;
+                }
+                if item.separator: Rectangle {
+                    x: 6px; y: parent.height / 2 - 0.5px;
+                    width: parent.width - 12px; height: 1px;
+                    background: root.theme.toolbar-border;
+                }
+                item-ta := TouchArea {
+                    enabled: item.enabled && !item.separator;
+                    clicked => { root.ctx-action(item.action); }
+                }
             }
         }
     }
