@@ -873,7 +873,7 @@ pub fn select_line(_doc: &Doc, sel: &mut Selection, ctx: &OpCtx) {
 pub fn insert_image(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, alt: &str, url: &str) {
     delete_selection(doc, sel, ctx);
     let at = sel.head;
-    let text = format!("![{alt}]({url})");
+    let text = format!("![{alt}]({})", md_link_dest(url));
     doc.insert(at, &text);
     sel.collapse(at + text.len());
     ctx.refresh(doc);
@@ -995,6 +995,29 @@ pub fn escape_unescaped_pipes(text: &str) -> String {
         i += ch_len;
     }
     out
+}
+
+/// Format a link/image destination for inline `(...)` markup: when the url
+/// contains a character that would break the parenthesized form (space,
+/// parens, angle brackets, control chars — e.g. Windows paths with spaces),
+/// wrap it in the `<...>` destination form, which pulldown-cmark parses
+/// correctly and which also tolerates raw pipes inside table cells.
+pub fn md_link_dest(url: &str) -> String {
+    let needs_angles = url
+        .chars()
+        .any(|c| c == ' ' || c == '(' || c == ')' || c == '<' || c == '>' || (c as u32) < 0x20);
+    if needs_angles {
+        let mut inner = String::with_capacity(url.len());
+        for c in url.chars() {
+            if c == '<' || c == '>' {
+                inner.push('\\');
+            }
+            inner.push(c);
+        }
+        format!("<{inner}>")
+    } else {
+        url.to_string()
+    }
 }
 
 fn utf8_len_at(b: &[u8], i: usize) -> usize {
@@ -2366,7 +2389,7 @@ pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCt
                     }
                 }
                 if !cells.is_empty() {
-                    let tail = format!("]({})", escape_unescaped_pipes(url));
+                    let tail = format!("]({})", md_link_dest(&escape_unescaped_pipes(url)));
                     let mut edits: Vec<(usize, usize, usize)> = Vec::new();
                     // last-to-first so earlier offsets stay valid
                     for (cs, ce) in cells.iter().rev() {
@@ -2450,7 +2473,7 @@ pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCt
                     .collect();
                 // the destination marker is the one starting with "]("
                 if let Some(dm) = ms.iter().find(|r| ctx.src[r.start..].starts_with("](")) {
-                    let tail = format!("]({})", url);
+                    let tail = format!("]({})", md_link_dest(url));
                     doc.delete(dm.clone());
                     doc.insert(dm.start, &tail);
                     let delta = tail.len() as isize - (dm.end - dm.start) as isize;
@@ -2464,7 +2487,7 @@ pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCt
             ctx.refresh(doc);
             return;
         } else {
-            let tail = format!("]({})", url);
+            let tail = format!("]({})", md_link_dest(url));
             doc.insert(e, &tail);
             doc.insert(s, "[");
             *sel = Selection::range(s + 1, e + 1);
@@ -2482,7 +2505,7 @@ pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCt
                 .map(|mm| mm.range.clone())
                 .collect();
             if let Some(dm) = ms.iter().find(|r| ctx.src[r.start..].starts_with("](")) {
-                let tail = format!("]({})", url);
+                let tail = format!("]({})", md_link_dest(url));
                 doc.delete(dm.clone());
                 doc.insert(dm.start, &tail);
                 let delta = tail.len() as isize - (dm.end - dm.start) as isize;
@@ -2498,11 +2521,11 @@ pub fn toggle_link(doc: &mut Doc, sel: &mut Selection, url: &str, ctx: &mut OpCt
         select_word(doc, &mut tmp, ctx);
         let (ws, we) = (tmp.start(), tmp.end());
         if ws < we {
-            let snippet = format!("[{}]({})", &ctx.src[ws..we], url);
+            let snippet = format!("[{}]({})", &ctx.src[ws..we], md_link_dest(url));
             doc.replace(ws..we, &snippet);
             *sel = Selection::range(ws + 1, we + 1);
         } else {
-            let snippet = format!("[]({})", url);
+            let snippet = format!("[]({})", md_link_dest(url));
             doc.insert(s, &snippet);
             *sel = Selection::caret(s + 1);
         }
@@ -3921,7 +3944,7 @@ pub fn maybe_autolink(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx) {
     } else {
         word.to_string()
     };
-    let repl = format!("[{word}]({href})");
+    let repl = format!("[{word}]({})", md_link_dest(&href));
     let delta = repl.len() as i64 - (end - start) as i64;
     doc.replace(start..end, &repl);
     sel.collapse((caret as i64 + delta).max(0) as usize);

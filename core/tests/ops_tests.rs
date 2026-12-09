@@ -1550,6 +1550,41 @@ fn insert_image_construct() {
 }
 
 #[test]
+fn image_url_with_space_or_parens_uses_angle_form() {
+    use slint_markdown_core::model::MarkerKind;
+    use slint_markdown_core::parse::parse;
+    // a Windows-style path with a space must still parse as an image
+    let mut ed = Editor::new("hello\n");
+    ed.sel = Selection::caret(5);
+    ed.insert_image("my pic", "C:/Users/x/My Pictures/pic.png");
+    assert_eq!(ed.source(), "hello![my pic](<C:/Users/x/My Pictures/pic.png>)\n");
+    let p = parse(&ed.source());
+    assert!(p.blocks.iter().flat_map(|b| &b.markers).any(|m| {
+        matches!(m.kind, MarkerKind::Image) && m.construct == (5..ed.source().len() - 1)
+    }));
+    // parens in the path also need the angle form
+    let (s, _) = run("x\n", 1, |e| e.insert_image("p", "C:/a(b)/p.png"));
+    assert_eq!(s, "x![p](<C:/a(b)/p.png>)\n");
+    // plain urls keep the bare parenthesized form (no regression)
+    let (s, _) = run("x\n", 1, |e| e.insert_image("p", "shots/red.png"));
+    assert_eq!(s, "x![p](shots/red.png)\n");
+    // Ctrl+K link with a spaced url also uses the angle form
+    let (s, _) = run_sel("go there now\n", 3, 8, |e| e.toggle_link("https://x.example/a b"));
+    assert_eq!(s, "go [there](<https://x.example/a b>) now\n");
+    let p = parse(&s);
+    assert!(p.blocks.iter().flat_map(|b| &b.markers).any(|m| matches!(m.kind, MarkerKind::Link)));
+    // and inside a table cell, pipes + spaces survive
+    let (s, _) = run_sel("| a | b |\n|---|---|\n| x | y |\n", 10, 11, |e| {
+        e.toggle_link("C:/my pics/a|b.png");
+    });
+    let p = parse(&s);
+    assert!(
+        p.blocks.iter().flat_map(|b| &b.markers).any(|m| matches!(m.kind, MarkerKind::Link)),
+        "link must parse in table cell: {s:?}"
+    );
+}
+
+#[test]
 fn image_path_detection() {
     assert!(slint_markdown_core::image::is_image_path("C:\\a\\b.PNG"));
     assert!(slint_markdown_core::image::is_image_path("photo.jpeg"));
