@@ -825,9 +825,14 @@ export component MarkdownEditor inherits Rectangle {
                         width: 28px; height: 22px;
                         border-radius: 3px;
                         background: ok-ta.has-hover ? root.theme.toolbar-hover : transparent;
-                        Text {
-                            text: "OK"; font-size: 11px; color: root.theme.toolbar-text;
-                            x: parent.width / 2 - self.width / 2; y: parent.height / 2 - self.height / 2;
+                        Path {
+                            x: 6px; y: 3px; width: parent.width - 12px; height: parent.height - 6px;
+                            commands: "M3.5 8.5 L6.8 11.8 L12.5 4.5";
+                            fill: transparent;
+                            stroke: root.theme.toolbar-text;
+                            stroke-width: 2px;
+                            stroke-line-cap: round;
+                            stroke-line-join: round;
                         }
                         ok-ta := TouchArea {
                             clicked => {
@@ -841,9 +846,13 @@ export component MarkdownEditor inherits Rectangle {
                         width: 26px; height: parent.height - 8px;
                         border-radius: 3px;
                         background: rm-ta.has-hover ? root.theme.toolbar-hover : transparent;
-                        Text {
-                            text: "X"; font-size: 11px; color: root.theme.toolbar-text;
-                            x: parent.width / 2 - self.width / 2; y: parent.height / 2 - self.height / 2;
+                        Path {
+                            x: 6px; y: 3px; width: parent.width - 12px; height: parent.height - 6px;
+                            commands: "M4.5 4.5 L11.5 11.5 M11.5 4.5 L4.5 11.5";
+                            fill: transparent;
+                            stroke: root.theme.toolbar-text;
+                            stroke-width: 2px;
+                            stroke-line-cap: round;
                         }
                         rm-ta := TouchArea {
                             clicked => { root.link-popup-removed(); }

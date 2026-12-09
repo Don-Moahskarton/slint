@@ -624,3 +624,9 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   instead of the `✓` font glyph; the box itself was already vector
   (hollow = page-bg fill + border, checked = filled). Verified pixel-level in
   light and dark: proper inversion, strike-through on done items intact.
+
+## 21. Round-16 (v122): link popup icon buttons
+
+- The link/image popup's OK and remove buttons are now vector icons (check
+  mark and X strokes) instead of "OK"/"X" text. Verified in a screenshot:
+  crisp in both themes, no tofu. 286 tests pass.
