@@ -2697,3 +2697,26 @@ fn typing_after_callout_tag_lands_on_body_line() {
     let (s, _) = run(src, after_tag, |e| e.insert_text("X"));
     assert_eq!(s, "> [!NOTE]\n> Xbody\n", "X lands on the callout body: {s:?}");
 }
+
+// ---- multi-block selections: toolbar ops apply to every touched block ----
+
+#[test]
+fn multi_block_heading_bullet_quote_indent() {
+    let src = "one\ntwo\nthree\n";
+    // a selection spanning parts of two blocks styles both whole blocks,
+    // leaving a partially-touched trailing block alone (web-editor behavior)
+    let (s, _) = run_sel(src, 0, 8, |e| e.set_heading(2));
+    assert_eq!(s, "## one\n## two\nthree\n");
+    let (s, _) = run_sel(src, 0, 8, |e| e.toggle_bullet_list());
+    assert_eq!(s, "- one\n- two\nthree\n");
+    let (s, _) = run_sel(src, 0, 8, |e| e.toggle_quote());
+    assert_eq!(s, "> one\n> two\nthree\n");
+    // Tab indents every selected line; Shift+Tab restores byte-exact
+    let (s, _) = run_sel(src, 0, 8, |e| e.indent(false));
+    assert_eq!(s, "  one\n  two\nthree\n");
+    let (s, _) = run_sel(src, 0, 8, |e| e.indent(true));
+    assert_eq!(s, src);
+    // full-document selection styles all three blocks
+    let (s, _) = run_sel(src, 0, src.len(), |e| e.set_heading(1));
+    assert_eq!(s, "# one\n# two\n# three\n");
+}
