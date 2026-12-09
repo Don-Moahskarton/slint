@@ -630,3 +630,12 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
 - The link/image popup's OK and remove buttons are now vector icons (check
   mark and X strokes) instead of "OK"/"X" text. Verified in a screenshot:
   crisp in both themes, no tofu. 286 tests pass.
+
+## 22. Round-17 (v123): word/line-wise drag selection
+
+- Press now records a drag mode: double-click-drag extends the selection
+  word-wise, triple-click-drag line-wise (web-editor behavior; plain drag
+  stays char-wise). Implemented in `Controller::drag` via `apply_no_undo`
+  (selection-only, so the undo stack is not polluted) + a
+  `visual_line_bounds` helper. Verified: dblclick "quick" + drag to "fox"
+  → sel "quick brown fox"; triple-click + drag to line 2 → whole lines.

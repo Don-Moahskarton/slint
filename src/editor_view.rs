@@ -208,6 +208,10 @@ pub struct Controller {
     pub find_whole_word: bool,
     /// source text as of the last save/open — used to derive the dirty flag
     clean_src: String,
+    /// drag extension mode set at press time: double-click-drag extends the
+    /// selection word-wise, triple-click-drag line-wise (web-editor behavior)
+    drag_word: bool,
+    drag_line: bool,
 }
 
 impl Controller {
@@ -378,6 +382,8 @@ impl Controller {
             overlay_src_to_disp: Vec::new(),
             overlay_disp_to_src: Vec::new(),
             find_open: false,
+            drag_word: false,
+            drag_line: false,
             find_query: String::new(),
             find_matches: Vec::new(),
             find_idx: 0,
@@ -2113,6 +2119,10 @@ impl Controller {
         // the end of the document)
         let off = self.ed.footnote_def_target(off).unwrap_or(off);
         self.ed.sel = Selection::caret(off);
+        // remember the drag mode for the subsequent pointer-move events:
+        // double-click-drag extends word-wise, triple-click-drag line-wise
+        self.drag_word = click_count == 2;
+        self.drag_line = click_count >= 3;
         if click_count >= 4 {
             self.ed.select_block(); // quadruple-click: select the paragraph/block
         } else if click_count >= 3 {
@@ -2529,8 +2539,54 @@ impl Controller {
             }
             return;
         }
+        // double-click-drag: extend the selection to the word boundary at the
+        // pointer (web-editor behavior); triple-click-drag: to the visual line
+        if self.drag_word {
+            let anchor = self.ed.sel.anchor;
+            self.ed.apply_no_undo(|_d, s, c| {
+                *s = Selection::caret(off);
+                slint_markdown_core::ops::select_word(_d, s, c);
+            });
+            let (ws, we) = (self.ed.sel.start(), self.ed.sel.end());
+            let (lo, hi) = if off >= anchor { (anchor.min(we), we) } else { (ws, anchor.max(ws)) };
+            self.ed.sel = Selection::range(lo, hi);
+            self.reproject(ui);
+            return;
+        }
+        if self.drag_line {
+            let anchor = self.ed.sel.anchor;
+            let (ls, le) = self.visual_line_bounds(off);
+            let (lo, hi) = if off >= anchor { (anchor.min(le), le) } else { (ls, anchor.max(ls)) };
+            self.ed.sel = Selection::range(lo, hi);
+            self.reproject(ui);
+            return;
+        }
         self.ed.sel.head = off;
         self.reproject(ui);
+    }
+
+    /// Source bounds of the visual line containing `off` (for line-wise drag).
+    fn visual_line_bounds(&mut self, off: usize) -> (usize, usize) {
+        let src = self.ed.source();
+        let parsed = self.ed.ctx.parsed.clone();
+        let font = self.font.clone();
+        let width = self.content_width;
+        let wf = |b: &Block| block_layout_w(width, b);
+        let mut ls = off;
+        self.eng.with_all(&src, &parsed, &font, Some(off), &wf, |layouts| {
+            let blocks: Vec<Block> = parsed.blocks.clone();
+            let mut sel = Selection::caret(off);
+            slint_markdown_core::layout::move_visual_line_start(&layouts, &blocks, &src, &mut sel, false);
+            ls = sel.head;
+        });
+        let mut le = off;
+        self.eng.with_all(&src, &parsed, &font, Some(off), &wf, |layouts| {
+            let blocks: Vec<Block> = parsed.blocks.clone();
+            let mut sel = Selection::caret(off);
+            slint_markdown_core::layout::move_visual_line_end(&layouts, &blocks, &mut sel, false);
+            le = sel.head;
+        });
+        (ls, le)
     }
 
     /// Pointer release at content-absolute (cx, cy): if a drag-to-move was in
