@@ -1248,7 +1248,6 @@ fn can_drop_component(data: DataTransfer, x: f32, y: f32, on_drop_area: bool) ->
     };
 
     if !on_drop_area {
-        set_drop_mark(&None);
         return false;
     }
 
@@ -2827,25 +2826,6 @@ fn convert_diagnostics(
     })
 }
 
-fn set_drop_mark(mark: &Option<drop_location::DropMark>) {
-    PREVIEW_STATE.with_borrow(move |preview_state| {
-        let Some(api) = preview_state.api.upgrade() else {
-            return;
-        };
-
-        if let Some(m) = mark {
-            api.set_drop_mark(ui::DropMark {
-                x1: m.start.x,
-                y1: m.start.y,
-                x2: m.end.x,
-                y2: m.end.y,
-            });
-        } else {
-            api.set_drop_mark(ui::DropMark { x1: -1.0, y1: -1.0, x2: -1.0, y2: -1.0 });
-        }
-    })
-}
-
 #[derive(Debug, PartialEq)]
 pub enum SelectionNotification {
     Never,
@@ -2877,8 +2857,6 @@ fn set_selected_element(
 
         (layout_kind, parent_layout_kind, is_root, type_name)
     };
-
-    set_drop_mark(&None);
 
     let element_node = selection.as_ref().and_then(|s| s.as_element_node());
     let notify_editor_about_selection_after_update =
