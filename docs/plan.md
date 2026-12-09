@@ -648,3 +648,15 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
 - Final full-page beauty review (rich doc at 1280×900, light/dark/scrolled):
   no defects — all constructs concealed and styled, table alignments, callout
   bands, fence labels, footnote section, scrollbar thumb, toolbar icons.
+
+## 24. Round-19 (v126): committed demo document
+
+- `demo.md` at the repo root is now the app's initial document when launched
+  without a file argument (`include_str!` in `app_wiring::run`), replacing
+  the old test-leftover `document.md` content and the stale embedded literal
+  in `app.slint` (left as the drive harness default). The demo shows off every
+  construct (headings, inline styles, lists+tasks, quote, TIP callout, rust
+  fence, aligned table, image, hr, footnote, hard break) and was visually
+  verified in light+dark at 1100×850: no raw markers, no tofu.
+- Full drive suite re-run against v124 HEAD: PASS=1057 FAIL=57, failures
+  byte-identical to the triaged known-stale set.

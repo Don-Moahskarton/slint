@@ -917,6 +917,10 @@ pub fn run() -> Result<(), slint::PlatformError> {
     // optional CLI arg: a Markdown file to open; Ctrl+S writes back to it
     let file = std::env::args().nth(1);
     let app = AppWindow::new()?;
+    // no file argument: start from the committed demo document (demo.md)
+    if file.is_none() {
+        app.set_document(slint::SharedString::from(include_str!("../demo.md")));
+    }
     // size + show BEFORE wiring so the controller's initial content width is
     // the real window width (otherwise layouts clamp to the 40px minimum)
     app.window().set_size(slint::WindowSize::Logical(slint::LogicalSize::new(920.0, 660.0)));
