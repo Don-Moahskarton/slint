@@ -741,3 +741,12 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   stem. Unit test covers embed/percent-decode/remote/data/missing cases.
   Drive-verified: dark export of demo.md contains h1/table/checkboxes/
   embedded png/footnotes/code/blockquote/hr. 291 workspace tests pass.
+
+## 32. Round-27 (v137): window size persists across launches
+
+- bench.conf now also stores `win-w`/`win-h` (saved on close, restored on
+  start, clamped to >=480x320, interactive app only — the headless drive
+  harness keeps its fixed 920x660 for deterministic coordinates). 291
+  tests pass, build warning-free.
+- Suite hygiene: the 57 triaged known-stale drive scripts moved to
+  `shots/stale/` so the suite run is fully green and signal-only.

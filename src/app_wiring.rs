@@ -878,6 +878,7 @@ fn load_bench_conf(app: &AppWindow, controller: &Rc<RefCell<Controller>>) {
     let mut page_mode: Option<u8> = None;
     let mut font_size: Option<f32> = None;
     let mut spell_ignore: Option<Vec<String>> = None;
+    let mut win_size: Option<(u32, u32)> = None;
     for line in text.lines() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
@@ -889,10 +890,27 @@ fn load_bench_conf(app: &AppWindow, controller: &Rc<RefCell<Controller>>) {
             "page-mode" => page_mode = v.trim().parse().ok(),
             "font-size" => font_size = v.trim().trim_end_matches("px").trim().parse().ok(),
             "spell-ignore" => spell_ignore = Some(parse_spell_ignore(v)),
+            "win-w" => {
+                if let Ok(w) = v.trim().parse::<u32>() {
+                    win_size = Some((w, win_size.map(|s| s.1).unwrap_or(0)));
+                }
+            }
+            "win-h" => {
+                if let Ok(h) = v.trim().parse::<u32>() {
+                    win_size = Some((win_size.map(|s| s.0).unwrap_or(0), h));
+                }
+            }
             _ => {}
         }
     }
     let mut c = controller.borrow_mut();
+    // window size restore is interactive-app-only: the headless drive harness
+    // fixes its own window size for deterministic coordinates
+    if let Some((w, h)) = win_size {
+        if !crate::headless::is_headless() && w >= 480 && h >= 320 {
+            app.window().set_size(slint::WindowSize::Physical(slint::PhysicalSize::new(w, h)));
+        }
+    }
     if let Some(d) = dark {
         app.set_dark(d);
     }
@@ -914,12 +932,16 @@ fn load_bench_conf(app: &AppWindow, controller: &Rc<RefCell<Controller>>) {
 /// dictionary) to `bench.conf`. Called on window close.
 fn save_bench_conf(app: &AppWindow, controller: &Rc<RefCell<Controller>>) {
     let c = controller.borrow();
+    let sz = app.window().size(); // PhysicalSize in slint 1.19
+    let (w, h) = (sz.width, sz.height);
     let text = format!(
-        "# Slint-markdown bench UI state (auto-saved on close)\ndark = {}\npage-mode = {}\nfont-size = {:.1}\nspell-ignore = {}\n",
+        "# Slint-markdown bench UI state (auto-saved on close)\ndark = {}\npage-mode = {}\nfont-size = {:.1}\nspell-ignore = {}\nwin-w = {}\nwin-h = {}\n",
         app.get_dark(),
         c.page_mode,
         c.font.size,
-        format_spell_ignore(&c.spell_ignored)
+        format_spell_ignore(&c.spell_ignored),
+        w,
+        h
     );
     if let Err(e) = std::fs::write("bench.conf", text) {
         eprintln!("[bench.conf] failed to save: {e}");
