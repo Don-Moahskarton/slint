@@ -595,3 +595,16 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   (set/remove/esc), find & replace + goto, hover tooltips, theme/page modes —
   no defects. 24-op end-to-end session: single-surface rule held at every
   stage, undo byte-exact. Docs accuracy pass fixed 8 stale claims.
+
+## 18. Round-13 (v119): SVG toolbar icons
+
+- `ToolbarButton` gained an `icon` property: an SVG path (16×16 box, stroke
+  1.5, round caps, theme-colored) rendered centered in a fixed 28px button;
+  `label` remains for conventional letter labels. Cryptic text buttons are now
+  real icons: inline code (chevrons), link (chain), image (picture), bullet
+  list (dots+lines), ordered list (lines+123 digits), task (checkbox+check),
+  quote (99 marks), hr (line), code fence (box+chevrons), table (3×3 grid),
+  undo/redo (curved arrows), theme toggle (moon/sun, swaps with dark mode),
+  find-bar prev/next/close (chevrons/X). B/I/S/H1–H6/P/A±/A0/S/M/L/W stay as
+  letters (standard). Tooltips unchanged. Visually verified in light+dark at
+  1400×900 — all icons render recognizably, no tofu.

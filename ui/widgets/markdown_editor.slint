@@ -145,7 +145,8 @@ global MdThemes {
 
 component ToolbarButton inherits Rectangle {
     in property <MdTheme> th: MdThemes.light;
-    in property <string> label;
+    in property <string> label;      // text label (letters like B / I / H1)
+    in property <string> icon;       // SVG path data in a 16x16 box (stroke icon)
     in property <string> tip;
     in property <bool> active;
     callback clicked();
@@ -154,10 +155,22 @@ component ToolbarButton inherits Rectangle {
     property <bool> hov <=> ta.has-hover;
     changed hov => { root.tip-hover(root.tip, hov, self.x); }
     height: 26px;
-    width: lbl.width + 14px;
+    width: root.icon != "" ? 28px : lbl.width + 14px;
     border-radius: 4px;
     background: ta.pressed ? root.th.toolbar-hover : (ta.has-hover ? root.th.toolbar-hover : (root.active ? root.th.toolbar-active : transparent));
+    if root.icon != "": Path {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 16px; height: 16px;
+        commands: root.icon;
+        fill: transparent;
+        stroke: root.th.toolbar-text;
+        stroke-width: 1.5px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
     lbl := Text {
+        visible: root.icon == "";
         x: 7px; y: parent.height / 2 - self.height / 2;
         text: root.label;
         font-size: 12px;
@@ -364,9 +377,9 @@ export component MarkdownEditor inherits Rectangle {
                 ToolbarButton { th: root.theme; label: "B"; tip: "Bold (Ctrl+B)"; clicked => { root.action("bold"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 ToolbarButton { th: root.theme; label: "I"; tip: "Italic (Ctrl+I)"; clicked => { root.action("italic"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 ToolbarButton { th: root.theme; label: "S"; tip: "Strikethrough (Ctrl+Shift+X)"; clicked => { root.action("strike"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
-                ToolbarButton { th: root.theme; label: "</>"; tip: "Inline code (Ctrl+`)"; clicked => { root.action("code"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
-                ToolbarButton { th: root.theme; label: "link"; tip: "Link (Ctrl+K)"; clicked => { root.action("link"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
-                ToolbarButton { th: root.theme; label: "img"; tip: "Image (Ctrl+Shift+I): in the desktop app opens a file picker; otherwise wraps the selection as ![text](url) or opens the URL popup. Drag & drop an image file onto the page also works."; clicked => { root.action("image"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; icon: "M5.5 4.5 L2 8 L5.5 11.5 M10.5 4.5 L14 8 L10.5 11.5"; tip: "Inline code (Ctrl+`)"; clicked => { root.action("code"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; icon: "M6.6 9.4 a2.7 2.7 0 0 0 4 0 l1.7-1.7 a2.7 2.7 0 0 0-3.8-3.8 l-1 1 M9.4 6.6 a2.7 2.7 0 0 0-4 0 l-1.7 1.7 a2.7 2.7 0 0 0 3.8 3.8 l1-1"; tip: "Link (Ctrl+K)"; clicked => { root.action("link"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; icon: "M2.5 3.5 H13.5 V12.5 H2.5 Z M5.5 5.5 a1 1 0 1 0 0.01 0 M13.5 11 L10.3 7.8 L4.5 12.5"; tip: "Image (Ctrl+Shift+I): in the desktop app opens a file picker; otherwise wraps the selection as ![text](url) or opens the URL popup. Drag & drop an image file onto the page also works."; clicked => { root.action("image"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
                 ToolbarButton { th: root.theme; label: "H1"; tip: "Heading 1 (Ctrl+1)"; clicked => { root.action("h1"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 ToolbarButton { th: root.theme; label: "H2"; tip: "Heading 2 (Ctrl+2)"; clicked => { root.action("h2"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
@@ -377,16 +390,16 @@ export component MarkdownEditor inherits Rectangle {
                 ToolbarButton { th: root.theme; label: "H5"; tip: "Heading 5 (Ctrl+5)"; clicked => { root.action("h5"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 ToolbarButton { th: root.theme; label: "H6"; tip: "Heading 6 (Ctrl+6)"; clicked => { root.action("h6"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
-                ToolbarButton { th: root.theme; label: "•"; tip: "Bullet list (Ctrl+Shift+8)"; clicked => { root.action("bullet"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
-                ToolbarButton { th: root.theme; label: "1."; tip: "Ordered list (Ctrl+Shift+7)"; clicked => { root.action("ordered"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
-                ToolbarButton { th: root.theme; label: "[ ]"; tip: "Task list (Ctrl+Shift+9)"; clicked => { root.action("task"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
-                ToolbarButton { th: root.theme; label: "\""; tip: "Quote (Ctrl+Shift+Q)"; clicked => { root.action("quote"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
-                ToolbarButton { th: root.theme; label: "---"; tip: "Horizontal rule"; clicked => { root.action("rule"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
-                ToolbarButton { th: root.theme; label: "```"; tip: "Code fence"; clicked => { root.action("fence"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
-                ToolbarButton { th: root.theme; label: "tbl"; tip: "Insert table (3x3)"; clicked => { root.action("table"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; icon: "M3.9 4 a0.9 0.9 0 1 1 -1.8 0 a0.9 0.9 0 1 1 1.8 0 M3.9 8 a0.9 0.9 0 1 1 -1.8 0 a0.9 0.9 0 1 1 1.8 0 M3.9 12 a0.9 0.9 0 1 1 -1.8 0 a0.9 0.9 0 1 1 1.8 0 M6 4 H14 M6 8 H14 M6 12 H14"; tip: "Bullet list (Ctrl+Shift+8)"; clicked => { root.action("bullet"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; icon: "M6.5 4 H14 M6.5 8 H14 M6.5 12 H14 M4.7 5.6 V3.4 L3.6 4 M3.4 4.2 c1.8-1.4 2.6 0.6 1.2 1.2 c-0.5 0.2-1.2 0.6-1.2 1.6 h2.4 M3.4 8.2 c1.8-1.2 2.4 0.4 1.2 1 c-0.5 0.3-1.2 0.5-1.2 1.2 c1.2 0.9 2.4-0.3 1.4-1.2 M3.4 12.2 c1.8-1.2 2.4 0.4 1.2 1 c-0.5 0.3-1.2 0.5-1.2 1.2 c1.2 0.9 2.4-0.3 1.4-1.2"; tip: "Ordered list (Ctrl+Shift+7)"; clicked => { root.action("ordered"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; icon: "M3 3 H13 V13 H3 Z M5.5 8 L7.5 10 L10.5 6"; tip: "Task list (Ctrl+Shift+9)"; clicked => { root.action("task"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; icon: "M6.5 4 C4.5 4 3.5 5.2 3.5 7 c0 1.4 0.9 2.4 2.1 2.4 c-0.2 1.4-1 2.2-1.9 2.8 M12.5 4 C10.5 4 9.5 5.2 9.5 7 c0 1.4 0.9 2.4 2.1 2.4 c-0.2 1.4-1 2.2-1.9 2.8"; tip: "Quote (Ctrl+Shift+Q)"; clicked => { root.action("quote"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; icon: "M2 8 H14"; tip: "Horizontal rule"; clicked => { root.action("rule"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; icon: "M2.5 3 H13.5 V13 H2.5 Z M6.5 6.2 L4.7 8 L6.5 9.8 M9.5 6.2 L11.3 8 L9.5 9.8"; tip: "Code fence"; clicked => { root.action("fence"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; icon: "M2.5 3.5 H13.5 V12.5 H2.5 Z M2.5 6.5 H13.5 M2.5 9.5 H13.5 M6.2 3.5 V12.5 M9.8 3.5 V12.5"; tip: "Insert table (3x3)"; clicked => { root.action("table"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
-                ToolbarButton { th: root.theme; label: "undo"; tip: "Undo (Ctrl+Z)"; clicked => { root.action("undo"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
-                ToolbarButton { th: root.theme; label: "redo"; tip: "Redo (Ctrl+Y / Ctrl+Shift+Z)"; clicked => { root.action("redo"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; icon: "M1.7 3.7 v4 h4 M3.3 11 a6 6 0 1 0 1.4-6.2 L1.7 7.7"; tip: "Undo (Ctrl+Z)"; clicked => { root.action("undo"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; icon: "M14.3 3.7 v4 h-4 M12.7 11 a6 6 0 1 1 -1.4-6.2 L14.3 7.7"; tip: "Redo (Ctrl+Y / Ctrl+Shift+Z)"; clicked => { root.action("redo"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
                 ToolbarButton { th: root.theme; label: "A-"; tip: "Zoom out (Ctrl+-)"; clicked => { root.action("zoom-out"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 ToolbarButton { th: root.theme; label: "A+"; tip: "Zoom in (Ctrl+=)"; clicked => { root.action("zoom-in"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
@@ -397,7 +410,7 @@ export component MarkdownEditor inherits Rectangle {
                 ToolbarButton { th: root.theme; label: "L"; tip: "Page width: large (960px column, centered)"; clicked => { root.action("page-l"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 ToolbarButton { th: root.theme; label: "W"; tip: "Page width: full window width"; clicked => { root.action("page-full"); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
-                ToolbarButton { th: root.theme; label: root.dark ? "light" : "dark"; tip: "Toggle light/dark theme"; clicked => { root.dark = !root.dark; root.theme = root.dark ? MdThemes.dark : MdThemes.light; } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+                ToolbarButton { th: root.theme; icon: root.dark ? "M8 5.6 a2.4 2.4 0 1 0 0.01 0 M8 1.8 V3.2 M8 12.8 V14.2 M1.8 8 H3.2 M12.8 8 H14.2 M3.6 3.6 L4.6 4.6 M11.4 11.4 L12.4 12.4 M3.6 12.4 L4.6 11.4 M11.4 4.6 L12.4 3.6" : "M13.3 9.7 A5.6 5.6 0 1 1 6.3 2.7 a4.4 4.4 0 0 0 7 7 Z"; tip: "Toggle light/dark theme"; clicked => { root.dark = !root.dark; root.theme = root.dark ? MdThemes.dark : MdThemes.light; } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
                 }
             }
 
@@ -462,8 +475,8 @@ export component MarkdownEditor inherits Rectangle {
                 vertical-alignment: center;
                 min-width: 44px;
             }
-            ToolbarButton { th: root.theme; label: "^"; tip: "Previous match (Shift+Enter)"; clicked => { root.find-prev(); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
-            ToolbarButton { th: root.theme; label: "v"; tip: "Next match (Enter)"; clicked => { root.find-next(); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+            ToolbarButton { th: root.theme; icon: "M4 10 L8 6 L12 10"; tip: "Previous match (Shift+Enter)"; clicked => { root.find-prev(); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+            ToolbarButton { th: root.theme; icon: "M4 6 L8 10 L12 6"; tip: "Next match (Enter)"; clicked => { root.find-next(); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
             ToolbarButton { th: root.theme; label: "Aa"; active: root.find-case; tip: "Match case"; clicked => { root.find-case = !root.find-case; root.find-options-changed(); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
             ToolbarButton { th: root.theme; label: "ab"; active: root.find-word; tip: "Whole word"; clicked => { root.find-word = !root.find-word; root.find-options-changed(); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
             Rectangle { width: 1px; height: 18px; background: root.theme.toolbar-border; }
@@ -495,7 +508,7 @@ export component MarkdownEditor inherits Rectangle {
             }
             ToolbarButton { th: root.theme; label: "repl"; tip: "Replace current match (Enter)"; clicked => { root.find-replace(repl-input.text); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
             ToolbarButton { th: root.theme; label: "all"; tip: "Replace all matches"; clicked => { root.find-replace-all(repl-input.text); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
-            ToolbarButton { th: root.theme; label: "x"; tip: "Close find bar (Esc)"; clicked => { root.find-close(); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
+            ToolbarButton { th: root.theme; icon: "M4.5 4.5 L11.5 11.5 M11.5 4.5 L4.5 11.5"; tip: "Close find bar (Esc)"; clicked => { root.find-close(); } tip-hover(t, s, x) => { root.set-chrome-tip(t, s, x); } }
             }
         }
     }
