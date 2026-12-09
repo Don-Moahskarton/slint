@@ -1891,7 +1891,9 @@ impl Controller {
                     let bx = ox + im.x;
                     let by = ly + im.y;
                     let in_box = if handle_only {
-                        x >= bx + im.w - 11.0 && x <= bx + im.w + 5.0 && y >= by + im.h - 11.0 && y <= by + im.h + 5.0
+                        // 22x22px grab zone around the corner (was 16x16) —
+                        // easier to hit reliably on small images
+                        x >= bx + im.w - 14.0 && x <= bx + im.w + 8.0 && y >= by + im.h - 14.0 && y <= by + im.h + 8.0
                     } else {
                         x >= bx && x <= bx + im.w && y >= by && y <= by + im.h
                     };
@@ -1928,10 +1930,11 @@ impl Controller {
         let layout_w = block_layout_w(self.content_width, &block);
         let direct = self.eng.with_block(&src, &parsed, bi, layout_w, &font, Some(self.ed.sel.head), |bl| {
             for im in &bl.image_boxes {
-                let in_handle = x >= im.x + im.w - 11.0
-                    && x <= im.x + im.w + 5.0
-                    && y >= im.y + im.h - 11.0
-                    && y <= im.y + im.h + 5.0;
+                // 22x22px grab zone around the corner (was 16x16)
+                let in_handle = x >= im.x + im.w - 14.0
+                    && x <= im.x + im.w + 8.0
+                    && y >= im.y + im.h - 14.0
+                    && y <= im.y + im.h + 8.0;
                 if !in_handle {
                     continue;
                 }
