@@ -39,6 +39,8 @@ members = [
   'internal/core',
   'internal/core-macros',
   'internal/markdown',
+  'ui-libraries/markdown',
+  'ui-libraries/markdown/examples/gallery',
   'internal/editor-preview',
   'internal/interpreter',
   'internal/live-preview',
