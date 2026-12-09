@@ -669,3 +669,22 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   find/replace inputs have accessible labels. This is the surface a screen
   reader gets on Windows (UI Automation) — noted in docs/upstream-pr.md as a
   PR-quality point. Build clean (no warnings), 286 tests pass.
+
+## 26. Round-21 (v128/v129): extended fuzz + link-destination hardening
+
+- A one-off 20000-seed adversarial fuzz (same op mix as `zz_fuzz_hunt`, since
+  removed) found a real parse bug: for quote-nested lists whose parent item
+  was already split into per-depth parts, the raw nested container block
+  arrived with a line start BEFORE the previous part's start, and the
+  overlap-trim in `parse::finish` inverted the previous part's range
+  (`48..29`), breaking the contiguous block partition. Fix: trim only when
+  `start >= prev.range.start`, otherwise clamp the current block to the
+  cursor and drop it if nothing remains. Permanent regression test added to
+  `zz_fuzz_hunt.rs`; the full 20000 seeds then passed. 287 tests.
+- Dropping an image (or Ctrl+K linking) with a url containing a space or
+  parens (e.g. `C:/Users/x/My Pictures/p.png`) emitted `![alt](C:/... my
+  pic.png)`, which CommonMark does not parse as an image — it rendered as
+  literal text. New `ops::md_link_dest` wraps such destinations in the
+  `<...>` form at every construct-building site; plain urls are unchanged.
+  Verified that the `<...>` form also parses inside table cells with raw
+  pipes. Regression tests in `ops_tests.rs`; 288 tests pass.
