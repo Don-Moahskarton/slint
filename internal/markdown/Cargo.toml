@@ -1,0 +1,19 @@
+# Copyright © 2026 Don-Moahskarton
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
+
+[package]
+name = "i-slint-markdown"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Source-first Markdown editor core: document model, parsing with source ranges, pure editing ops with byte-exact undo, and inline layout. Pure Rust, zero Slint types."
+publish = false
+
+[dependencies]
+ropey = "1"
+pulldown-cmark = "0.13"
+parley = { version = "0.13", features = ["bytemuck", "complex-scripts"] }
+unicode-segmentation.workspace = true

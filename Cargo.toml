@@ -38,6 +38,7 @@ members = [
   'internal/compiler/parser-test-macro',
   'internal/core',
   'internal/core-macros',
+  'internal/markdown',
   'internal/editor-preview',
   'internal/interpreter',
   'internal/live-preview',
