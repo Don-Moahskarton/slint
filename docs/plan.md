@@ -700,3 +700,12 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   (`[open-url] https://example.com/docs` fired, selection unchanged).
   Drive suite at v130: PASS=1065 FAIL=57, failures byte-identical to the
   triaged known-stale set. 288 tests pass.
+
+## 28. Round-23 (v133): warning-free build
+
+- The three remaining Slint compiler accessibility warnings (overlay
+  TextInput and the link-popup URL/alt inputs nested inside the
+  `accessible-role: text-input` viewport exposed the same text twice to
+  screen readers) are fixed with `accessible-role: none` on those nested
+  inputs, keeping labels on the popup inputs. `cargo build` is now
+  warning-free; 288 tests pass.
