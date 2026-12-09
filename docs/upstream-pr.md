@@ -42,6 +42,11 @@ This repo maps 1:1 onto that layout:
 - `src/app_wiring.rs` additionally uses
   `WindowInner::from_pub(window).context().platform().clipboard_text(…)` and
   `i_slint_common::sharedfontique::create_collection(true)`.
+- Every host service the widget needs is a **public callback on the widget**
+  (`clipboard-read`/`clipboard-write`, `clipboard-read-image`,
+  `open-url-requested`, `open-dialog-requested`, `save-requested`, …), so the
+  widget `.slint` + `editor_view.rs` contain no platform calls — the example
+  host implements the callbacks, exactly like the bench does.
 
 ## Bug found in slint 1.19.1 while testing (candidate upstream issue)
 
