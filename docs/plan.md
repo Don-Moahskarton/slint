@@ -616,3 +616,11 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   The table overlay's row-delete / col-delete buttons are now an X icon, and
   add-row / add-col are plus + down/right arrow icons (were `×`, `+R`, `+C`
   text). Visually verified light+dark; decoclick row-del still removes the row.
+
+## 20. Round-15 (v121): vector task checkboxes
+
+- The checked task box now draws a crisp vector check (new MdDeco kind
+  "check", stroked Path scaled into the box, in `checkbox_check` color)
+  instead of the `✓` font glyph; the box itself was already vector
+  (hollow = page-bg fill + border, checked = filled). Verified pixel-level in
+  light and dark: proper inversion, strike-through on done items intact.

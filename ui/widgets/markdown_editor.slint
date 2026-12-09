@@ -665,9 +665,10 @@ export component MarkdownEditor inherits Rectangle {
                         font-size: d.font-size; font-weight: d.font-weight;
                         font-family: d.mono ? root.mono-font-family : root.font-family;
                     }
-                    // spellcheck wavy underlines (path commands precomputed in Rust)
+                    // spellcheck wavy underlines + task-checkbox check marks
+                    // (path commands precomputed in Rust)
                     for d in b.decos: Path {
-                        visible: d.kind == "squiggle";
+                        visible: d.kind == "squiggle" || d.kind == "check";
                         x: d.x; y: d.y; width: d.width; height: d.height;
                         commands: d.text;
                         stroke: d.color;

@@ -3679,7 +3679,23 @@ fn paint_block(
                             font_weight: 400,
                             mono: false,
                         });
-                        if task_checked { "✓".to_string() } else { String::new() }
+                        if task_checked {
+                            // vector check mark on the filled box (no font glyph)
+                            decos.push(MdDeco {
+                                kind: SharedString::from("check"),
+                                x: len(block_x + mx - box_w - 3.0),
+                                y: len(block_y + my + (mh - box_w) / 2.0),
+                                width: len(box_w),
+                                height: len(box_w),
+                                text: SharedString::from("M3 8.5 L6.8 12.3 L13 4.8"),
+                                color: pal.checkbox_check.clone(),
+                                bg: Brush::default(),
+                                font_size: len(font.size),
+                                font_weight: 700,
+                                mono: false,
+                            });
+                        }
+                        String::new()
                     }
                 };
                 let w = label.chars().count() as f32 * font.size * 0.62;
