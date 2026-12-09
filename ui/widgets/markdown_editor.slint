@@ -39,9 +39,11 @@ export struct MdDeco {
 
 export struct MdBtn {
     // an overlaid clickable control (e.g. table row/column buttons);
-    // content-absolute coordinates; `payload` is routed back to Rust
+    // content-absolute coordinates; `payload` is routed back to Rust.
+    // `icon` is SVG path data in the button's box (stroke); when set, it is
+    // drawn instead of `label`
     x: length, y: length, width: length, height: length,
-    label: string, payload: string,
+    label: string, payload: string, icon: string,
 }
 
 export struct MdImage {
@@ -677,7 +679,16 @@ export component MarkdownEditor inherits Rectangle {
                         x: btn.x; y: btn.y; width: btn.width; height: btn.height;
                         background: ta2.has-hover ? root.theme.toolbar-hover : root.theme.toolbar-bg;
                         border-width: 1px; border-color: root.theme.toolbar-border; border-radius: 3px;
-                        Text {
+                        if btn.icon != "": Path {
+                            x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px;
+                            commands: btn.icon;
+                            fill: transparent;
+                            stroke: root.theme.toolbar-text;
+                            stroke-width: 1.6px;
+                            stroke-line-cap: round;
+                            stroke-line-join: round;
+                        }
+                        if btn.icon == "": Text {
                             x: parent.width / 2 - self.width / 2;
                             y: parent.height / 2 - self.height / 2;
                             text: btn.label; font-size: 11px; color: root.theme.toolbar-text;

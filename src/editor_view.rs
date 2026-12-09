@@ -3940,7 +3940,7 @@ fn paint_block(
                             y: len(block_y + ly + (lh - bsz) / 2.0),
                             width: len(bsz),
                             height: len(bsz),
-                            label: SharedString::from("×"),
+                            label: SharedString::from("×"), icon: SharedString::from("M4 4 L12 12 M12 4 L4 12"),
                             payload: SharedString::from(format!("row-del:{ri}")),
                         });
                     }
@@ -3957,7 +3957,7 @@ fn paint_block(
                             y: len(col_btn_y),
                             width: len(bsz),
                             height: len(bsz),
-                            label: SharedString::from("×"),
+                            label: SharedString::from("×"), icon: SharedString::from("M4 4 L12 12 M12 4 L4 12"),
                             payload: SharedString::from(format!("col-del:{ci}")),
                         });
                     }
@@ -3968,7 +3968,7 @@ fn paint_block(
                         y: len(add_y),
                         width: len(bsz),
                         height: len(bsz),
-                        label: SharedString::from("+R"),
+                        label: SharedString::from("+R"), icon: SharedString::from("M8 3 V13 M3 8 H13 M8 13 L5.5 10.5 M8 13 L10.5 10.5"),
                         payload: SharedString::from("row-add"),
                     });
                     btns.push(MdBtn {
@@ -3976,7 +3976,7 @@ fn paint_block(
                         y: len(add_y),
                         width: len(bsz),
                         height: len(bsz),
-                        label: SharedString::from("+C"),
+                        label: SharedString::from("+C"), icon: SharedString::from("M8 3 V13 M3 8 H13 M13 8 L10.5 5.5 M13 8 L10.5 10.5"),
                         payload: SharedString::from("col-add"),
                     });
                 }

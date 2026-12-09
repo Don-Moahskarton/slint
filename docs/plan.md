@@ -608,3 +608,11 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   find-bar prev/next/close (chevrons/X). B/I/S/H1–H6/P/A±/A0/S/M/L/W stay as
   letters (standard). Tooltips unchanged. Visually verified in light+dark at
   1400×900 — all icons render recognizably, no tofu.
+
+## 19. Round-14 (v120): table overlay buttons as SVG icons
+
+- `MdBtn` gained an `icon` field (SVG path, stroked, theme-colored, scaled to
+  the button box); the renderer draws it instead of the text label when set.
+  The table overlay's row-delete / col-delete buttons are now an X icon, and
+  add-row / add-col are plus + down/right arrow icons (were `×`, `+R`, `+C`
+  text). Visually verified light+dark; decoclick row-del still removes the row.
