@@ -2720,3 +2720,16 @@ fn multi_block_heading_bullet_quote_indent() {
     let (s, _) = run_sel(src, 0, src.len(), |e| e.set_heading(1));
     assert_eq!(s, "# one\n# two\n# three\n");
 }
+
+#[test]
+fn set_image_size_rejects_non_char_boundary_range() {
+    // regression: set_image_size used to panic slicing a range that splits a
+    // multibyte char (found by the 30000-seed broad fuzz, seed 192)
+    let src = "中文 ![i](shots/red.png)\n";
+    let mut ed = Editor::new(src);
+    ed.sel = Selection::caret(1); // inside 文 (bytes 0..3)
+    ed.set_image_size(1..9, 80, 60); // splits 文/語 — must be a no-op, not a panic
+    assert_eq!(ed.source(), src);
+    ed.set_image_size(0..1, 80, 60); // splits 文 at the start too
+    assert_eq!(ed.source(), src);
+}

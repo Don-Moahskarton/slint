@@ -719,3 +719,14 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   `slint_image_for`). Link/footnote/checkbox tooltips stay text-only.
   Drive-verified with screenshots (zz133-hoverimg/hoverlink). Build
   warning-free; 288 tests pass.
+
+## 30. Round-25 (v135): broad fuzz hardening
+
+- A second one-off fuzz (30000 seeds, 48-op mix incl. paste, drops, image
+  resize, move_range, find/replace, all table ops, line move/dup/delete,
+  selections) found one real robustness bug: `ops::set_image_size` panicked
+  slicing a construct range that splits a multibyte char (seed 192). It now
+  rejects non-char-boundary ranges as a no-op; permanent regression test in
+  ops_tests.rs. After the fix all 30000 seeds pass (sel in-bounds on char
+  boundaries, re-parse partitions the source, undo-all byte-exact).
+  290 workspace tests pass.

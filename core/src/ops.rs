@@ -886,7 +886,13 @@ pub fn insert_image(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, alt: &s
 /// are left unchanged. One undo step.
 pub fn set_image_size(doc: &mut Doc, sel: &mut Selection, ctx: &mut OpCtx, construct: ByteRange, w: u32, h: u32) {
     let src = ctx.src.clone();
-    if construct.start >= construct.end || construct.end > src.len() {
+    // reject empty, out-of-bounds, or non-char-boundary ranges instead of
+    // panicking on the slice below
+    if construct.start >= construct.end
+        || construct.end > src.len()
+        || !src.is_char_boundary(construct.start)
+        || !src.is_char_boundary(construct.end)
+    {
         return;
     }
     let text = src[construct.clone()].to_string();
