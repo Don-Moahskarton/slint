@@ -817,3 +817,18 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   paths and fragments still open. Drive-verified: https and a relative
   path fire [open-url], javascript:/data: are silently not followed.
   294 workspace tests pass.
+
+## 40. Final verification snapshot (v142, HEAD 0a90a31)
+
+- `cargo test --workspace`: 294 passed / 0 failed (incl. the permanent
+  5000-seed fuzz in zz_fuzz_hunt.rs).
+- Adversarial hunting totals for the whole effort: ~332k core fuzz seeds
+  across 13 ranges (general/broad/table/link/nesting/undo/nav/paste/...)
+  + 1600 randomized view-layer drive scripts; 4 real bugs found by fuzzing,
+  all fixed with permanent regression tests.
+- Drive interaction suite: 1086 passed / 0 failed (57 triaged stale scripts
+  quarantined under shots/stale/).
+- Build: zero warnings; `slint-viewer ui/widgets/markdown_editor.slint`
+  previews the widget standalone; `build.sh` build/run/check/test/shot/drive
+  all exercised; exe launch-checked with and without a file argument.
+- Binary: markdown-editor-v142.exe.
