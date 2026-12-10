@@ -2108,7 +2108,9 @@ impl Controller {
         // host opens the URL through the public callback, the caret stays
         if ctrl && !shift {
             if let Some((_, _, _, url)) = self.ed.link_at_offset(off) {
-                if !url.is_empty() {
+                // only safe schemes (http/https/mailto/ftp, relative paths,
+                // fragments) are followed — never javascript:/data:/…
+                if !url.is_empty() && slint_markdown_core::sanitize::is_safe_url(&url) {
                     ui.invoke_editor_open_url_requested(slint::SharedString::from(url.as_str()));
                     self.reproject(ui);
                     return;

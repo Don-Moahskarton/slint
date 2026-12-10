@@ -807,3 +807,13 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
 - `zz_fuzz_hunt_2000_seeds` now runs 5000 seeds (still ~30s in the debug
   workspace test run). Fresh range 900000..920000 (20k more) also clean.
   Session adversarial total ~232k seeds. 294 workspace tests pass.
+
+## 39. Round-34 (v142): Ctrl+Click refuses unsafe URL schemes
+
+- The Ctrl+Click follow-link path now gates on
+  `core::sanitize::is_safe_url` both in the widget (callback not fired) and
+  in the host handler (never spawned): javascript:/data:/vbscript: and
+  protocol-relative // URLs are refused; http/https/mailto/ftp, relative
+  paths and fragments still open. Drive-verified: https and a relative
+  path fire [open-url], javascript:/data: are silently not followed.
+  294 workspace tests pass.

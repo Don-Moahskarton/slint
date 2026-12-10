@@ -415,6 +415,11 @@ pub fn wire(
         let save_path_o2 = save_path.clone();
         app.on_editor_open_url_requested(move |url| {
             let u = url.to_string();
+            // never hand unsafe schemes (javascript:, data:, …) to the OS
+            if !slint_markdown_core::sanitize::is_safe_url(&u) {
+                eprintln!("[open-url] refused unsafe url: {u}");
+                return;
+            }
             println!("[open-url] {u}");
             if crate::headless::is_headless() {
                 return;
