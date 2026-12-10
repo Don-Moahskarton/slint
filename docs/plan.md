@@ -760,3 +760,11 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   def-line blank is now pushed before the title block. Permanent
   regression test in zz_fuzz_hunt.rs; the whole fresh range passes.
   292 workspace tests pass, build warning-free.
+
+## 34. Round-29 (v139): CommonMark tab expansion in rendered text
+
+- Literal tabs in paragraph/list/quote text now expand to spaces up to the
+  next multiple-of-4 column in the display text (like web editors), with
+  disp<->src mapping kept intact (the tab byte maps to the expansion start)
+  so caret and hit-testing are unaffected. Code blocks/spans keep the tab
+  literal. Regression test in layout_tests.rs. 293 workspace tests pass.

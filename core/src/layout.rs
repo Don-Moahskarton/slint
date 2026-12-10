@@ -1127,6 +1127,30 @@ fn build_block_layout(
             // HTML entity (`&amp;`, `&#169;`, `&#xA9;`): decode into a single
             // display char; all entity bytes map to that display position.
             // Code blocks AND code spans are exempt — entities are literal there.
+            // Tab: expand to spaces up to the next multiple-of-4 column
+            // (CommonMark tab semantics) so it renders like web editors.
+            // Code blocks/spans are exempt — the tab stays literal there.
+            let in_code = matches!(block.kind, BlockKind::CodeBlock { .. })
+                || block
+                    .markers
+                    .iter()
+                    .any(|m| m.kind == MarkerKind::Code && m.construct.start < i && i < m.construct.end);
+            if ch == "\t" && !in_code {
+                let col = display_text[display_text.rfind('\n').map(|p| p + 1).unwrap_or(0)..]
+                    .chars()
+                    .count();
+                let n = 4 - (col % 4);
+                if i - bstart <= content_len {
+                    src_to_disp[i - bstart] = display_text.len();
+                }
+                for _ in 0..n {
+                    disp_to_src.push(i - bstart);
+                    display_text.push(' ');
+                }
+                last_visible_end = i + ch_len;
+                i += ch_len;
+                continue;
+            }
             let in_code_span = block
                 .markers
                 .iter()
