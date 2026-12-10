@@ -421,7 +421,9 @@ pub fn wire(
                 return;
             }
             println!("[open-url] {u}");
-            if crate::headless::is_headless() {
+            // never spawn anything from the test harnesses: headless platform
+            // OR the SLINT_MD_NO_BROWSER env flag (set by src/bin/drive.rs)
+            if crate::headless::is_headless() || std::env::var_os("SLINT_MD_NO_BROWSER").is_some() {
                 return;
             }
             // web links go to the browser; anything else is treated as a

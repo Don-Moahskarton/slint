@@ -832,3 +832,14 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   previews the widget standalone; `build.sh` build/run/check/test/shot/drive
   all exercised; exe launch-checked with and without a file argument.
 - Binary: markdown-editor-v142.exe.
+
+## 41. Round-35 (v143): open-url spawn double-guarded in the harness
+
+- User report: browser/Explorer windows opening during testing. Root cause:
+  the editor's Ctrl+Click-follows-link feature (added v131) — Ctrl+Click on
+  the demo's `https://example.com` link opens the browser, on `shots/red.png`
+  opens Explorer. Verified the headless harness never spawns (instrumented
+  run: spawn site unreached); the windows came from using the feature in the
+  real app. As belt-and-braces the host handler now also honors
+  SLINT_MD_NO_BROWSER (set by drive.rs) in addition to the headless check.
+  295 workspace tests pass.
