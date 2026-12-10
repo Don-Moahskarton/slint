@@ -1138,11 +1138,14 @@ impl<'a> ParserState<'a> {
                         construct: cursor..le_nl,
                         kind: MarkerKind::LinkDef,
                     });
-                    // CommonMark: the optional title may sit on the next line
+                    // CommonMark: the optional title may sit on the next line.
+                    // Push the def-line blank FIRST, then the title block, so
+                    // the blocks vector stays in source order.
                     let nle = line_end_of(src, le);
                     let nle_nl = if nle > le && src.as_bytes()[nle - 1] == b'\n' { nle - 1 } else { nle };
+                    let mut title_block = None;
                     if line_is_link_def_title(src, le, nle_nl) {
-                        blocks.push(Block {
+                        title_block = Some(Block {
                             range: le..nle,
                             kind: BlockKind::Blank,
                             containers: blank.containers.clone(),
@@ -1156,8 +1159,13 @@ impl<'a> ParserState<'a> {
                         });
                         next_cursor = nle;
                     }
+                    blocks.push(blank);
+                    if let Some(tb) = title_block {
+                        blocks.push(tb);
+                    }
+                } else {
+                    blocks.push(blank);
                 }
-                blocks.push(blank);
                 cursor = next_cursor;
             }
             b.range = start..end.max(start);

@@ -746,3 +746,22 @@ fn zz_regression_quote_nested_list_partition() {
         );
     }
 }
+
+/// Fuzz seed 214426 (fresh range 200000..230000): a link reference definition
+/// whose title sits on the NEXT line made the gap-fill push the title block
+/// before the def-line blank, scrambling the blocks vector out of source
+/// order. The vector must stay contiguous in source order (except the
+/// intentional FootnoteDef move-to-end).
+#[test]
+fn zz_regression_linkdef_title_block_order() {
+    let src = "para one\n\n[r]: https://ref.example  \n \"title\"\n[ri]: img2.png\n\npara two\n";
+    assert!(parse_contiguous(src), "not contiguous: {src:?}");
+    assert!(parse_in_order(src), "not in source order: {src:?}");
+    let p = parse(src);
+    let mut prev_end = 0usize;
+    for b in &p.blocks {
+        assert_eq!(b.range.start, prev_end, "vector order broken at {:?}", b.range);
+        prev_end = b.range.end;
+    }
+    assert_eq!(prev_end, src.len());
+}

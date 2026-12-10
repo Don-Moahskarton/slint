@@ -750,3 +750,13 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   tests pass, build warning-free.
 - Suite hygiene: the 57 triaged known-stale drive scripts moved to
   `shots/stale/` so the suite run is fully green and signal-only.
+
+## 33. Round-28 (v138): link-def title block ordering fix
+
+- Fresh fuzz range 200000..230000 (30k seeds) found seed 214426: a link
+  reference definition with its title on the NEXT line made the gap-fill
+  push the title block before the def-line blank, scrambling the blocks
+  vector out of source order (the sorted-set partition was fine). The
+  def-line blank is now pushed before the title block. Permanent
+  regression test in zz_fuzz_hunt.rs; the whole fresh range passes.
+  292 workspace tests pass, build warning-free.
