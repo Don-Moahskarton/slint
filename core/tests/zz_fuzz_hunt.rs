@@ -765,3 +765,27 @@ fn zz_regression_linkdef_title_block_order() {
     }
     assert_eq!(prev_end, src.len());
 }
+
+/// Fuzz seed 816290 (fresh range 800000..820000): a line that LOOKS like a
+/// link-def title continuation (`( ![a](b)`) but that pulldown emitted as a
+/// real paragraph made the gap-fill ALSO consume it as a title blank,
+/// duplicating the range 185..194 (Blank + Paragraph). The title continuation
+/// must only be consumed when no raw block covers that line.
+#[test]
+fn zz_regression_linkdef_title_looks_like_paragraph() {
+    let src = "para\n\n[r]: https://ref.example \"t\"\n[ri]: img2.png\n( ![a](b)";
+    assert!(parse_contiguous(src), "not contiguous: {src:?}");
+    assert!(parse_in_order(src), "not in source order: {src:?}");
+    let p = parse(src);
+    let mut prev_end = 0usize;
+    for b in &p.blocks {
+        assert_eq!(b.range.start, prev_end, "vector order broken at {:?}", b.range);
+        prev_end = b.range.end;
+    }
+    assert_eq!(prev_end, src.len());
+    // the last line stays a real paragraph, not a concealed title blank
+    assert!(matches!(
+        p.blocks.last().map(|b| &b.kind),
+        Some(slint_markdown_core::model::BlockKind::Paragraph)
+    ));
+}

@@ -1066,6 +1066,15 @@ impl<'a> ParserState<'a> {
         raw.sort_by_key(|b| b.range.start);
         // drop zero-length or duplicate-range artifacts
         raw.retain(|b| b.range.start < b.range.end || matches!(b.kind, BlockKind::Blank));
+        // byte coverage of the raw (pulldown-emitted) blocks: a gap-fill line
+        // that pulldown actually emitted as a real block must NOT also be
+        // consumed as a link-def title continuation
+        let mut raw_covers = vec![false; len + 1];
+        for b in &raw {
+            for i in b.range.start..b.range.end.min(len) {
+                raw_covers[i] = true;
+            }
+        }
 
         for mut b in raw {
             // expand to line boundaries
@@ -1144,7 +1153,11 @@ impl<'a> ParserState<'a> {
                     let nle = line_end_of(src, le);
                     let nle_nl = if nle > le && src.as_bytes()[nle - 1] == b'\n' { nle - 1 } else { nle };
                     let mut title_block = None;
-                    if line_is_link_def_title(src, le, nle_nl) {
+                    // only consume the next line as the def's title when
+                    // pulldown did NOT emit it as a real block (e.g. a line
+                    // that merely looks like a `(...)` title)
+                    let next_is_real_block = (le..nle).any(|i| raw_covers.get(i).copied().unwrap_or(false));
+                    if !next_is_real_block && line_is_link_def_title(src, le, nle_nl) {
                         title_block = Some(Block {
                             range: le..nle,
                             kind: BlockKind::Blank,

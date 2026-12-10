@@ -787,3 +787,17 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   the 5 redundant `fill: transparent` default bindings the compiler flagged.
   `editor_view.rs` contains zero `unwrap()` calls (audited). 293 tests
   pass, build warning-free.
+
+## 37. Round-32 (v141): link-def title vs real-block disambiguation
+
+- Fuzz seed 816290 (range 800000..820000): a line that merely LOOKS like a
+  link-def title continuation (`( ![a](b)`) but that pulldown emitted as a
+  real paragraph made the gap-fill also consume it as a title blank,
+  duplicating its range (Blank + Paragraph overlap). The gap-fill now only
+  consumes a title continuation when no raw pulldown block covers that line
+  (byte-coverage bitmap). Regression test in zz_fuzz_hunt.rs; the whole
+  20k range passes; 294 workspace tests.
+- UI sweep at v140 (sub-agent, 5 screenshots): find bar (match count 1/5,
+  Aa/ab toggles, current-vs-other match highlights), 24-item context menu,
+  spellcheck squiggles + Add-to-dictionary menu, and the dark theme all
+  render cleanly — no tofu/overlap/clipping.
