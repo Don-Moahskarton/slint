@@ -843,3 +843,10 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   real app. As belt-and-braces the host handler now also honors
   SLINT_MD_NO_BROWSER (set by drive.rs) in addition to the headless check.
   295 workspace tests pass.
+
+### Round-35 verification snapshot (v143, HEAD a853eaa)
+
+- `cargo test --workspace`: all suites ok, 0 failed (core fuzz 5000 seeds + regression/layout/ops/parse suites).
+- Fresh adversarial fuzz ranges after v143: 5 x 20000 seeds (bases 1.6M uniform, 1.7M table-op-biased, 1.8M list/indent-biased, 1.9M uniform, 2.0M insert/toggle-biased) — 100000 seeds, 0 failures.
+- Full headless drive suite at v143: PASS=1087 FAIL=0 (/c/tmp/suite_out3.txt).
+- `markdown-editor-v143.exe` launch-check: alive at 6 s (timeout exit 124).
