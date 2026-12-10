@@ -95,3 +95,16 @@ remote image fetch, print, spellcheck remain documented non-goals
 The widget exposes `accessible-role`/`accessible-label` throughout (document
 viewport = text-input, toolbar/context/overlay buttons labelled), which maps
 to UI Automation on Windows — a screen reader can operate the editor.
+
+## PR contents manifest (current HEAD)
+
+| file | lines | role in the PR |
+|---|---|---|
+| `ui/widgets/markdown_editor.slint` | 1060 | the widget, verbatim (pure Slint language, previews standalone in slint-viewer) |
+| `src/editor_view.rs` | 4239 | controller, verbatim minus the 3 private imports listed above |
+| `core/src/` (12 files) | 10 635 | Slint-free core → `internal/markdown/` (pulldown-cmark 0.13, parley 0.12, ropey, unicode-segmentation) |
+| `core/tests/` (5 files) | 5 790 | unit/fuzz/layout tests → `internal/markdown/tests/` (293 pass) |
+| example host | ~200 | `app.slint` forwarding shell + callback implementations (clipboard, dialogs, open-url) — the bench's `app_wiring.rs` (998 lines) is the reference, minus file-dialog/bench.conf extras |
+
+Total PR surface: ~16.7k lines including tests. Bench-only harness
+(`headless.rs`, `bin/`, `shots/`, conf loaders) stays out.
