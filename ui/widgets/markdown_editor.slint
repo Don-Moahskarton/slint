@@ -169,7 +169,7 @@ component ToolbarButton inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: 16px; height: 16px;
         commands: root.icon;
-        fill: transparent;
+
         stroke: root.th.toolbar-text;
         stroke-width: 1.5px;
         stroke-line-cap: round;
@@ -696,7 +696,6 @@ export component MarkdownEditor inherits Rectangle {
                         commands: d.text;
                         stroke: d.color;
                         stroke-width: 1.2px;
-                        fill: transparent;
                     }
                     // overlaid clickable controls (table row/col buttons)
                     for btn in b.btns: Rectangle {
@@ -708,7 +707,6 @@ export component MarkdownEditor inherits Rectangle {
                         if btn.icon != "": Path {
                             x: 3px; y: 3px; width: parent.width - 6px; height: parent.height - 6px;
                             commands: btn.icon;
-                            fill: transparent;
                             stroke: root.theme.toolbar-text;
                             stroke-width: 1.6px;
                             stroke-line-cap: round;
@@ -857,7 +855,6 @@ export component MarkdownEditor inherits Rectangle {
                         Path {
                             x: 6px; y: 3px; width: parent.width - 12px; height: parent.height - 6px;
                             commands: "M3.5 8.5 L6.8 11.8 L12.5 4.5";
-                            fill: transparent;
                             stroke: root.theme.toolbar-text;
                             stroke-width: 2px;
                             stroke-line-cap: round;
@@ -878,7 +875,6 @@ export component MarkdownEditor inherits Rectangle {
                         Path {
                             x: 6px; y: 3px; width: parent.width - 12px; height: parent.height - 6px;
                             commands: "M4.5 4.5 L11.5 11.5 M11.5 4.5 L4.5 11.5";
-                            fill: transparent;
                             stroke: root.theme.toolbar-text;
                             stroke-width: 2px;
                             stroke-line-cap: round;

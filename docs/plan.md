@@ -779,3 +779,11 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   ~172k adversarial seeds; parser options audited = CommonMark + GFM
   (tables/strikethrough/tasklists/autolink) + footnotes + math (parsed,
   renders as labeled source per non-goals). 293 workspace tests pass.
+
+## 36. Round-31 (v140): standalone-widget polish
+
+- Verified the upstream-PR claim directly: `slint-viewer ui/widgets/markdown_editor.slint`
+  compiles and runs the widget standalone (only info-level notes). Removed
+  the 5 redundant `fill: transparent` default bindings the compiler flagged.
+  `editor_view.rs` contains zero `unwrap()` calls (audited). 293 tests
+  pass, build warning-free.
