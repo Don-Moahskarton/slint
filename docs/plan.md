@@ -801,3 +801,9 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   Aa/ab toggles, current-vs-other match highlights), 24-item context menu,
   spellcheck squiggles + Add-to-dictionary menu, and the dark theme all
   render cleanly — no tofu/overlap/clipping.
+
+## 38. Round-33 (test-only): permanent fuzz raised to 5000 seeds
+
+- `zz_fuzz_hunt_2000_seeds` now runs 5000 seeds (still ~30s in the debug
+  workspace test run). Fresh range 900000..920000 (20k more) also clean.
+  Session adversarial total ~232k seeds. 294 workspace tests pass.

@@ -172,7 +172,7 @@ cd /c/LocalStorage/Slint-markdown
 bash build.sh          # cargo build  (first run installs the toolchain)
 bash build.sh run      # cargo run — opens the bench window
 bash build.sh check    # cargo check --workspace
-bash build.sh test     # cargo test --workspace (294 tests across the workspace, incl. a 2000-seed adversarial fuzz)
+bash build.sh test     # cargo test --workspace (294 tests across the workspace, incl. a 5000-seed adversarial fuzz)
 ```
 
 The bench resolves **Slint 1.19.1** (see `Cargo.lock`).

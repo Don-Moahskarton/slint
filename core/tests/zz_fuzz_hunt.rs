@@ -429,7 +429,7 @@ fn zz_fuzz_hunt_2000_seeds() {
     if std::env::var("ZZ_MIN").is_ok() {
         return; // zz_minimize runs instead
     }
-    let total = 2000u64;
+    let total = 5000u64;
     let mut failures: Vec<String> = Vec::new();
     for seed in 1..=total {
         let mut trace: Vec<String> = Vec::new();
