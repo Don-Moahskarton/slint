@@ -48,7 +48,7 @@ them:
   (ab)** toggles in the bar (also host-settable via `find-case`/`find-word`).
   Default is case-insensitive. **Ctrl+G** turns the bar into a go-to-line
   input (Enter jumps, clamps to the last line; the count shows `Ln n/total`).
-- **File**: open a Markdown file with `markdown-editor-v138.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog); **Ctrl+N** starts a fresh empty document (title/save-path/dirty reset). Closing the window with unsaved changes asks Save / Discard / Cancel (native dialog). Long unbroken text (e.g. URLs) wraps at the page edge instead of overflowing.
+- **File**: open a Markdown file with `markdown-editor-v139.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog); **Ctrl+N** starts a fresh empty document (title/save-path/dirty reset). Closing the window with unsaved changes asks Save / Discard / Cancel (native dialog). Long unbroken text (e.g. URLs) wraps at the page edge instead of overflowing.
 - **Triple-click** selects the line's visible content; **quadruple-click** selects the whole block.
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition and clicking a definition's label jumps back to the ref; definitions render in a footnotes section at the end of the document.
 - **Callouts**: GitHub-style `> [!NOTE]` / `[!TIP]` / `[!IMPORTANT]` / `[!WARNING]` / `[!CAUTION]` blocks render as a tinted band with a colored accent bar and a bold label (the `[!TAG]` marker is concealed); Enter inside continues the quote. Theme colors via the `callout-*` keys in `theme.conf`.
@@ -120,7 +120,7 @@ Slint-markdown/
 ├── core/                   slint-markdown-core — Slint-free editor core + unit tests
 │   ├── Cargo.toml
 │   ├── src/                doc/undo/model/parse/ops/table/layout/html/image/sanitize
-│   └── tests/              parse/ops/fuzz/layout tests (278 tests)
+│   └── tests/              parse/ops/fuzz/layout tests (279 tests)
 ├── build.rs                compiles ui/*.slint at build time (slint-build)
 ├── src/
 │   ├── main.rs             entry point
@@ -168,7 +168,7 @@ cd /c/LocalStorage/Slint-markdown
 bash build.sh          # cargo build  (first run installs the toolchain)
 bash build.sh run      # cargo run — opens the bench window
 bash build.sh check    # cargo check --workspace
-bash build.sh test     # cargo test --workspace (292 tests across the workspace, incl. a 2000-seed adversarial fuzz)
+bash build.sh test     # cargo test --workspace (293 tests across the workspace, incl. a 2000-seed adversarial fuzz)
 ```
 
 The bench resolves **Slint 1.19.1** (see `Cargo.lock`).
@@ -208,7 +208,7 @@ state — `dark`, `page-mode`, `font-size` (zoom) — across launches.
 
 ## Testable build
 
-`markdown-editor-v138.exe` at the repo root is a release build of the bench
+`markdown-editor-v139.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).
