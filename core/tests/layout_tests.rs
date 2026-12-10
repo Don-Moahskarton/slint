@@ -491,3 +491,32 @@ fn tab_expands_to_next_4_col_stop_in_display_text() {
     let dt2 = eng.with_block(src2, &parsed2, 0, 400.0, &font, None, |bl| bl.display_text.clone());
     assert!(dt2.contains('\t'), "tab stays literal in code: {dt2:?}");
 }
+
+#[test]
+fn pathological_nesting_and_giant_line_do_not_panic() {
+    let mut eng = LayoutEngine::new();
+    let font = FontSpec::sans(14.0);
+    // 200 nested quotes
+    let mut s = String::new();
+    for i in 0..200 { for _ in 0..i { s.push_str("> "); } s.push_str("deep\n"); }
+    let p = parse(&s);
+    let n = p.blocks.len();
+    eng.with_all(&s, &p, &font, None, &|_| 800.0, |ls| assert_eq!(ls.len(), n));
+    // 200 nested list items
+    let mut s2 = String::new();
+    for i in 0..200 { for _ in 0..i { s2.push_str("  "); } s2.push_str("- item\n"); }
+    let p2 = parse(&s2);
+    eng.with_all(&s2, &p2, &font, None, &|_| 800.0, |ls| assert_eq!(ls.len(), p2.blocks.len()));
+    // 300-deep emphasis markers
+    let s3 = format!("{}bold{} tail\n", "*".repeat(300), "*".repeat(300));
+    let p3 = parse(&s3);
+    eng.with_all(&s3, &p3, &font, None, &|_| 800.0, |_| {});
+    // 200k-char single line (release: ~18ms) and a 500-row table
+    let s4 = "x".repeat(200_000) + "\n";
+    let p4 = parse(&s4);
+    eng.with_all(&s4, &p4, &font, None, &|_| 800.0, |ls| assert_eq!(ls.len(), p4.blocks.len()));
+    let mut s5 = String::from("|a|b|\n|---|---|\n");
+    for _ in 0..500 { s5.push_str("|x|y|\n"); }
+    let p5 = parse(&s5);
+    eng.with_all(&s5, &p5, &font, None, &|_| 800.0, |_| {});
+}
