@@ -116,6 +116,10 @@ Slint-markdown/
 ├── README.md               this file
 ├── docs/plan.md            architectural decisions (self-contained)
 ├── docs/porting-sources.md which external implementations to port from
+├── docs/faq.md             standing integration Q&A (theming / spellcheck / extensions)
+├── docs/upstream-pr.md     how this repo maps onto a PR into upstream Slint
+├── theme.example.conf      every theme.conf key (bench host theming)
+├── demo.md                 default document shown when opened without a file
 ├── Cargo.toml              workspace root: the bench crate (deps: slint, core, parley, ...)
 ├── core/                   slint-markdown-core — Slint-free editor core + unit tests
 │   ├── Cargo.toml
