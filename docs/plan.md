@@ -768,3 +768,14 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
   disp<->src mapping kept intact (the tab byte maps to the expansion start)
   so caret and hit-testing are unaffected. Code blocks/spans keep the tab
   literal. Regression test in layout_tests.rs. 293 workspace tests pass.
+
+## 35. Round-30 (verification pass, no code change)
+
+- View-layer fuzz: 1000 randomized drive scripts (random presses/drags/
+  clicks/keys/toolbar actions/ctx menus/hovers/theme toggles on random
+  fixture docs) — 0 panics, 0 failures.
+- Core fuzz: +20k link/image-heavy seeds (600000..620000, ops biased to
+  toggle_link/toggle_image/insert_image/emphasis) — clean. Session total
+  ~172k adversarial seeds; parser options audited = CommonMark + GFM
+  (tables/strikethrough/tasklists/autolink) + footnotes + math (parsed,
+  renders as labeled source per non-goals). 293 workspace tests pass.
