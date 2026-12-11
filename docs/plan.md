@@ -850,3 +850,9 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
 - Fresh adversarial fuzz ranges after v143: 5 x 20000 seeds (bases 1.6M uniform, 1.7M table-op-biased, 1.8M list/indent-biased, 1.9M uniform, 2.0M insert/toggle-biased) — 100000 seeds, 0 failures.
 - Full headless drive suite at v143: PASS=1087 FAIL=0 (/c/tmp/suite_out3.txt).
 - `markdown-editor-v143.exe` launch-check: alive at 6 s (timeout exit 124).
+
+### Round-35 extended hardening (post-v143)
+
+- Core fuzz: 11 x 20000-seed ranges (bases 1.6M..2.6M; uniform, table-op, list/indent, insert/toggle, undo/nav, image, table-enter/tab biased) = 220000 fresh seeds, 0 failures.
+- View-layer randomized drive fuzz: 800 fresh scripts (seeds 2001-2800; heavy >200KB fixtures excluded after one 5MB-fixture script stalled in debug — that pathological case is measured separately in release) = 800 scripts, 0 failures.
+- Drive-fuzz generator bug found and fixed in the harness itself: the fixture re-pick line overrode the size-capped while-loop pick (s2478/s2738); gen_drive_fuzz3.sh neutralizes it.
