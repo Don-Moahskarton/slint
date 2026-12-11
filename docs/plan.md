@@ -873,3 +873,8 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
 
 - Core fuzz: 2 x 20000 ranges (3.4M uniform, 3.5M table-biased) = 40000 seeds, 0 failures (round total: 400k fresh seeds).
 - Drive fuzz: seeds 3601-4000 = 400/400 pass, 0 failures (round total: 2000 scripts).
+
+### Round-35 wave 5 (seeds 3.6M-3.7M, drive 4001-4400)
+
+- Core fuzz: 2 x 20000 ranges (3.6M uniform, 3.7M undo/nav-biased) = 40000 seeds, 0 failures (round total: 440k fresh seeds).
+- Drive fuzz: seeds 4001-4400 = 400/400 pass, 0 failures (round total: 2400 scripts).
