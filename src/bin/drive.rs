@@ -286,6 +286,15 @@ fn main() {
                 let c = controller.borrow();
                 println!("{cmd} {on}: matches={} count={:?}", c.find_matches.len(), app.get_editor_find_count().to_string());
             }
+            "viewonly" => {
+                // viewonly <0|1>: toggle pure-renderer mode (MarkdownView,
+                // no controls/caret/edits) and reproject
+                let on = parts.get(1).map(|s| *s == "1" || *s == "on" || *s == "true").unwrap_or(true);
+                app.set_view_only(on);
+                controller.borrow_mut().reproject(&app);
+                headless::pump();
+                println!("view-only={} caret-visible={} active-block={}", app.get_view_only(), app.get_caret().visible, app.get_active_block());
+            }
             "find" => {
                 // find <query...>: open the bar and set the query
                 let q = parts[1..].join(" ");
@@ -1025,6 +1034,16 @@ fn main() {
                     std::process::exit(1);
                 } else {
                     println!("expect ok: {needle:?}");
+                }
+            }
+            "expectnot" => {
+                let needle = parts[1..].join(" ");
+                let src = controller.borrow().ed.source();
+                if src.contains(&needle) {
+                    eprintln!("EXPECTNOT FAILED: source unexpectedly contains {needle:?}\nsource:\n{src}");
+                    std::process::exit(1);
+                } else {
+                    println!("expectnot ok: {needle:?} absent");
                 }
             }
             "loaddoc" => {

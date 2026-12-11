@@ -910,3 +910,51 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
 - Post-fix fuzz: ranges 4.1M (re-run clean), 4.2M uniform, 4.3M link/quote-biased, 4.4M uniform, 4.5M indent/list-biased = 100k seeds, 0 failures; drive-fuzz seeds 5201-5600 = 400/400 pass.
 - `markdown-editor-v144.exe` launch-check: alive at 6 s (exit 124); README points to v144.
 - Session totals: ~560k fresh core fuzz seeds (bases 1.6M-4.5M) and 3200 fresh randomized view-layer scripts; 2 real bugs found by fuzzing and fixed with regression coverage.
+
+## 43. Round-37 (v145): shared painting — MarkdownView renderer + MarkdownEditor
+
+- `ui/widgets/markdown_editor.slint` now has ONE document-painting
+  implementation, the inner `MdPage` component (block bands, decos, buttons,
+  images, runs, selection, caret, content input layer). Two exported widgets
+  embed it:
+  - `export component MarkdownView` — pure renderer: viewport + MdPage +
+    scrollbar + hover tooltip. No toolbar/find/ctx-menu/popups, no caret, no
+    TextInput overlay, no editing callbacks at all. Host sets `source` (or
+    feeds `blocks`) and wires only what it wants: pointer hover/Ctrl+Click,
+    wheel/scrollbar. Painted identically to the editor (same MdPage).
+  - `export component MarkdownEditor` — unchanged public API; its content
+    area is now `overlay + MdPage + link-popup`, so editor and renderer
+    cannot drift apart visually.
+- Bench app (`ui/app.slint`): `view-only` property (F10 toggles; a FocusScope
+  key-catcher handles F10 while the renderer is shown). Both children are
+  instantiated; the editor is hidden in view-only mode and its input
+  callbacks are gated on `!view-only`. The view reads the same root
+  projection properties one-way.
+- `src/editor_view.rs`: in view-only mode `reproject` projects the same
+  blocks but no caret/selection/active-band/link-popup/find matches and does
+  not scroll-to-caret; `press_at_mods` only honors Ctrl+Click-follows-link;
+  `drag`/`release_at`/`double_click_at`/`handle_key` are no-ops (F10 excepted).
+- Harness: new drive commands `viewonly <0|1>` and `expectnot <substr>`;
+  regression script `shots/zzview1.drive` (view-only: typing/keys/clicks
+  leave the source byte-identical, caret hidden; back in edit mode typing
+  works).
+- Upstream mapping (`docs/upstream-pr.md`): the PR would ship `MarkdownView`
+  + `MarkdownEditor` in one file sharing `MdPage` — same as here.
+
+### Round-37 verification snapshot (v145)
+
+- `cargo test --workspace`: 296 passed / 0 failed.
+- Drive suite at v145: PASS=1088 FAIL=1 initially — the single failure
+  (pasteplain.drive) was traced to the rewritten app.slint mangling the demo
+  document's escaped quotes (`\\\"` -> `\"`); the document literal is now
+  byte-identical to before and pasteplain passes standalone (effective
+  1089/1089 incl. zzview1 + zzfuzz4958).
+- Two harness-only bugs fixed along the way: the headless `clipboard-read-
+  image` handler read the REAL system clipboard via arboard (a bitmap there
+  made Ctrl+V tests paste an image) — now gated on !is_headless; new drive
+  commands `viewonly` / `expectnot`.
+- `markdown-editor-v145.exe` launch-check: alive at 6 s; README points to v145.
+- View-only mode verified end to end (shots/zzview1.drive + screenshots):
+  renderer paints identically, no chrome/caret, typing/keys/clicks are no-ops,
+  Ctrl+Click links still request open-url, scrolling works, F10/"viewonly"
+  toggles back to the editor.

@@ -69,6 +69,11 @@ pub fn wire(
         // the headless harness, where this is not wired).
         let app2 = app.clone_strong();
         app.on_editor_clipboard_read_image(move || -> slint::SharedString {
+            // the headless harness must never read the REAL system clipboard
+            // (a bitmap there would make Ctrl+V paste an image in tests)
+            if crate::headless::is_headless() {
+                return slint::SharedString::new();
+            }
             let Ok(mut clip) = arboard::Clipboard::new() else {
                 return slint::SharedString::new();
             };

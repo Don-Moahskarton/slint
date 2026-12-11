@@ -108,3 +108,18 @@ to UI Automation on Windows — a screen reader can operate the editor.
 
 Total PR surface: ~16.7k lines including tests. Bench-only harness
 (`headless.rs`, `bin/`, `shots/`, conf loaders) stays out.
+
+## Update (v145): one painting implementation, two widgets
+
+`ui/widgets/markdown_editor.slint` now exports TWO components sharing a
+single inner `MdPage` (the whole document painting + content input layer):
+
+- `MarkdownView` — pure read-only renderer (viewport + MdPage + scrollbar +
+  hover tooltip; no toolbar/caret/TextInput overlay/editing callbacks).
+- `MarkdownEditor` — the editor; its content area is `overlay + MdPage +
+  link-popup`, so the two cannot drift apart visually.
+
+The upstream PR layout is unchanged: the same file ships both widgets.
+A host that only wants rendering embeds `MarkdownView`, sets `source`, and
+wires at most `content-hover` / `scrolled` / `scroll-*` — nothing else exists
+to wire.

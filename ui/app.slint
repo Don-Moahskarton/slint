@@ -1,14 +1,23 @@
 // app.slint — the bench application window. It embeds the MarkdownEditor
 // widget and forwards its API to Rust (the controller lives in
 // src/editor_view.rs and drives the document through slint-markdown-core).
+//
+// `view-only: true` (F10) swaps the editing surface for MarkdownView, the
+// pure renderer — both share one painting implementation (MdPage in
+// widgets/markdown_editor.slint). The editor keeps its bindings and is just
+// hidden; the view reads the same root properties one-way.
 
-import { MarkdownEditor, MdBlockView, MdRun, MdDeco, MdCaret, MdSelRect, MdTheme, MdImage, MdLinkPopup, MdMenuItem } from "widgets/markdown_editor.slint";
+import { MarkdownEditor, MarkdownView, MdBlockView, MdRun, MdDeco, MdCaret, MdSelRect, MdTheme, MdImage, MdLinkPopup, MdMenuItem } from "widgets/markdown_editor.slint";
 
 
 
 export component AppWindow inherits Window {
     in-out property <string> app-title: "Slint Markdown — native WYSIWYG bench";
     title: root.app-title;
+
+    // view-only mode (F10): show the pure Markdown renderer (MarkdownView)
+    // instead of the editor — same painting (MdPage), no controls/caret/edits
+    in-out property <bool> view-only: false;
 
     in-out property <string> document: "# Slint Markdown\n\nA **native WYSIWYG** Markdown editor in *Rust + Slint* — no WebView.\n\n## Features\n\n- source-first editing, byte-exact undo\n- `inline code`, ~~strikethrough~~, [links](https://slint.dev) (click a link to edit its URL)\n- lists, quotes, tables, code fences, images\n- auto-pairs `( [ { \"`, autolinks URLs, Shift+Enter hard breaks\n\n## Try it\n\n1. click anywhere and type\n2. select text, press Ctrl+B\n3. Enter in a list continues it\n\n- [ ] a task\n- [x] done\n\n> a quote\n> with two lines\n\n```rust\nfn main() { println!(\"hi\"); }\n```\n\n| col a | col b |\n|-------|------:|\n| 1     | 2     |\n| 3     | 4     |\n\n---\n\n![red square](shots/red.png)\n";
 
@@ -108,6 +117,24 @@ export component AppWindow inherits Window {
     changed document => { root.document-synced(); }
     changed width => { root.editor-window-resized(self.width); }
 
+    // key catcher: in view-only mode no TextInput has focus, so F10 (toggle
+    // back to the editor) is handled here; in edit mode the overlay routes keys
+    // through editor-overlay-key-pressed (handle_key handles F10 there)
+    key-catcher := FocusScope {
+        x: 0; y: 0; width: parent.width; height: parent.height;
+        visible: root.view-only;
+        enabled: root.view-only;
+        changed visible => { if (self.visible) { self.focus(); } }
+        key-pressed(e) => {
+            if (e.text == Key.F10) {
+                root.view-only = false;
+                editor.focus-editor();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
     public function editor-focus() { editor.focus-editor(); }
     public function editor-focus-find() { editor.focus-find(); }
     public function editor-set-overlay-selection(anchor: int, focus: int) {
@@ -125,46 +152,85 @@ export component AppWindow inherits Window {
     }
 
     editor := MarkdownEditor {
+        visible: !root.view-only;
         source <=> root.document;
         font-size: root.editor-font-size;
-        content-pressed(x, y, c, s) => { root.editor-content-pressed(x, y, c, s); }
-        content-dragged(x, y) => { root.editor-content-dragged(x, y); }
-        content-released(x, y) => { root.editor-content-released(x, y); }
-        content-hover(x, y) => { root.editor-content-hover(x, y); }
-        content-dropped(x, y, d) => { return root.editor-content-dropped(x, y, d); }
-        content-double-clicked(x, y) => { root.editor-content-double-clicked(x, y); }
-        content-context(x, y) => { root.editor-content-context(x, y); }
-        ctx-action(n) => { root.editor-ctx-action(n); }
-        ctx-dismissed() => { root.editor-ctx-dismissed(); }
-        deco-clicked(i, p) => { root.editor-deco-clicked(i, p); }
-        overlay-edited(t) => { root.editor-overlay-edited(t); }
-        overlay-key-pressed(ev) => { return root.editor-overlay-key-pressed(ev); }
-        overlay-cursor-changed() => { root.editor-overlay-cursor-changed(); }
-        link-popup-applied(u) => { root.editor-link-popup-applied(u); }
-        link-popup-alt-applied(a) => { root.editor-link-popup-alt-applied(a); }
-        link-popup-removed() => { root.editor-link-popup-removed(); }
-        link-popup-dismissed() => { root.editor-link-popup-dismissed(); }
-        action(n) => { root.editor-action(n); }
-        content-width-changed(w) => { root.editor-content-width-changed(w); }
+        content-pressed(x, y, c, s) => { if (!root.view-only) { root.editor-content-pressed(x, y, c, s); } }
+        content-dragged(x, y) => { if (!root.view-only) { root.editor-content-dragged(x, y); } }
+        content-released(x, y) => { if (!root.view-only) { root.editor-content-released(x, y); } }
+        content-hover(x, y) => { if (!root.view-only) { root.editor-content-hover(x, y); } }
+        content-dropped(x, y, d) => { if (!root.view-only) { return root.editor-content-dropped(x, y, d); } return DragAction.none; }
+        content-double-clicked(x, y) => { if (!root.view-only) { root.editor-content-double-clicked(x, y); } }
+        content-context(x, y) => { if (!root.view-only) { root.editor-content-context(x, y); } }
+        ctx-action(n) => { if (!root.view-only) { root.editor-ctx-action(n); } }
+        ctx-dismissed() => { if (!root.view-only) { root.editor-ctx-dismissed(); } }
+        deco-clicked(i, p) => { if (!root.view-only) { root.editor-deco-clicked(i, p); } }
+        overlay-edited(t) => { if (!root.view-only) { root.editor-overlay-edited(t); } }
+        overlay-key-pressed(ev) => { if (!root.view-only) { return root.editor-overlay-key-pressed(ev); } return reject; }
+        overlay-cursor-changed() => { if (!root.view-only) { root.editor-overlay-cursor-changed(); } }
+        link-popup-applied(u) => { if (!root.view-only) { root.editor-link-popup-applied(u); } }
+        link-popup-alt-applied(a) => { if (!root.view-only) { root.editor-link-popup-alt-applied(a); } }
+        link-popup-removed() => { if (!root.view-only) { root.editor-link-popup-removed(); } }
+        link-popup-dismissed() => { if (!root.view-only) { root.editor-link-popup-dismissed(); } }
+        action(n) => { if (!root.view-only) { root.editor-action(n); } }
+        content-width-changed(w) => { if (!root.view-only) { root.editor-content-width-changed(w); } }
         theme-changed() => { root.editor-theme-changed(); }
-        scrolled(dy, c) => { root.editor-scrolled(dy, c); }
-        scroll-thumb-dragged(dy, th, hh) => { root.editor-scroll-thumb-dragged(dy, th, hh); }
-        scroll-page(u) => { root.editor-scroll-page(u); }
-        save-requested() => { root.editor-save-requested(); }
-        export-html-requested() => { root.editor-export-html-requested(); }
-        open-requested(p) => { root.editor-open-requested(p); }
+        scrolled(dy, c) => { if (!root.view-only) { root.editor-scrolled(dy, c); } }
+        scroll-thumb-dragged(dy, th, hh) => { if (!root.view-only) { root.editor-scroll-thumb-dragged(dy, th, hh); } }
+        scroll-page(u) => { if (!root.view-only) { root.editor-scroll-page(u); } }
+        save-requested() => { if (!root.view-only) { root.editor-save-requested(); } }
+        export-html-requested() => { if (!root.view-only) { root.editor-export-html-requested(); } }
+        open-requested(p) => { if (!root.view-only) { root.editor-open-requested(p); } }
         open-url-requested(u) => { root.editor-open-url-requested(u); }
-        clipboard-write(t) => { root.editor-clipboard-write(t); }
-        clipboard-read() => { return root.editor-clipboard-read(); }
-        clipboard-read-image() => { return root.editor-clipboard-read-image(); }
-        open-dialog-requested() => { root.editor-open-dialog-requested(); }
-        save-as-requested() => { root.editor-save-as-requested(); }
-        find-changed(t) => { root.editor-find-changed(t); }
-        find-next() => { root.editor-find-next(); }
-        find-prev() => { root.editor-find-prev(); }
-        find-replace(t) => { root.editor-find-replace(t); }
-        find-replace-all(t) => { root.editor-find-replace-all(t); }
-        find-close() => { root.editor-find-close(); }
-        find-options-changed() => { root.editor-find-options-changed(); }
+        clipboard-write(t) => { if (!root.view-only) { root.editor-clipboard-write(t); } }
+        clipboard-read() => { if (!root.view-only) { return root.editor-clipboard-read(); } return ""; }
+        clipboard-read-image() => { if (!root.view-only) { return root.editor-clipboard-read-image(); } return ""; }
+        open-dialog-requested() => { if (!root.view-only) { root.editor-open-dialog-requested(); } }
+        save-as-requested() => { if (!root.view-only) { root.editor-save-as-requested(); } }
+        find-changed(t) => { if (!root.view-only) { root.editor-find-changed(t); } }
+        find-next() => { if (!root.view-only) { root.editor-find-next(); } }
+        find-prev() => { if (!root.view-only) { root.editor-find-prev(); } }
+        find-replace(t) => { if (!root.view-only) { root.editor-find-replace(t); } }
+        find-replace-all(t) => { if (!root.view-only) { root.editor-find-replace-all(t); } }
+        find-close() => { if (!root.view-only) { root.editor-find-close(); } }
+        find-options-changed() => { if (!root.view-only) { root.editor-find-options-changed(); } }
+    }
+
+    // The pure renderer surface (visible only in view-only mode). It reads
+    // the same root projection properties one-way — one painting
+    // implementation (MdPage), no chrome, no caret, no editing callbacks.
+    view := MarkdownView {
+        visible: root.view-only;
+        source: root.document;
+        font-size: root.editor-font-size;
+        font-family: root.editor-font-family;
+        mono-font-family: root.editor-mono-font-family;
+        blocks: root.blocks;
+        caret: root.caret;
+        selection-rects: root.selection-rects;
+        match-rects: root.editor-match-rects;
+        content-height: root.content-height;
+        doc-empty: root.editor-doc-empty;
+        viewport-y: root.viewport-y;
+        page-mode: root.editor-page-mode;
+        page-x: root.editor-page-x;
+        page-width: root.editor-page-width;
+        dark: root.dark;
+        theme: root.editor-theme;
+        hover-interactive: root.editor-hover-interactive;
+        hover-tip: root.editor-hover-tip;
+        hover-tip-x: root.editor-hover-tip-x;
+        hover-tip-y: root.editor-hover-tip-y;
+        hover-img: root.editor-hover-img;
+        content-pressed(x, y, c, s) => { if (root.view-only) { root.editor-content-pressed(x, y, c, s); } }
+        content-dragged(x, y) => { if (root.view-only) { root.editor-content-dragged(x, y); } }
+        content-released(x, y) => { if (root.view-only) { root.editor-content-released(x, y); } }
+        content-hover(x, y) => { if (root.view-only) { root.editor-content-hover(x, y); } }
+        content-double-clicked(x, y) => { if (root.view-only) { root.editor-content-double-clicked(x, y); } }
+        content-width-changed(w) => { if (root.view-only) { root.editor-content-width-changed(w); } }
+        theme-changed() => { root.editor-theme-changed(); }
+        scrolled(dy, c) => { if (root.view-only) { root.editor-scrolled(dy, c); } }
+        scroll-thumb-dragged(dy, th, hh) => { if (root.view-only) { root.editor-scroll-thumb-dragged(dy, th, hh); } }
+        scroll-page(u) => { if (root.view-only) { root.editor-scroll-page(u); } }
     }
 }

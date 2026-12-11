@@ -426,6 +426,9 @@ impl Controller {
         let font = self.font.clone();
         let width = self.content_width;
         let active_bi = parsed.block_index_for_offset(caret);
+        // view-only mode (pure renderer): the same painting runs, but no
+        // caret / selection / active band / popups are projected
+        let view_only = ui.get_view_only();
 
         // system spellcheck: recompute misspelled ranges only when the
         // document changed since the last paint (one COM call, capped size)
@@ -533,7 +536,7 @@ impl Controller {
                     // giant blocks (taller than ~10 viewports): paint only
                     // the visible line window, not the whole block
                     let win = if h0 > vp_h0 * 10.0 { Some((vis_lo - block_y, vis_hi - block_y)) } else { None };
-                    let mut paint = paint_block(&src, block, bl, block_x, block_y, layout_w, active_bi == i, &font, &pal, &sel, table_metrics[i].as_ref(), self.img_resize_preview, band_h, cur_callout, win);
+                    let mut paint = paint_block(&src, block, bl, block_x, block_y, layout_w, !view_only && active_bi == i, &font, &pal, &sel, table_metrics[i].as_ref(), self.img_resize_preview, band_h, cur_callout, win);
                     // wavy underlines for misspellings intersecting this block
                     for r in spell_ranges.iter() {
                         let a = r.start.max(block.range.start);
@@ -643,7 +646,7 @@ impl Controller {
                 y: len(bl_caret.1),
                 width: len(bl_caret.2),
                 height: len(bl_caret.3),
-                visible: true,
+                visible: !view_only,
             };
             // selection rects: recompute with correct per-block widths
             for (i, b) in parsed.blocks.iter().enumerate() {
@@ -812,9 +815,9 @@ impl Controller {
         ui.set_editor_font_size(len(self.font.size));
         ui.set_blocks(ModelRc::new(VecModel::from(views)));
         ui.set_caret(caret_out.clone());
-        ui.set_selection_rects(ModelRc::new(VecModel::from(sel_rects)));
+        ui.set_selection_rects(ModelRc::new(VecModel::from(if view_only { Vec::new() } else { sel_rects })));
         ui.set_content_height(len(content_height));
-        ui.set_active_block(ab as i32);
+        ui.set_active_block(if view_only { -1 } else { ab as i32 });
         ui.set_active_x(len(p.x));
         ui.set_active_y(len(p.y));
         ui.set_active_width(len(p.w));
@@ -845,7 +848,7 @@ impl Controller {
             }
             _ => MdLinkPopup { visible: false, x: len(0.0), y: len(0.0), width: len(280.0), url: SharedString::new(), alt: SharedString::new(), is_image: false },
         };
-        ui.set_editor_link_popup(popup);
+        ui.set_editor_link_popup(if view_only { MdLinkPopup { visible: false, ..popup } } else { popup });
         let bstart = block.range.start;
         // overlay offsets: display-text offsets for text blocks, raw content
         // offsets for tables/code blocks
@@ -857,7 +860,9 @@ impl Controller {
                 off.saturating_sub(bstart) as i32
             }
         };
-        ui.invoke_editor_set_overlay_selection(to_overlay(sel.anchor), to_overlay(sel.head));
+        if !view_only {
+            ui.invoke_editor_set_overlay_selection(to_overlay(sel.anchor), to_overlay(sel.head));
+        }
         ui.set_document(SharedString::from(src.as_str()));
         ui.set_cursor_position(sel.head as i32);
         ui.set_anchor_position(sel.anchor as i32);
@@ -889,7 +894,7 @@ impl Controller {
         ui.set_dirty(src != self.clean_src);
         ui.set_editor_doc_empty(src.trim().is_empty());
         // find bar state
-        ui.set_editor_find_visible(self.find_open);
+        ui.set_editor_find_visible(self.find_open && !view_only);
         ui.set_editor_find_query(SharedString::from(self.find_query.as_str()));
         ui.set_editor_find_case(self.find_match_case);
         ui.set_editor_find_word(self.find_whole_word);
@@ -912,12 +917,15 @@ impl Controller {
             format!("{}/{}", self.find_idx + 1, self.find_matches.len())
         };
         ui.set_editor_find_count(SharedString::from(count.as_str()));
-        ui.set_editor_match_rects(ModelRc::new(VecModel::from(match_rects)));
+        ui.set_editor_match_rects(ModelRc::new(VecModel::from(if view_only { Vec::new() } else { match_rects })));
         self.last_overlay_text = atext;
         self.syncing = false;
 
-        // ensure caret visible
-        self.ensure_caret_visible(ui, caret_out.y as f32, caret_out.height as f32);
+        // ensure caret visible (editor mode only — the renderer never scrolls
+        // to a caret)
+        if !view_only {
+            self.ensure_caret_visible(ui, caret_out.y as f32, caret_out.height as f32);
+        }
     }
 
     fn ensure_caret_visible(&self, ui: &AppWindow, caret_y: f32, caret_h: f32) {
@@ -959,6 +967,11 @@ impl Controller {
             key_char == Some(want) || (shift && key_char == Some(shifted))
         };
         let text = ev.text.to_string();
+        // in view-only (pure renderer) mode no key edits anything — only F10
+        // (toggle back to the editor) is meaningful
+        if ui.get_view_only() && !is(Key::F10) {
+            return EventResult::Accept;
+        }
         // table context: Alt+arrows add/remove rows/cols while the caret is in a table
         let in_table = slint_markdown_core::ops::in_table(&self.ed.ctx, self.ed.sel.head).is_some();
 
@@ -1295,6 +1308,16 @@ impl Controller {
             let f = !ui.get_editor_focus_mode();
             ui.set_editor_focus_mode(f);
             self.reproject(ui);
+            return EventResult::Accept;
+        } else if is(Key::F10) {
+            // view-only mode: swap the editing surface for the pure Markdown
+            // renderer (MarkdownView) — same painting, no controls/caret/edits
+            let v = !ui.get_view_only();
+            ui.set_view_only(v);
+            self.reproject(ui);
+            if !v {
+                ui.invoke_editor_focus();
+            }
             return EventResult::Accept;
         } else if is(Key::Escape) {
             if self.ctx_visible {
@@ -1997,6 +2020,19 @@ impl Controller {
     }
 
     pub fn press_at_mods(&mut self, cx: f32, cy: f32, ctrl: bool, shift: bool, ui: &AppWindow) {
+        if ui.get_view_only() {
+            // pure renderer mode: no caret/selection/edits — only
+            // Ctrl+Click on a link/image follows it (host opens the URL)
+            if ctrl && !shift {
+                let off = self.hit_at(cx, cy).unwrap_or(0);
+                if let Some((_, _, _, url)) = self.ed.link_at_offset(off) {
+                    if !url.is_empty() && slint_markdown_core::sanitize::is_safe_url(&url) {
+                        ui.invoke_editor_open_url_requested(slint::SharedString::from(url.as_str()));
+                    }
+                }
+            }
+            return;
+        }
         self.ctx_dismiss(ui);
         let now = std::time::Instant::now();
         let click_count = match self.last_press {
@@ -2362,6 +2398,9 @@ impl Controller {
     /// otherwise the word selection would clobber the quadruple-click block
     /// selection.
     pub fn double_click_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
+        if ui.get_view_only() {
+            return; // renderer mode: no word select
+        }
         let count = self.last_press.map(|(_, _, _, n)| n).unwrap_or(0);
         if count >= 3 {
             // 4th+ click of a multi-click sequence: the press handler already
@@ -2492,6 +2531,9 @@ impl Controller {
     /// origin), so the drag can cross block boundaries — we hit-test against
     /// whichever block contains y (clamped to the document at the extremes).
     pub fn drag(&mut self, _block_index: i32, x: f32, y: f32, ui: &AppWindow) {
+        if ui.get_view_only() {
+            return; // renderer mode: no drag-select
+        }
         // auto-scroll while the pointer hovers near the viewport edge (the
         // widget re-fires content-dragged on a timer while pressed, so this
         // keeps scrolling even when the mouse is stationary)
@@ -2596,6 +2638,9 @@ impl Controller {
     /// step); if the pointer never moved, collapse the caret to the press
     /// point (plain click inside a selection).
     pub fn release_at(&mut self, cx: f32, cy: f32, ui: &AppWindow) {
+        if ui.get_view_only() {
+            return; // renderer mode: nothing was armed, nothing to release
+        }
         // image-resize drag finished: rewrite the construct with the new size,
         // using the exact construct range captured at press time (never a
         // rescan — URLs may contain ')' and reference-style images have none)
@@ -2683,6 +2728,9 @@ impl Controller {
 
     /// Double-click: place the caret, then select the word under it.
     pub fn double_click(&mut self, block_index: i32, x: f32, y: f32, ui: &AppWindow) {
+        if ui.get_view_only() {
+            return;
+        }
         // legacy block-relative entry point (test hook): convert to content coords
         let blocks = ui.get_blocks();
         for b in blocks.iter() {

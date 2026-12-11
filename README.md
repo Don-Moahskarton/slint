@@ -48,7 +48,7 @@ them:
   (ab)** toggles in the bar (also host-settable via `find-case`/`find-word`).
   Default is case-insensitive. **Ctrl+G** turns the bar into a go-to-line
   input (Enter jumps, clamps to the last line; the count shows `Ln n/total`).
-- **File**: open a Markdown file with `markdown-editor-v144.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog); **Ctrl+N** starts a fresh empty document (title/save-path/dirty reset). Closing the window with unsaved changes asks Save / Discard / Cancel (native dialog). Long unbroken text (e.g. URLs) wraps at the page edge instead of overflowing.
+- **File**: open a Markdown file with `markdown-editor-v145.exe <file.md>`, via Ctrl+O (native dialog), or by dropping a `.md` file onto the page; Ctrl+S writes back, Ctrl+Shift+S is save-as (native dialog); **Ctrl+N** starts a fresh empty document (title/save-path/dirty reset). Closing the window with unsaved changes asks Save / Discard / Cancel (native dialog). Long unbroken text (e.g. URLs) wraps at the page edge instead of overflowing.
 - **Triple-click** selects the line's visible content; **quadruple-click** selects the whole block.
 - **Footnotes**: `[^label]` renders as a raised superscript link; clicking a ref jumps to its definition and clicking a definition's label jumps back to the ref; definitions render in a footnotes section at the end of the document.
 - **Callouts**: GitHub-style `> [!NOTE]` / `[!TIP]` / `[!IMPORTANT]` / `[!WARNING]` / `[!CAUTION]` blocks render as a tinted band with a colored accent bar and a bold label (the `[!TAG]` marker is concealed); Enter inside continues the quote. Theme colors via the `callout-*` keys in `theme.conf`.
@@ -66,6 +66,7 @@ them:
 - **Tables**: inline markdown inside cells renders styled (`**bold**`, `` `code` ``, links — markers concealed; each cell is laid out separately so paint, caret and hit-testing agree, pixel-exact). Select-all + bold styles every cell and keeps the table a table (pipes/delimiter untouched; code blocks are never styled). **Column resize & alignment**: drag a table's vertical grid line to resize the column (stored as canonical padding spaces, one undo step); right-click in a table for Align column left/center/right/default (`:--`/`:-:`/`--:`) or Delete table; overlaid row/column add-delete buttons appear on the active table. Wide tables clamp to the page column and cell text clips at column boundaries. Status bar shows the selection length while selecting.
 - **Dirty tracking**: the window title shows `●` while there are unsaved changes (cleared by save/open). Right-clicking inside an image offers "Remove image" (deletes the whole `![alt](url)` construct; links unwrap to their text). The caret popup edits a link's URL, and for images both URL and alt text (two-row popup).
 - **Focus mode**: F11 hides the toolbar/status chrome so the page fills the window (distraction-free, like web editors); F11 again restores it.
+- **View-only renderer mode**: F10 swaps the editing surface for `MarkdownView` — a pure Markdown renderer with NO controls (no toolbar, no caret, no editing; scrolling, hover tooltips and Ctrl+Click links remain). Editor and renderer share one painting implementation (`MdPage` in `ui/widgets/markdown_editor.slint`), and `MarkdownView` is exported from the same file so any Slint app can embed it as a standalone read-only renderer: set `source` and wire `content-hover`/`scrolled` if desired.
 - **Line editing**: Ctrl+Shift+Up/Down (or Alt+Up/Down outside tables) move the current line(s), Ctrl+Shift+D duplicates them, Ctrl+Shift+K deletes them — each one undo step; in tables these swap/remove rows (the header/delimiter rows never move). Also in the right-click context menu.
 - **Clipboard**: Ctrl+C/X copy the raw Markdown source of the selection; Ctrl+V pastes as a raw source splice — pasted Markdown renders as-is, single newlines are soft breaks (continuation), blank lines make paragraphs, CRLF is normalized; pasting a **URL over a selection turns it into a link**; Ctrl+Shift+V pastes as plain text (Markdown metacharacters are escaped, so the text renders literally — inside code blocks it is inserted verbatim).
 - **Editing**: typing, arrows/home/end/page-up/down, word-wise ctrl+arrows,
@@ -212,7 +213,7 @@ state — `dark`, `page-mode`, `font-size` (zoom) — across launches.
 
 ## Testable build
 
-`markdown-editor-v144.exe` at the repo root is a release build of the bench
+`markdown-editor-v145.exe` at the repo root is a release build of the bench
 window (also `target/release/slint-markdown-bench.exe` after
 `cargo build --release`). Close any running copy before rebuilding over it
 (Windows locks running executables).
