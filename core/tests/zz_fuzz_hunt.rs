@@ -789,3 +789,41 @@ fn zz_regression_linkdef_title_looks_like_paragraph() {
         Some(slint_markdown_core::model::BlockKind::Paragraph)
     ));
 }
+
+// ---------------------------------------------------------------------------
+// Regression: seeds 4107309 / 4114512 (quote-biased op mix) panicked in
+// parse.rs finish() at `k - blocks[i].range.start` (subtract overflow) when a
+// link construct's url offset precedes its block's range.start after
+// overlap-trimming. Fixed with saturating_sub (the hash is only a
+// change-detection key). Replays both seeds with the same biased op rule.
+// ---------------------------------------------------------------------------
+#[test]
+fn zz_regression_link_hash_underflow() {
+    for seed in [4107309u64, 4114512u64] {
+        let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+        let doc = random_doc(&mut rng);
+        let mut ed = Editor::new(&doc);
+        let n_ops = 30 + rng.below(30);
+        for i in 0..n_ops {
+            let src = ed.source();
+            let len = src.len();
+            let a = snap(&src, rng.below(len + 1));
+            let h = snap(&src, rng.below(len + 1));
+            let caret = rng.below(4) == 0;
+            ed.sel = if caret {
+                Selection::caret(h)
+            } else {
+                Selection::range(a, h)
+            };
+            let op = if rng.below(3) == 0 { 16 } else { 0 };
+            let p1 = rng.next();
+            let p2 = rng.next();
+            let rop = RecordedOp { op, p1, p2, a, h, caret };
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                apply_recorded(&mut ed, &rop);
+            }));
+            assert!(r.is_ok(), "seed {seed} op {i} panicked");
+            check_invariants(&ed, seed, i, "regression");
+        }
+    }
+}

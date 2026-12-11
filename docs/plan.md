@@ -883,3 +883,22 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
 
 - Core fuzz: 2 x 20000 ranges (3.8M uniform, 3.9M inline-style-biased) = 40000 seeds, 0 failures (round total: 480k fresh seeds).
 - Drive fuzz: seeds 4401-4800 = 400/400 pass, 0 failures (round total: 2800 scripts).
+
+## 42. Round-36 (v144): two fuzz-found panics fixed
+
+- **View layer** (drive-fuzz seed 4958, `shots/zzfuzz4958.drive`): releasing a
+  column-resize drag after the document had been edited between grab and
+  release panicked at `src/editor_view.rs` `parsed.blocks[bi]` (stale block
+  index). The release path now drops the drag when the block index is gone,
+  and guards `col_x[ci - 1]` against a shrunken table.
+- **Core** (fuzz seeds 4107309/4114512, quote-biased range 4.1M): `parse.rs`
+  `finish()` computed `k - blocks[i].range.start` for the per-block link hash
+  and underflowed when a link construct's offset precedes its block's
+  range.start after overlap-trimming. Now `saturating_sub` (the hash is only
+  a change-detection key). Permanent regression test
+  `zz_regression_link_hash_underflow` in core/tests/zz_fuzz_hunt.rs.
+- Verification: workspace 296 passed / 0 failed; full 20k range 4.1M re-run
+  clean; seed 4958 drive script passes; v144 exe launch-checked.
+- Round-35 totals before the fixes: 480k fresh core seeds + 2800 fresh drive
+  scripts; wave 7 (seeds 4.0M/4.1M, drive 4801-5200) found these two bugs,
+  everything else clean.

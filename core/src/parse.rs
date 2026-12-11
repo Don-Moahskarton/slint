@@ -1483,7 +1483,9 @@ impl<'a> ParserState<'a> {
             let mut h = std::collections::hash_map::DefaultHasher::new();
             // hash the construct offset RELATIVE to its block: an edit elsewhere
             // shifts absolute offsets without changing any block's rendering
-            (k - blocks[i].range.start).hash(&mut h);
+            // (saturating: a construct can precede its block's range.start after
+            // overlap-trimming; the hash is only a change-detection key)
+            k.saturating_sub(blocks[i].range.start).hash(&mut h);
             v.hash(&mut h);
             block_link_hash[i] = block_link_hash[i].wrapping_add(h.finish());
         }

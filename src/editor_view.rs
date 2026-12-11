@@ -2620,7 +2620,13 @@ impl Controller {
             let width = self.content_width;
             let caret = self.ed.sel.head;
             let wf = |b: &Block| block_layout_w(width, b);
-            let block = parsed.blocks[bi].clone();
+            // the document may have been edited between grab and release —
+            // if the block index no longer exists, drop the drag
+            let Some(block) = parsed.blocks.get(bi).cloned() else {
+                self.reproject(ui);
+                ui.invoke_editor_focus();
+                return;
+            };
             let block_x = self.page_x() + block_x_for(&block);
             let grid = slint_markdown_core::table::parse_table(&src, &block);
             let tm = grid.as_ref().map(|g| measure_table(&mut self.eng, &src, &block, g, &font, block_layout_w(width, &block)));
@@ -2630,6 +2636,9 @@ impl Controller {
                     return None;
                 }
                 let col_x = &tm.as_ref()?.col_x;
+                if ci == 0 || ci - 1 >= col_x.len() {
+                    return None;
+                }
                 let pad = font.size * 0.55 * 2.0;
                 let char_w = font.size * 0.55;
                 let w = (new_bx - (block_x + col_x[ci - 1]) - pad).max(char_w * 3.0 + pad);
