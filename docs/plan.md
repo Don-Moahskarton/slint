@@ -856,3 +856,9 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
 - Core fuzz: 11 x 20000-seed ranges (bases 1.6M..2.6M; uniform, table-op, list/indent, insert/toggle, undo/nav, image, table-enter/tab biased) = 220000 fresh seeds, 0 failures.
 - View-layer randomized drive fuzz: 800 fresh scripts (seeds 2001-2800; heavy >200KB fixtures excluded after one 5MB-fixture script stalled in debug — that pathological case is measured separately in release) = 800 scripts, 0 failures.
 - Drive-fuzz generator bug found and fixed in the harness itself: the fixture re-pick line overrode the size-capped while-loop pick (s2478/s2738); gen_drive_fuzz3.sh neutralizes it.
+
+### Round-35 continued hardening (seeds 2.7M-3.1M, drive 2801-3200)
+
+- Core fuzz: 5 x 20000-seed ranges (bases 2.7M uniform, 2.8M link/insert-biased, 2.9M uniform, 2.95M list/quote-biased, 3.0M uniform, 3.1M image-biased) = 100000 more seeds, 0 failures (running total this round: 320k fresh seeds).
+- View-layer drive fuzz: 400 fresh scripts (seeds 2801-3200, size-capped fixtures) = 400/400 pass, 0 failures (running total this round: 1200 scripts).
+- Parity probe (headless `blocks` + screenshot): setext H1/H2 render as styled headings with the underline concealed and backspace-at-start cleanly un-headings (underline removed, paragraph kept); indented code blocks render as code; backslash escapes render literal with the backslash concealed; `<url>`/`<email>` angle autolinks styled; all three reference-link forms styled with definitions hidden; nested bullet lists indent progressively with markers concealed; trailing-two-space hard breaks render as breaks.
