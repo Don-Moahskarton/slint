@@ -868,3 +868,8 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
 - Core fuzz: 2 x 20000-seed ranges (3.2M uniform, 3.3M list/indent-biased) = 40000 seeds, 0 failures (round total: 360k fresh seeds).
 - View-layer drive fuzz: seeds 3201-3600 = 400/400 pass, 0 failures (round total: 1600 scripts).
 - Interaction probes via the real pointer path (headless): clicking a task checkbox toggles [ ] -> [x] and back (both directions verified in source); Tab-indent of ordered item 1 makes it a nested sublist restarting at 1 while outer siblings renumber 1,2,3; backspace at start of a setext heading un-headings it (underline removed, text kept as paragraph).
+
+### Round-35 wave 4 (seeds 3.4M-3.5M, drive 3601-4000)
+
+- Core fuzz: 2 x 20000 ranges (3.4M uniform, 3.5M table-biased) = 40000 seeds, 0 failures (round total: 400k fresh seeds).
+- Drive fuzz: seeds 3601-4000 = 400/400 pass, 0 failures (round total: 2000 scripts).
