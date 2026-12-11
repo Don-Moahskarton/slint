@@ -862,3 +862,9 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
 - Core fuzz: 5 x 20000-seed ranges (bases 2.7M uniform, 2.8M link/insert-biased, 2.9M uniform, 2.95M list/quote-biased, 3.0M uniform, 3.1M image-biased) = 100000 more seeds, 0 failures (running total this round: 320k fresh seeds).
 - View-layer drive fuzz: 400 fresh scripts (seeds 2801-3200, size-capped fixtures) = 400/400 pass, 0 failures (running total this round: 1200 scripts).
 - Parity probe (headless `blocks` + screenshot): setext H1/H2 render as styled headings with the underline concealed and backspace-at-start cleanly un-headings (underline removed, paragraph kept); indented code blocks render as code; backslash escapes render literal with the backslash concealed; `<url>`/`<email>` angle autolinks styled; all three reference-link forms styled with definitions hidden; nested bullet lists indent progressively with markers concealed; trailing-two-space hard breaks render as breaks.
+
+### Round-35 wave 3 (seeds 3.2M-3.3M, drive 3201-3600) + interaction probes
+
+- Core fuzz: 2 x 20000-seed ranges (3.2M uniform, 3.3M list/indent-biased) = 40000 seeds, 0 failures (round total: 360k fresh seeds).
+- View-layer drive fuzz: seeds 3201-3600 = 400/400 pass, 0 failures (round total: 1600 scripts).
+- Interaction probes via the real pointer path (headless): clicking a task checkbox toggles [ ] -> [x] and back (both directions verified in source); Tab-indent of ordered item 1 makes it a nested sublist restarting at 1 while outer siblings renumber 1,2,3; backspace at start of a setext heading un-headings it (underline removed, text kept as paragraph).
