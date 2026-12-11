@@ -902,3 +902,11 @@ paragraph, list → paragraph, quote → unquote, indented code → outdent),
 - Round-35 totals before the fixes: 480k fresh core seeds + 2800 fresh drive
   scripts; wave 7 (seeds 4.0M/4.1M, drive 4801-5200) found these two bugs,
   everything else clean.
+
+### Round-36 verification snapshot (v144, HEAD f6a435b)
+
+- `cargo test --workspace`: 296 passed / 0 failed (incl. new zz_regression_link_hash_underflow).
+- Full headless drive suite at v144: PASS=1088 FAIL=0 (suite_out4.txt; includes shots/zzfuzz4958.drive regression for the column-resize stale-index panic).
+- Post-fix fuzz: ranges 4.1M (re-run clean), 4.2M uniform, 4.3M link/quote-biased, 4.4M uniform, 4.5M indent/list-biased = 100k seeds, 0 failures; drive-fuzz seeds 5201-5600 = 400/400 pass.
+- `markdown-editor-v144.exe` launch-check: alive at 6 s (exit 124); README points to v144.
+- Session totals: ~560k fresh core fuzz seeds (bases 1.6M-4.5M) and 3200 fresh randomized view-layer scripts; 2 real bugs found by fuzzing and fixed with regression coverage.
